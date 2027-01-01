@@ -109,6 +109,9 @@ DEFINE FIELD OVERWRITE counted_at ON pos_session TYPE option<datetime>;
 DEFINE FIELD OVERWRITE closed_at ON pos_session TYPE option<datetime>;
 DEFINE FIELD OVERWRITE counted_cash ON pos_session TYPE option<decimal>
     ASSERT $value = NONE OR $value >= 0dec;
+-- Cash paid from this drawer on returns of another session's late sales.
+DEFINE FIELD OVERWRITE refunded_cash ON pos_session TYPE option<decimal>
+    ASSERT $value = NONE OR $value >= 0dec;
 DEFINE FIELD OVERWRITE expected_cash ON pos_session TYPE option<decimal>;
 -- Positive is over, negative short.
 DEFINE FIELD OVERWRITE difference ON pos_session TYPE option<decimal>;

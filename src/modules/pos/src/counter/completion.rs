@@ -661,6 +661,12 @@ pub(crate) async fn reverse_with_stock_choice(
                      THROW '{{\"code\":\"pos.session_closed\"}}'
                  }};
              }};
+             IF $refund_from_till AND <decimal>$cash_amount > 0dec {{
+                 UPDATE pos_session SET version += 1,
+                     refunded_cash = (refunded_cash ?? 0dec) + <decimal>$cash_amount
+                 WHERE till = type::record('pos_till', $till) AND state = 'open'
+                     AND (company ?? company:the) = type::record('company', $cash_company){READ_AND};
+             }};
              LET $finished = time::now();
              LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'reversed',
                  reason = $why, reversed_at = reversed_at ?? $finished,
@@ -678,6 +684,8 @@ pub(crate) async fn reverse_with_stock_choice(
              IF $tell AND <decimal>$card_amount > 0dec {{ {card_books}; }};
              IF $tell AND <decimal>$transfer_amount > 0dec {{ {transfer_books}; }};",
         ))
+        .bind("refund_from_till", now.row.after_count == Some(true) && owed.books)
+        .bind("till", &now.row.till)
         .bind("rung_in", rung_in)
         .bind("session_open", REVERSIBLE_SESSION)
         .bind("id", &reversing.id)

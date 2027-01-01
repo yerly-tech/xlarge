@@ -675,8 +675,15 @@ async fn review_cash_count_is_the_balance() -> Result<()> {
             offline::flush(&world.owner, batch.clone()).await?;
             offline::flush(&world.owner, batch).await?;
         }
-        let events:Vec<serde_json::Value>=world.handle.conn().query(
-            "SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due' AND payload.kind IN ['counter.cash','counter.over','counter.short']").await?.take(0)?;
+        let events: Vec<serde_json::Value> = world
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due'
+                AND payload.kind IN ['counter.cash','counter.over','counter.short']",
+            )
+            .await?
+            .take(0)?;
         let mut balance = Decimal::ZERO;
         let mut difference = Decimal::ZERO;
         for event in events {
@@ -809,7 +816,28 @@ async fn second_difference_and_its_correction_share_the_close_day() -> Result<()
     after_midnight(&world);
     counted(&world, "240").await?;
     offline::flush(&world.owner, dated(&world, "count", "2027-01-07T20:00:00Z")).await?;
-    assert_eq!(count(&world,"SELECT id FROM _outbox WHERE name='books.entry_due' AND payload.kind='counter.over' AND payload.day='2027-01-01'").await?,2);
+    let entries = "SELECT id FROM _outbox WHERE name='books.entry_due'
+        AND payload.kind='counter.over' AND payload.day='2027-01-01'";
+    assert_eq!(count(&world, entries).await?, 2);
+    // A second sale reaches the same drawer after January is locked.
+    world
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-02-02T10:00:00Z").expect("February"));
+    world
+        .handle
+        .conn()
+        .query("CREATE type::record('fiscal_period','2027-01') SET state='closed'")
+        .await?
+        .check()?;
+    offline::flush(
+        &world.owner,
+        dated(&world, "after-close", "2027-01-07T20:00:00Z"),
+    )
+    .await?;
+    assert_eq!(count(&world, entries).await?, 2);
+    let short = "SELECT id FROM _outbox WHERE name='books.entry_due'
+        AND payload.kind='counter.short' AND payload.day='2027-02-02'";
+    assert_eq!(count(&world, short).await?, 1);
     Ok(())
 }
 
