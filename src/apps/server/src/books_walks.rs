@@ -213,3 +213,93 @@ async fn stock_on_the_balance_sheet_is_the_valuation_and_its_cost_reaches_the_in
         "{statement}"
     );
 }
+
+/// History an upgrade must preserve. The supplier's bill adds one cent
+/// across two units. Both deliveries have already reached the journal.
+#[tokio::test]
+async fn goods_day_existing_bill_and_two_deliveries_agree_with_stock() {
+    use serde_json::json;
+    let fixture = ready().await;
+    fixture
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-09-30T09:00:00Z").unwrap());
+    let token = fixture.owner().await;
+    let handle = fixture.db.tenant(&fixture.tenant).await.unwrap();
+    handle
+        .conn()
+        .query("DELETE approval_policy WHERE subject IN ['purchase.order', 'stock.issuing']")
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let act = async |action: &str, input| call(&fixture, &token, action, input).await;
+    act(
+        "products.create",
+        json!({"sku":"PAPER","name":"Filter paper","unit":"KG"}),
+    )
+    .await;
+    let supplier = act(
+        "partners.create",
+        json!({"name":"Mill","kind":"supplier","taxNumber":"2222222224"}),
+    )
+    .await;
+    let order = act("purchase.create_order", json!({"partner":supplier["id"]})).await;
+    let id = &order["id"];
+    let line = act(
+        "purchase.add_line",
+        json!({"id":id,"product":"PAPER","qty":"2","unitPrice":"10","vatCode":"KDV20A"}),
+    )
+    .await;
+    let now = act("purchase.order", json!({"id":id})).await;
+    act("purchase.submit", json!({"id":id,"version":now["version"]})).await;
+    act(
+        "purchase.receive",
+        json!({"id":line["id"],"qty":"2","place":"STOCK"}),
+    )
+    .await;
+    act(
+        "purchase.enter_invoice",
+        json!({"id":id,"number":"ABC2026000000123","day":"2026-09-30","net":"20.01","vat":"4.00"}),
+    )
+    .await;
+    for reference in ["D1", "D2"] {
+        act(
+            "stock.issue",
+            json!({"sku":"PAPER","from":"STOCK","to":"CUSTOMER","qty":"1","reference":reference}),
+        )
+        .await;
+    }
+    act("events.drain", json!({})).await;
+    let ran = act("accounting.post", json!({})).await;
+    assert!(
+        ran["refused"].as_array().is_some_and(Vec::is_empty),
+        "{ran}"
+    );
+    let mut response = handle.conn().query("SELECT VALUE <string>value FROM stock_move_cost WHERE company = company:the AND product.sku = 'PAPER' AND reason = 'issue'").await.unwrap();
+    let costs: Vec<String> = response.take(0).unwrap();
+    assert_eq!(costs.len(), 2);
+    let out: rust_decimal::Decimal = costs
+        .iter()
+        .map(|c| -c.parse::<rust_decimal::Decimal>().unwrap())
+        .sum();
+    let worth = act("stock.value_total", json!({})).await;
+    let sheet = act("accounting.balance_sheet", json!({})).await;
+    assert_goods_agree(&worth, &sheet, rust_decimal::Decimal::new(2001, 2), out);
+}
+
+fn assert_goods_agree(
+    worth: &serde_json::Value,
+    sheet: &serde_json::Value,
+    paid: rust_decimal::Decimal,
+    out: rust_decimal::Decimal,
+) {
+    let stock = amount(&worth["value"])
+        .parse::<rust_decimal::Decimal>()
+        .unwrap();
+    assert_eq!(paid, stock + out);
+    let ledger = row_of(sheet, "153")
+        .unwrap_or_else(|| "0".into())
+        .parse::<rust_decimal::Decimal>()
+        .unwrap();
+    assert_eq!(ledger, stock, "paid {paid}, written cost {out}");
+}
