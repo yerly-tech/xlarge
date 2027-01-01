@@ -401,6 +401,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
              }};
              LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'completed',
                  completed_at = IF $fallback THEN type::datetime($instant) ELSE booked_at ?? time::now() END, completed_on = $today,
+                 added_later = $offline AND $today < $current,
                  after_count = $supplement, version = version + 1
              WHERE state = 'completing'{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{

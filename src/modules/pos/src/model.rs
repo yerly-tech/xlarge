@@ -163,6 +163,8 @@ pub struct SaleRow {
     pub date_reason: Option<String>,
     #[serde(skip)]
     pub(crate) after_count: Option<bool>,
+    #[serde(skip)]
+    pub(crate) added_later: Option<bool>,
     pub reversed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub reversal_finished_at: Option<chrono::DateTime<chrono::Utc>>,
     pub goods_already_back: Option<bool>,

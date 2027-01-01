@@ -341,7 +341,6 @@ async fn opened(ctx: &Ctx, input: NewSale, id: &str, queued: Option<Queued<'_>>)
                      FROM type::record('pos_session', $session_id))[0],
                  partner = IF $partner THEN type::record('partner', $partner) ELSE NONE END,
                  local_code = $local ?? NONE,
-                 created_at = IF $booked THEN type::datetime($arrived) ELSE time::now() END,
                  booked_at = IF $booked THEN type::datetime($booked) ELSE NONE END,
                  booked_on = $day ?? NONE,
                  till_at = IF $sold THEN type::datetime($sold) ELSE NONE END,
@@ -356,7 +355,6 @@ async fn opened(ctx: &Ctx, input: NewSale, id: &str, queued: Option<Queued<'_>>)
         .bind("till", &till.id)
         .bind("company", &company)
         .bind("session_id", &session)
-        .bind("arrived", ctx.now())
         .bind("booked", booking.map(|b| b.at))
         .bind("day", booking.map(|b| &b.day))
         .bind("sold", booking.and_then(|b| b.till_at))

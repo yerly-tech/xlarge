@@ -80,13 +80,7 @@ pub async fn day(ctx: &Ctx, filter: SaleFilter) -> Result<Day> {
             places,
         );
         gross += net + vat + row.tip;
-        if row.booked_at.is_some()
-            && (row.after_count == Some(true)
-                || xlarge_platform::clock::LocalDay::of(row.created_at, ctx.timezone())
-                    .date
-                    .to_string()
-                    > day)
-        {
+        if row.after_count == Some(true) || row.added_later == Some(true) {
             *late_gross.get_or_insert(Decimal::ZERO) += net + vat + row.tip;
         }
         card += row.card.unwrap_or(Decimal::ZERO);

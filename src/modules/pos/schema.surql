@@ -441,6 +441,7 @@ DEFINE FIELD OVERWRITE booked_on ON pos_sale TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE till_at ON pos_sale TYPE option<datetime> READONLY;
 DEFINE FIELD OVERWRITE date_reason ON pos_sale TYPE option<string> READONLY
     ASSERT $value = NONE OR $value IN ['missing', 'old', 'future', 'closed', 'session'];
+DEFINE FIELD OVERWRITE added_later ON pos_sale TYPE option<bool>;
 DEFINE FIELD OVERWRITE after_count ON pos_sale TYPE option<bool>;
 DEFINE FIELD OVERWRITE completed_at ON pos_sale TYPE option<datetime>;
 DEFINE FIELD OVERWRITE completed_on ON pos_sale TYPE option<string>
