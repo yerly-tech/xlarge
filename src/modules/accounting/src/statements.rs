@@ -123,7 +123,18 @@ pub struct TrialBalance {
     pub printed: serde_json::Value,
 }
 
-fn sums(entries: &[Entry]) -> BTreeMap<String, (Decimal, Decimal)> {
+/// Account movements used by statement figures, without closing or carrying twice.
+pub async fn statement_sums(
+    ctx: &Ctx,
+    range: Range,
+) -> Result<BTreeMap<String, (Decimal, Decimal)>> {
+    let ledger = range.ledger;
+    let (from, to) = range_of(ctx, range)?;
+    let entries = ledger::entries_in_ledger(ctx.handle(), Some(&from), &to, ledger).await?;
+    Ok(sums(entries.iter().filter(|e| e.counts_in_balance())))
+}
+
+fn sums<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> BTreeMap<String, (Decimal, Decimal)> {
     let mut out: BTreeMap<String, (Decimal, Decimal)> = BTreeMap::new();
     for entry in entries {
         for line in &entry.lines {
