@@ -1,0 +1,1 @@
+- An order made from a material request takes the last price for the unit the request asks in: a price per tonne is no longer a price per kilogram. A last price in another currency is left out, and the line waits for its price.

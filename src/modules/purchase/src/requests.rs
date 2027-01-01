@@ -361,7 +361,7 @@ async fn step(ctx: &Ctx, at: At, state: &str) -> Result<RequestView> {
 
 /// An approved request as a draft purchase order with a supplier, once, in the
 /// request's company. Its line is priced at what that company last bought the
-/// product for, or at nought.
+/// product for, in the order's currency and the line's unit, or at nought.
 pub async fn order(ctx: &Ctx, input: Ordering) -> Result<crate::model::Order> {
     let handle = ctx.handle();
     let found = get(handle, &input.id).await?;
@@ -391,9 +391,14 @@ pub async fn order(ctx: &Ctx, input: Ordering) -> Result<crate::model::Order> {
     let product = xlarge_module_products::published::by_sku(handle, &found.request.product)
         .await?
         .ok_or_else(|| AppError::not_found("purchase.no_such_product").on_field("product"))?;
-    let price = crate::orders::last_price(&handle.only_in(&company)?, &product.id)
-        .await?
-        .unwrap_or(Decimal::ZERO);
+    let price = crate::orders::last_price(
+        &handle.only_in(&company)?,
+        &product.id,
+        &created.row.currency,
+        found.request.unit.as_deref(),
+    )
+    .await?
+    .unwrap_or(Decimal::ZERO);
     let added = crate::orders::add_line(
         ctx,
         NewLine {

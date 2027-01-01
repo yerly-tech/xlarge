@@ -19,6 +19,6 @@ Malzeme talebi, birinin bir ürüne ve belli bir miktarına ihtiyacı olduğunu 
 - Talebe yönetici ya da sahip karar verir; kimse kendi talebine karar veremez.
 - Talep, açık olan şirketindir: onu o şirketin yöneticileri ve deposu görür. Başka bir şirket adına talep açmak için önce o şirketi açın.
 - Adımlar yalnızca bu sırayla ilerler ve her biri zamanıyla kaydedilir.
-- Talepten yazılan satın alma siparişi bir taslaktır; satırı, ürünün en son alındığı fiyatla gelir. Bir talepten yalnızca bir sipariş yazılır.
+- Talepten yazılan satın alma siparişi bir taslaktır; satırı, ürünün en son alındığı fiyatla gelir. O alış başka bir para birimindeyse fiyat 0 kalır, siz yazarsınız. Bir talepten yalnızca bir sipariş yazılır.
 - Talep silinmez.
 - Listede **Durum** ve **İsteyen** alanlarıyla süzüp **Göster**'e tıklayarak, örneğin karar bekleyen talepleri bulabilirsiniz.

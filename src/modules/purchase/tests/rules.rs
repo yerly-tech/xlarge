@@ -5287,3 +5287,102 @@ async fn award_terms_cheapest_gram_keeps_its_precision() -> Result<()> {
     assert_eq!(found.cheapest_price, Some(d("0.0025")));
     Ok(())
 }
+
+/// A request for five of acid, approved and made an order: its line's price.
+async fn requested_price(world: &World, unit: Option<&str>) -> Result<Decimal> {
+    let raised = requests::raise(
+        &world.buyer,
+        NewRequest {
+            product: "ACID".into(),
+            qty: d("5"),
+            unit: unit.map(str::to_string),
+            note: None,
+            needed_by: None,
+        },
+    )
+    .await?;
+    let approved = requests::approve(
+        &world.manager,
+        At {
+            id: raised.request.id,
+            version: raised.request.version,
+        },
+    )
+    .await?;
+    let ordered = requests::order(
+        &world.manager,
+        Ordering {
+            id: approved.request.id,
+            partner: world.supplier.clone(),
+        },
+    )
+    .await?;
+    assert_eq!(ordered.row.currency, "TRY");
+    Ok(ordered.lines[0].unit_price)
+}
+
+/// An order made from a request takes the last price for the unit it asks in,
+/// and none that was in another currency.
+#[tokio::test]
+async fn a_request_takes_the_last_price_in_its_own_unit_and_currency() -> Result<()> {
+    let world = ready().await?;
+    let bought = an_order(&world, "2", "TON", "1000").await?;
+    orders::submit(&world.buyer, at(&bought)).await?;
+    decide(&world, &world.manager, &bought.row.id).await?;
+    for (unit, price) in [
+        (None, "1"),
+        (Some("TON"), "1000"),
+        (Some("G"), "0.001"),
+        // Nobody can say how much a box is, so a person prices it.
+        (Some("BOX"), "0"),
+    ] {
+        assert_eq!(requested_price(&world, unit).await?, d(price), "{unit:?}");
+    }
+
+    let today = world.buyer.today().to_string();
+    xlarge_module_currency::actions::set_rate(
+        &world.handle,
+        serde_json::from_value(
+            serde_json::json!({ "currency": "USD", "day": today, "rate": "40" }),
+        )
+        .expect("a rate"),
+        "TRY",
+        &today,
+        &world.buyer.principal().user,
+    )
+    .await?;
+    let order = orders::create(
+        &world.buyer,
+        NewOrder {
+            partner: world.supplier.clone(),
+            currency: Some("USD".into()),
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.buyer,
+        NewLine {
+            id: order.row.id.clone(),
+            product: "ACID".into(),
+            variant: None,
+            qty: d("10"),
+            unit: None,
+            unit_price: d("3"),
+            discount: None,
+            expected_on: None,
+            vat_code: "KDV20A".into(),
+            description: None,
+        },
+    )
+    .await?;
+    let order = orders::get(&world.handle, &order.row.id).await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(&world, &world.manager, &order.row.id).await?;
+    assert_eq!(
+        requested_price(&world, None).await?,
+        Decimal::ZERO,
+        "3 dollars are not 3 lira"
+    );
+    Ok(())
+}

@@ -9,23 +9,52 @@ use xlarge_platform::clock::LocalDay;
 use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::formula;
+use xlarge_platform::money::Rounding;
 
 use super::{discounted, money, places_of};
 use crate::model::PurchaseAnalysis;
 use crate::wall::ORDER_IN;
 
-/// The last price a product was bought at, for a line nobody priced yet.
-pub(crate) async fn last_price(handle: &Handle, product: &str) -> Result<Option<Decimal>> {
+/// How many of the product's own unit one of this unit is; no unit is its own.
+/// None where the product cannot be counted in it.
+async fn in_own(handle: &Handle, product: &str, unit: &str) -> Result<Option<Decimal>> {
+    if unit.is_empty() {
+        return Ok(Some(Decimal::ONE));
+    }
+    let one = Decimal::ONE;
+    match xlarge_module_products::published::in_own_unit(handle, product, one, unit).await {
+        Ok(counted) => Ok(Some(counted.qty)),
+        Err(err) if err.code.starts_with("products.no_") || err.code.starts_with("uom.") => {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// The last price a product was bought at, for a line nobody priced yet: in
+/// `currency` and for one `unit`. A price in another currency is none, since no
+/// rate is chosen here, and one for another unit is turned into this one where
+/// products can convert between them, and is none where it cannot.
+pub(crate) async fn last_price(
+    handle: &Handle,
+    product: &str,
+    currency: &str,
+    unit: Option<&str>,
+) -> Result<Option<Decimal>> {
     #[derive(Deserialize, SurrealValue)]
     struct Priced {
         unit_price: Decimal,
+        currency: String,
+        unit: Option<String>,
         at: chrono::DateTime<chrono::Utc>,
     }
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT unit_price, purchase_order.created_at AS at FROM purchase_order_line
+            "SELECT unit_price, purchase_order.currency AS currency, unit,
+                    purchase_order.created_at AS at FROM purchase_order_line
              WHERE product = type::record('product', $product)
                AND purchase_order.state IN ['approved', 'partly_received', 'received']
                AND {ORDER_IN}"
@@ -36,10 +65,26 @@ pub(crate) async fn last_price(handle: &Handle, product: &str) -> Result<Option<
         .await
         .map_err(AppError::from)?;
     let found: Vec<Priced> = response.take(0).map_err(AppError::from)?;
-    Ok(found
+    let Some(last) = found
         .into_iter()
         .max_by_key(|priced| priced.at)
-        .map(|priced| priced.unit_price))
+        .filter(|priced| priced.currency == currency)
+    else {
+        return Ok(None);
+    };
+    let code = |unit: Option<&str>| unit.unwrap_or_default().trim().to_uppercase();
+    let (was, now) = (code(last.unit.as_deref()), code(unit));
+    if was == now {
+        return Ok(Some(last.unit_price));
+    }
+    let (Some(per), Some(wanted)) = (
+        in_own(handle, product, &was).await?,
+        in_own(handle, product, &now).await?,
+    ) else {
+        return Ok(None);
+    };
+    let price = formula::divide(formula::multiply(last.unit_price, wanted)?, per)?;
+    Ok(Some(Rounding::HalfUp.apply(price, 6)))
 }
 
 /// What was bought, by supplier, product, unit, currency and the local month

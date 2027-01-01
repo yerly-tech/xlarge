@@ -19,6 +19,6 @@ Eine Materialanforderung heißt: Jemand braucht ein Produkt in einer bestimmten 
 - Über eine Anforderung entscheidet ein Manager oder der Inhaber; niemand entscheidet über die eigene.
 - Eine Anforderung gehört zur geöffneten Firma: Deren Führungskräfte und Lager sehen sie. Um für eine andere anzufordern, öffnen Sie zuerst diese Firma.
 - Die Schritte gehen nur in dieser Reihenfolge, und jeder wird mit seiner Zeit erfasst.
-- Die Bestellung aus einer Anforderung ist ein Entwurf; ihre Position trägt den Preis, zu dem das Produkt zuletzt gekauft wurde. Eine Anforderung bekommt nur eine Bestellung.
+- Die Bestellung aus einer Anforderung ist ein Entwurf; ihre Position trägt den Preis, zu dem das Produkt zuletzt gekauft wurde. War das in einer anderen Währung, bleibt der Preis 0, und Sie tragen ihn ein. Eine Anforderung bekommt nur eine Bestellung.
 - Eine Anforderung wird nie gelöscht.
 - In der Liste filtern Sie mit **Status** und **Angefordert von** und klicken auf **Anzeigen**, etwa um wartende Anforderungen zu finden.
