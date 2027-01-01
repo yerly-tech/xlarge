@@ -8,7 +8,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 | Group | commercial |
 | Depends on | bank, invoice, sales, partners |
 | Uses | accounting |
-| Schema version | 22 |
+| Schema version | 23 |
 
 ## The rules the database keeps
 
@@ -32,6 +32,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - A refund of an invoice's payment writes a refund of its own in invoice, in the transaction that moves this one: today's date, today's rate, and the payment there is not touched. An invoice that moved meanwhile is worked out again, up to three times. Money taken in another currency than the invoice's cannot be given back here (`payment.refund_currency`): nothing is converted.
 - Pending may become done or failed. Done may become partly refunded or refunded. A partial refund may become refunded. A failed iyzico cart page can receive a verified late payment for review. Other failed payments and refunds are final.
 - An invoice has one pending transaction. Money awaiting recording or review keeps another link from opening. A partial refund leaves the balance on the review list until it is resolved. The invoice shows the warning until the payment is recorded or reviewed. Payment on a retired page closes the replacement link. Opening its link uses the current balance. A change in the balance refreshes an unused link. Once a provider has seen the amount, a replacement gets a new link and preserves the earlier amount for late notices. The previous page keeps its own outcome. A part payment, refund or failed attempt leaves the remaining balance payable.
+- An order can have one open request and several receipts. Before confirmation, subtract refunds and count the receipts in the order currency. A positive total within one minor unit of the advance covers it. Late money on a closed request waits for a seller to apply it from the review list.
 - Other documents have one transaction. A link is 128 bits from the operating system's random source, so neither another link nor a payment's id or short reference leads to it. One made before that keeps working.
 - A transfer confirmed for an invoice that cannot record the payment by name (no rate for the day of its currency, an amount past what the books hold) is refused with that error and stays pending.
 - Money taken for an invoice whose payment cannot be recorded leaves the transaction done and names why in `unrecorded`, so it shows as waiting to be reconciled; the delivery that records it clears that. A delivery that can write neither the payment nor the reason fails.

@@ -184,12 +184,13 @@ pub async fn order_prepay(handle: &Handle, id: &str) -> Result<OrderPrepay> {
 
 /// Of these orders, the ones that are drafts still waiting for their prepayment.
 pub async fn prepayments_due(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
-        .conn()
-        .query(
+        .company_read().conn()
+        .query(format!(
             "SELECT VALUE record::id(id) FROM array::map($ids, |$id| type::record('sales_order', $id))
-             WHERE state = 'draft' AND prepayment_state = 'due'",
-        )
+             WHERE state = 'draft' AND prepayment_state = 'due' AND {READ_IN}",
+        )).bind(("xl_open",open)).bind(("xl_companies",companies))
         .bind(("ids", ids))
         .await
         .map_err(AppError::from)?;
@@ -199,12 +200,13 @@ pub async fn prepayments_due(handle: &Handle, ids: Vec<String>) -> Result<Vec<St
 /// Confirmation permanently records receipt of the prepayment, even if
 /// the order was later cancelled. An unconfirmed draft cannot clear a mark.
 pub async fn prepayments_received(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
-        .conn()
-        .query(
+        .company_read().conn()
+        .query(format!(
             "SELECT VALUE record::id(id) FROM array::map($ids, |$id| type::record('sales_order', $id))
-             WHERE state != 'draft' AND prepayment_state = 'paid'",
-        )
+             WHERE state != 'draft' AND prepayment_state = 'paid' AND {READ_IN}",
+        )).bind(("xl_open",open)).bind(("xl_companies",companies))
         .bind(("ids", ids))
         .await
         .map_err(AppError::from)?;

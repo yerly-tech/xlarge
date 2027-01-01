@@ -47,3 +47,4 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 15 lira için **15** veya **15,00** yazın. Ödeme kuruluşunun yaptığı iadelerde **Kararınız bekleniyor** yazan ödemeyi açın. Seçiminizi kaydettiğinizde müşteriye ikinci kez para gönderilmez. Kullanım durumu değiştiyse iadeyi yeniden açıp son durumu kontrol edin.
 
 Yalnızca ödeme kuruluşunun panelinde daha önce yaptığınız iadeyi kaydedin. Buradan müşteriye para gönderilmez.
+- Siparişte ve bekleyen ödemeler listesinde istenen ön ödemeyi, gelen tutarı ve kalanı görebilirsiniz. Sipariş onaylanana kadar iade ettiğiniz tutar yeniden borca eklenir. Talep kapandıktan sonra ödeme gelirse siparişi kontrol edip **Siparişe işle** düğmesine basın. Sipariş iptal edildiyse veya ödendiyse parayı iade etmeden önce ödemeyi kontrol edin.

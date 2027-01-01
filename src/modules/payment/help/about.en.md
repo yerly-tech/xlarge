@@ -47,3 +47,4 @@ Open **Refunds**, select the payment and check how much is left. A full refund, 
 For 15 lira, enter **15** or **15.00**. For refunds made by the provider, open the payment marked **Your decision is needed**. Saving your choice sends no more money. If usage changed, reopen the refund and check the latest activity.
 
 Only record a refund you already made in the provider’s panel. Saving here sends no money.
+- The order and the payment review list show the advance requested, received and still due. A refund increases the amount due until confirmation. If money arrives after a request closes, check the order and choose **Apply to order**. If the order has been cancelled or paid, review the receipt before returning it.

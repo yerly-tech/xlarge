@@ -90,6 +90,16 @@ pub const WRITE_COMPANIES: &[WriteCompany] = &[
         },
     },
     of_transaction("payment.iyzico_webhook", &["conversationId"]),
+    WriteCompany {
+        action: "payment.apply_late",
+        fields: &["id"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let id: String = read(input["id"].clone())?;
+                engine::order_company(ctx, id.trim()).await
+            })
+        },
+    },
     // The order's number, as PayTR and the list say it.
     WriteCompany {
         action: "payment.dealt_with",
@@ -251,6 +261,22 @@ pub fn definitions() -> Vec<ActionDef> {
                         .await?;
                     serde_json::to_value(xlarge_platform::page::Listing::of_all(rows, &page))
                         .map_err(|_| AppError::internal("action.bad_output"))
+                })
+            },
+        },
+        ActionDef {
+            name: "payment.apply_late",
+            permission: "payment.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Apply a receipt from a closed request to its original order",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let id: String = read(input["id"].clone())?;
+                    engine::apply_late(&ctx, id.trim()).await?;
+                    Ok(serde_json::json!({"id":id.trim()}))
                 })
             },
         },
