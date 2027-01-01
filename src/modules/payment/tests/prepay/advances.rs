@@ -948,3 +948,120 @@ async fn a_replacement_and_the_final_bill_leave_only_the_unpaid_sale() -> Result
     assert_eq!(final_bill.gross + original.open, d("84"));
     Ok(())
 }
+
+async fn customer_credit(a: &Advance) -> Result<()> {
+    use xlarge_module_invoice::{
+        collections,
+        model::{Issuing, NewInvoice, NewLine},
+        notes,
+    };
+    let partner = orders::get(&a.ctx, &a.order).await?.row.partner;
+    let draft = invoices::create(
+        &a.ctx,
+        NewInvoice {
+            partner: partner.clone(),
+            currency: None,
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    invoices::add_line(
+        &a.ctx,
+        NewLine {
+            id: draft.row.id.clone(),
+            product: None,
+            description: Some("Service".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: d("20"),
+            discount: None,
+            vat_code: "KDV20".into(),
+            withholding_code: None,
+        },
+    )
+    .await?;
+    let draft = invoices::get(a.ctx.handle(), &draft.row.id).await?;
+    let issued = invoices::issue(
+        &a.ctx,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await?;
+    record_payment(
+        &a.ctx,
+        NewPayment {
+            id: issued.row.id.clone(),
+            amount: d("24"),
+            paid_on: a.ctx.today().to_string(),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    notes::credit_note(
+        &a.ctx,
+        notes::NewNote {
+            invoice: issued.row.id,
+            id: None,
+            lines: vec![notes::NewNoteLine {
+                position: 1,
+                net: d("20"),
+            }],
+            note: None,
+            day: None,
+            credit_note: None,
+        },
+    )
+    .await?;
+    let credits = collections::credits(&a.ctx).await?;
+    assert_eq!(credits.rows[0].id, partner);
+    assert_eq!(credits.rows[0].credit, d("24"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn customer_credit_is_not_an_order_receipt() -> Result<()> {
+    let a = booked_part().await?;
+    customer_credit(&a).await?;
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    assert!(
+        engine::look_at(&a.ctx).await?[0]
+            .advance
+            .as_ref()
+            .unwrap()
+            .contains("12.00")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_taken_back_part_and_credit_note_reduce_the_advance_only_once() -> Result<()> {
+    let a = booked_part().await?;
+    let h = a.ctx.handle();
+    // Supply the same usage signal as a selling module. Down payments cannot
+    // themselves carry price notes, so the customer note is on a sale.
+    h.conn()
+        .query("DEFINE FIELD trainings_refund ON payment_transaction TYPE string COMPUTED 'unused'")
+        .await?
+        .check()?;
+    h.guarded("CREATE payment_transaction:kept SET provider='transfer',document_kind='order',document_id=$order,link='kept',amount_kurus=600,currency='TRY'")
+        .bind("order",&a.order).run().await?;
+    engine::confirm(&a.ctx, "kept").await?;
+    let refund = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "payment.refund")
+        .unwrap();
+    let answer = (refund.handler)(a.ctx.clone(), json!({"id":a.id,"amountKurus":2400})).await?;
+    assert_eq!(answer["takenBack"], true);
+    customer_credit(&a).await?;
+    engine::paytr_ask(&a.ctx).await?;
+    let list = engine::look_at(&a.ctx).await?;
+    let progress = list[0].advance.as_ref().unwrap();
+    assert!(progress.contains("30.00"), "{progress}");
+    Ok(())
+}
