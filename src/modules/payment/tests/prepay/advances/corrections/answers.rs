@@ -238,3 +238,72 @@ async fn settings_pass_over_a_thousand_paid_advances() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn review_followup_cannot_rewrite_the_confirmed_amount() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.confirm().await?;
+    let changed = a
+        .ctx
+        .handle()
+        .guarded("UPDATE sales_order SET confirmed_advance=4500, version+=1")
+        .run()
+        .await;
+    assert_eq!(
+        changed.err().expect("amount frozen").code,
+        "sales.order_not_draft"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_followup_cancelled_order_without_a_percentage_keeps_the_whole_receipt() -> Result<()>
+{
+    xlarge_module_sales::prepay::wire(&BEGIN);
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    // A paid quote without an advance percentage has become a draft.
+    h.guarded(
+        "UPDATE sales_order SET prepayment_state=NONE, prepayment_percent=NONE, version+=1;
+        UPDATE payment_transaction SET state='done',amount_kurus=12000,advance_due=true,version+=1",
+    )
+    .run()
+    .await?;
+    let draft = orders::get(&a.ctx, &a.order).await?;
+    district(h, &draft.row.partner, None).await?;
+    assert_eq!(
+        engine::collect(&a.ctx, &a.id).await?.unrecorded.as_deref(),
+        Some("invoice.file_needs_district")
+    );
+    orders::confirm(
+        &a.ctx,
+        At {
+            id: a.order.clone(),
+            version: orders::get(&a.ctx, &a.order).await?.row.version,
+        },
+    )
+    .await?;
+    district(h, &draft.row.partner, Some("Konak")).await?;
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(a.invoice().await?.paid, d("120"));
+    a.cancel_order().await?;
+    let read = orders::definitions()
+        .into_iter()
+        .find(|def| def.name == "sales.order")
+        .unwrap();
+    let show = || (read.handler)(a.ctx.clone().with_language("en"), json!({"id":a.order}));
+    let shown = show().await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list.len(), 1, "{list:?} {shown}");
+    assert_eq!(list[0].amount, d("120"));
+    assert_eq!(list[0].why, "payment.order_cancelled");
+    let notice = shown["instructions"].as_str().unwrap_or_default();
+    assert!(
+        notice.contains("120.00 TRY") && notice.contains("return"),
+        "{notice}"
+    );
+    engine::refund(&a.ctx, &a.id, 12000).await?;
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    assert!(show().await?["instructions"].is_null());
+    Ok(())
+}

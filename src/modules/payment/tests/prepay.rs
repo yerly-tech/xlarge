@@ -58,6 +58,14 @@ fn wire_refresh() {
 }
 
 impl xlarge_module_sales::prepay::Take for BeginOnly {
+    fn instructions<'a>(
+        &'a self,
+        ctx: &'a Ctx,
+        order: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+        Box::pin(engine::order_instructions(ctx, order))
+    }
+
     fn refresh<'a>(
         &'a self,
         ctx: &'a Ctx,
