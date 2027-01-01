@@ -3412,9 +3412,14 @@ async fn walk_every_field_of_every_form() {
                 opening["context"] = serde_json::json!({"day":"2030-06-05"});
             }
             if about_one {
-                // The shipping form belongs to a confirmed order with a carrier.
+                // Each shipping form needs its own confirmed order.
                 let subject = if submit == "stock.ship_order" {
-                    crate::module_walks::forms::order_to_ship(&server, &owner, true).await
+                    crate::module_walks::forms::order_to_ship(
+                        &server,
+                        &owner,
+                        form_id == "consignment",
+                    )
+                    .await
                 } else {
                     serde_json::json!(subject_of(&opened))
                 };
@@ -3464,6 +3469,9 @@ async fn walk_every_field_of_every_form() {
                                 Some(words) => serde_json::json!(words),
                                 None => serde_json::json!(example),
                             },
+                            (None, Some("date")) if name == "movedOn" => {
+                                serde_json::json!(crate::module_walks::forms::GOODS_DAY)
+                            }
                             (None, Some("email")) => serde_json::json!("someone@example.com"),
                             // A day and a time still to come, each box of a
                             // form two hours after the one before, so a

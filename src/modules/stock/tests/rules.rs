@@ -4081,3 +4081,53 @@ async fn a_legacy_move_counts_on_the_workspace_s_day_near_midnight() -> Result<(
     assert_eq!(first[0].fifo.normalize().to_string(), "100");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_later_receipt_cannot_cover_an_earlier_issue() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    actions::move_stock(
+        &handle,
+        &who,
+        "receipt",
+        moving("ACID-1", "SUPPLIER", "STOCK", "5"),
+        TODAY,
+    )
+    .await?;
+    let err = actions::move_stock(
+        &handle,
+        &who,
+        "issue",
+        moving("ACID-1", "STOCK", "SCRAP", "2"),
+        "2026-09-17",
+    )
+    .await
+    .expect_err("nothing held on the seventeenth");
+    assert_eq!(err.code, "stock.negative_on_day");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_checks_the_days_between() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    for (day, qty, from, to, reason) in [
+        ("2026-09-12", "5", "SUPPLIER", "STOCK", "receipt"),
+        ("2026-09-15", "5", "STOCK", "SCRAP", "issue"),
+        (TODAY, "5", "SUPPLIER", "STOCK", "receipt"),
+    ] {
+        actions::move_stock(&handle, &who, reason, moving("ACID-1", from, to, qty), day).await?;
+    }
+    let err = actions::move_stock(
+        &handle,
+        &who,
+        "issue",
+        moving("ACID-1", "STOCK", "SCRAP", "1"),
+        "2026-09-13",
+    )
+    .await
+    .expect_err("a shortage from 15 to 17 September");
+    assert_eq!(err.code, "stock.negative_on_day");
+    assert!(format!("{err:?}").contains("ACID-1"));
+    assert!(format!("{err:?}").contains("2026-09-17"));
+    Ok(())
+}
+

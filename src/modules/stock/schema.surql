@@ -245,6 +245,8 @@ DEFINE FIELD OVERWRITE reference ON stock_move TYPE option<string>;
 -- An event sees the statement's input, not the caller's LET bindings.
 -- Pass the write's slot through $input without storing it on the ledger.
 DEFINE FIELD OVERWRITE guard_slot ON stock_move TYPE option<int> VALUE NONE;
+-- Only a past receipt or shipment carries the operator's answer.
+DEFINE FIELD OVERWRITE count_checked ON stock_move TYPE option<bool> READONLY;
 
 DEFINE FIELD OVERWRITE at ON stock_move TYPE datetime DEFAULT time::now() READONLY;
 -- The workspace's day the move was made on, written by whoever writes the move
@@ -413,18 +415,28 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             THROW '{"code":"stock.consignment_is_not_valued","field":"value"}'
         };
 
-        -- The sum includes the row just written: the event runs after the write,
-        -- inside its transaction. The owner's lines are a separate balance, so
-        -- issuing our own stock cannot take what they left here.
+        -- Our own stock keeps the id it has always had, so a workspace that
+        -- already holds a balance does not grow a second row for the same
+        -- shelf. Consignment adds the owner, and the two never share a row.
+        LET $parts = IF $after.owner = NONE THEN
+            [$after.product, $after.variant, $after.lot, $after.location]
+        ELSE
+            [$after.product, $after.variant, $after.lot, $after.location, $after.owner]
+        END;
         LET $product = $after.product;
-        LET $balance = (SELECT math::sum(qty) AS q FROM stock_move
-                        WHERE product = $product
-                              AND variant = $after.variant
-                              AND lot = $after.lot
-                              AND location = $after.location
-                              AND owner = $after.owner
-                        GROUP ALL)[0].q ?? 0dec;
-
+        LET $held = type::record('stock_on_hand', $parts);
+        LET $balance = ($held.qty ?? 0dec) + $after.qty;
+        LET $day = $after.moved_on;
+        LET $last = IF $held.last_day = NONE AND $held.qty != NONE AND $day != NONE
+                           AND $after.location.kind = 'internal' THEN
+            (SELECT VALUE array::max(moved_on) FROM stock_move
+             WHERE product = $product AND company = $after.company AND location = $after.location
+             AND variant = $after.variant AND lot = $after.lot AND owner = $after.owner
+             AND moved_on != NONE GROUP ALL)[0]
+            ELSE $held.last_day END;
+        IF $day != NONE AND $after.location.kind = 'internal' AND fn::books_closed($day) {
+            THROW '{"code":"stock.closed_movement_day","field":"movedOn"}'
+        };
         -- Below zero is impossible where the goods are on a shelf. Everywhere
         -- else a negative balance is not a shortage: a supplier place counts
         -- everything that has ever come from it.
@@ -451,10 +463,20 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- and the second is judged after the first (spec 093).
         IF $after.product.stock_serial_tracked = true AND $after.location.kind = 'internal' {
             LET $units = (SELECT math::sum(qty) AS q FROM stock_move
-                          WHERE product = $product AND lot = $after.lot
+                          WHERE product = $product AND lot = $after.lot AND company = $after.company
                                 AND location.kind = 'internal'
                           GROUP ALL)[0].q ?? 0dec;
-            IF $units > 1dec {
+            LET $overlap = IF $day != NONE AND $after.qty > 0dec THEN {
+                LET $other_days = SELECT moved_on, math::sum(qty) AS change FROM stock_move
+                    WHERE product = $product AND company = $after.company AND lot = $after.lot
+                      AND location.kind = 'internal' AND moved_on > $day
+                    GROUP BY moved_on ORDER BY moved_on DESC;
+                LET $history = array::fold($other_days, { qty: $units, duplicate: false },
+                    |$state, $row| { RETURN { qty: $state.qty - $row.change,
+                        duplicate: $state.duplicate OR ($state.qty - $row.change > 1dec) }; });
+                $history.duplicate;
+            } ELSE false END;
+            IF $units > 1dec OR $overlap {
                 THROW '{"code":"stock.serial_on_a_shelf","field":"serials","params":{"serial":"'
                     + fn::json_text($after.lot.code) + '"}}'
             };
@@ -470,6 +492,41 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             };
             THROW '{"code":"stock.lot_would_go_negative","field":"qty","params":{'
                 + $short + ',"lot":"' + fn::json_text($after.lot.code) + '"}}'
+        };
+
+        IF $after.count_checked = false AND $after.location.kind = 'internal' {
+            LET $counted = (SELECT VALUE count.code FROM stock_count_line
+                WHERE product = $product AND location = $after.location
+                  AND variant = $after.variant AND lot = $after.lot AND counted != NONE
+                  AND count.company = $after.company AND count.state = 'closed'
+                  AND count.closed_on > $day LIMIT 1)[0];
+            IF $counted != NONE {
+                THROW '{"code":"stock.check_count","field":"movedOn","params":{"count":"'
+                    + fn::json_text($counted) + '","sku":"' + fn::json_text($product.sku) + '"}}'
+            };
+        };
+
+        -- Walk back from today's balance, undoing later days. Every
+        -- warehouse and batch is a sum of these disjoint shelf balances.
+        -- A row from before this version has no watermark yet.
+        IF $after.location.kind = 'internal' AND $day != NONE AND $after.qty < 0dec
+           AND ($last = NONE OR $last > $day) {
+            LET $later = SELECT moved_on, math::sum(qty) AS change FROM stock_move
+                WHERE product = $product AND company = $after.company
+                  AND location = $after.location AND variant = $after.variant
+                  AND lot = $after.lot AND owner = $after.owner AND moved_on > $day
+                GROUP BY moved_on ORDER BY moved_on DESC;
+            LET $history = array::fold($later, { qty: $balance, bad: NONE },
+                |$state, $row| {
+                    LET $before_day = $state.qty - $row.change;
+                    RETURN { qty: $before_day, bad: IF $before_day < 0dec THEN
+                        time::format(type::datetime($row.moved_on + 'T00:00:00Z') - 1d, '%Y-%m-%d')
+                        ELSE $state.bad END };
+                });
+            IF $history.bad != NONE {
+                THROW '{"code":"stock.negative_on_day","field":"movedOn","params":{"sku":"'
+                    + fn::json_text($product.sku) + '","day":"' + $history.bad + '"}}'
+            };
         };
 
         -- Even an unrestricted arrival must collide with an assignment or
@@ -550,18 +607,15 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             };
         };
 
-        -- Our own stock keeps the id it has always had, so a workspace that
-        -- already holds a balance does not grow a second row for the same
-        -- shelf. Consignment adds the owner, and the two never share a row.
-        LET $parts = IF $after.owner = NONE THEN
-            [$after.product, $after.variant, $after.lot, $after.location]
-        ELSE
-            [$after.product, $after.variant, $after.lot, $after.location, $after.owner]
-        END;
+        -- Only this transaction can see the marker. Other writes must
+        -- still prove their quantity against the ledger.
+        CREATE type::record('stock_rebuild', $parts);
         UPSERT type::record('stock_on_hand', $parts)
             SET product = $after.product, variant = $after.variant, lot = $after.lot,
                 location = $after.location, owner = $after.owner,
-                qty = $balance, at = time::now();
+                qty = $balance, at = time::now(),
+                last_day = IF $last > $day THEN $last ELSE $day END;
+        DELETE type::record('stock_rebuild', $parts);
     };
 
 -- What is where, written by the guard and by nothing else.
@@ -577,6 +631,7 @@ DEFINE FIELD OVERWRITE lot ON stock_on_hand TYPE option<record<stock_lot>>;
 DEFINE FIELD OVERWRITE location ON stock_on_hand TYPE record<stock_location>;
 -- NONE is our own stock. Set, these goods belong to that partner (spec 178).
 DEFINE FIELD OVERWRITE owner ON stock_on_hand TYPE option<record<partner>> DEFAULT NONE;
+DEFINE FIELD OVERWRITE last_day ON stock_on_hand TYPE option<string>;
 DEFINE FIELD OVERWRITE qty ON stock_on_hand TYPE decimal;
 DEFINE FIELD OVERWRITE at ON stock_on_hand TYPE datetime DEFAULT time::now();
 -- The row's product, lot and place as one text, which is what `stock.on_hand`
@@ -595,13 +650,10 @@ DEFINE FIELD OVERWRITE key ON stock_on_hand TYPE string
 DEFINE INDEX OVERWRITE stock_on_hand_product ON stock_on_hand FIELDS product;
 DEFINE INDEX OVERWRITE stock_on_hand_key ON stock_on_hand FIELDS key;
 
--- The quantity is the guard's: the figure it writes is the ledger's own sum for
--- the row. SurrealDB gives an event no name for its writer, so the
--- event checks the figure instead: a write may change the quantity only to the
--- sum the ledger already answers, and the migration's `qty = qty` changes it
--- not at all. A caller who sends any other figure is refused, and a caller who
--- writes the ledger's figure has changed no quantity the ledger does not
--- already hold. A move is what changes the sum.
+-- Each guard advances its own row by the signed quantity. A marker
+-- scoped to that exact row exists only during the update, so even two
+-- unrelated shelves can advance together. A direct change still has
+-- to equal the sum of the ledger.
 -- A record session cannot grant itself permission to replace derived rows.
 DEFINE TABLE OVERWRITE stock_rebuild SCHEMAFULL PERMISSIONS FOR select FULL;
 -- A row is never deleted, with one exception: while the upgrade below folds a
@@ -619,6 +671,7 @@ DEFINE EVENT OVERWRITE stock_on_hand_is_the_guards_to_write ON TABLE stock_on_ha
                    END)))
          OR ($event != "DELETE"
              AND $after.qty != $before.qty
+             AND !record::exists(type::record('stock_rebuild', record::id($after.id)))
              AND $after.qty != {
                  LET $product = $after.product;
                  (SELECT VALUE math::sum(qty) FROM stock_move

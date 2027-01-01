@@ -625,6 +625,59 @@ pub async fn issue(
     .map(|_| ())
 }
 
+/// Take the optional field before decoding the action's remaining fields.
+/// Other documents keep their own clocks.
+pub async fn movement_day(
+    ctx: &xlarge_platform::context::Ctx,
+    input: &mut serde_json::Value,
+) -> Result<(String, Option<bool>)> {
+    let checked = input
+        .as_object_mut()
+        .and_then(|map| map.remove("countChecked"))
+        .is_some_and(|v| v == true);
+    let today = ctx.today().date;
+    let raw = input.as_object_mut().and_then(|map| map.remove("movedOn"));
+    let day = match raw {
+        None | Some(serde_json::Value::Null) => Some(today),
+        Some(serde_json::Value::String(s)) if s.trim().is_empty() => Some(today),
+        Some(serde_json::Value::String(s)) => s
+            .parse::<chrono::NaiveDate>()
+            .ok()
+            .filter(|d| d.to_string() == s && s.len() == 10),
+        _ => None,
+    };
+    let mut usable = today;
+    loop {
+        let mut response = ctx
+            .handle()
+            .conn()
+            .query("RETURN fn::books_closed_between($day, $today); RETURN fn::books_closed($candidate);")
+            .bind(("today", today.to_string()))
+            .bind(("day", day.unwrap_or(today).to_string()))
+            .bind(("candidate", usable.to_string()))
+            .await
+            .map_err(AppError::from)?;
+        let closed: Option<bool> = response.take(0).map_err(AppError::from)?;
+        if let Some(date) = day
+            && date <= today
+            && closed == Some(false)
+        {
+            return Ok((date.to_string(), (date < today).then_some(checked)));
+        }
+        let unavailable: Option<bool> = response.take(1).map_err(AppError::from)?;
+        if unavailable != Some(true) {
+            return Err(AppError::new("stock.bad_movement_day")
+                .with("day", usable.to_string())
+                .on_field("movedOn"));
+        }
+        use chrono::Datelike;
+        usable = usable
+            .with_day(1)
+            .and_then(|d| d.pred_opt())
+            .ok_or_else(|| AppError::new("stock.move_without_a_day"))?;
+    }
+}
+
 /// Goods of a service job put back on the shelf they left (spec 090): the
 /// books put their cost back by the kind named.
 pub async fn put_back(

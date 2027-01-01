@@ -494,7 +494,19 @@ async fn goods_arrive_in_the_unit_ordered_and_move_the_average() -> Result<()> {
 /// move names the currency, the rate and its day.
 #[tokio::test]
 async fn a_receipt_in_dollars_is_costed_at_its_own_day_s_rate() -> Result<()> {
+    dollar_receipt(false).await
+}
+
+#[tokio::test]
+async fn goods_day_receipt_uses_the_rate_before_the_change() -> Result<()> {
+    dollar_receipt(true).await
+}
+
+async fn dollar_receipt(late: bool) -> Result<()> {
     let world = ready().await?;
+    world
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-12-29T09:00:00Z").unwrap());
     let today = world.buyer.today().to_string();
     xlarge_module_currency::actions::set_rate(
         &world.handle,
@@ -535,18 +547,43 @@ async fn a_receipt_in_dollars_is_costed_at_its_own_day_s_rate() -> Result<()> {
     let order = orders::get(&world.handle, &order.row.id).await?;
     orders::submit(&world.buyer, at(&order)).await?;
     decide(&world, &world.manager, &order.row.id).await?;
-    orders::receive(
-        &world.buyer,
-        Receiving {
-            id: order.lines[0].id.clone(),
-            qty: d("10"),
-            place: "STOCK".into(),
-            lot: None,
-            produced_on: None,
-            expires_on: None,
-        },
-    )
-    .await?;
+    if late {
+        world.db.advance_days(2);
+        let entered = world.buyer.today().to_string();
+        xlarge_module_currency::actions::set_rate(
+            &world.handle,
+            serde_json::from_value(serde_json::json!({"currency":"USD","day":entered,"rate":"50"}))
+                .unwrap(),
+            "TRY",
+            &entered,
+            &world.buyer.principal().user,
+        )
+        .await?;
+        let receive = xlarge_module_purchase::actions::definitions()
+            .into_iter()
+            .find(|a| a.name == "purchase.receive")
+            .unwrap();
+        (receive.handler)(
+            world.buyer.clone(),
+            serde_json::json!({
+                "id":order.lines[0].id, "qty":"10","place":"STOCK","movedOn":today
+            }),
+        )
+        .await?;
+    } else {
+        orders::receive(
+            &world.buyer,
+            Receiving {
+                id: order.lines[0].id.clone(),
+                qty: d("10"),
+                place: "STOCK".into(),
+                lot: None,
+                produced_on: None,
+                expires_on: None,
+            },
+        )
+        .await?;
+    }
     let moved: Vec<serde_json::Value> = world
         .handle
         .conn()

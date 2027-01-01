@@ -138,7 +138,7 @@ pub(super) async fn named(handle: &Handle, input: &Moving) -> Result<Named> {
 /// A refusal on the second line takes the first with it. The previous system
 /// wrote one row per move and left the other side implicit, so a half-written
 /// transfer was a real state it could reach.
-/// `on_day` is the workspace's day the move is made on (`ctx.today()`), and
+/// `on_day` is the business day of the move in the workspace, and
 /// the day the expiry rule judges the lot against.
 pub async fn move_stock(
     handle: &Handle,
@@ -191,6 +191,24 @@ pub(crate) async fn move_stock_booked(
     kinds: (&'static str, &'static str),
     variant: Option<String>,
 ) -> Result<Vec<Move>> {
+    checked_move(
+        handle, by, reason, input, on_day, rate, kinds, variant, None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn checked_move(
+    handle: &Handle,
+    by: &str,
+    reason: &str,
+    input: Moving,
+    on_day: &str,
+    rate: Option<crate::model::RateUsed>,
+    kinds: (&'static str, &'static str),
+    variant: Option<String>,
+    check_count: Option<bool>,
+) -> Result<Vec<Move>> {
     if input.qty <= Decimal::ZERO {
         return Err(AppError::new("stock.quantity_must_be_positive").on_field("qty"));
     }
@@ -226,8 +244,8 @@ pub(crate) async fn move_stock_booked(
              LET $incoming = [type::record('product', $product_id)];
              {SHELF_RULE}
              {body}
-             RETURN SELECT {MOVE_FIELDS} FROM stock_move
-                    WHERE product = $product {READ_AND} ORDER BY at DESC LIMIT 2;"
+             RETURN SELECT {MOVE_FIELDS} FROM type::record('stock_move', $out_id), type::record('stock_move', $in_id)
+                    WHERE product = $product {READ_AND} ORDER BY at DESC;"
             ))
             .bind("product_id", &product)
             .bind("variant_id", &variant)
@@ -241,6 +259,7 @@ pub(crate) async fn move_stock_booked(
             .bind("reference", tidy(input.reference.clone()))
             .bind("by", by)
             .bind("on_day", on_day)
+            .bind("check_count", check_count)
             .bind(
                 "rate_currency",
                 rate.as_ref().map(|rate| rate.currency.clone()),
@@ -429,7 +448,7 @@ fn move_body(books: &str) -> String {
              -- costed, so for any other move the order changes nothing.
              CREATE type::record('stock_move', $in_id) SET
                  product = $product, variant = $variant, lot = $lot,
-                 location = $to, company = $move_company, guard_slot = $stock_slot,
+                 location = $to, company = $move_company, guard_slot = $stock_slot, count_checked = $check_count,
                  qty = type::decimal($qty), reason = $reason,
                  value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,
@@ -481,6 +500,33 @@ fn move_body(books: &str) -> String {
                  }};
              }};"
     )
+}
+
+/// A warning or a refusal on any serial leaves the entire receipt out.
+pub(super) async fn receive_units(
+    handle: &Handle,
+    by: &str,
+    day: &str,
+    moves: Vec<serde_json::Value>,
+    check_count: Option<bool>,
+) -> Result<Vec<Move>> {
+    let body = moves_statement();
+    let mut write = handle
+        .guarded(format!(
+            "{body}
+         LET $ids = array::flatten($moves.map(|$row| [
+             type::record('stock_move', $row.in_id),
+             type::record('stock_move', $row.out_id)
+         ]));
+         RETURN SELECT {MOVE_FIELDS} FROM stock_move WHERE id IN $ids {READ_AND}
+             ORDER BY at, id;"
+        ))
+        .bind("moves", moves)
+        .bind("check_count", check_count);
+    for (key, value) in move_binds(handle, by, day)? {
+        write = write.bind(key, value);
+    }
+    write.run().await?.answer()
 }
 
 /// One move checked and named as `move_stock` checks it, not yet written: a

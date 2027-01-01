@@ -12,3 +12,5 @@ Each unit has its own serial number. You can’t yet set up a product to use ser
 1. In **Receive stock**, enter a quantity of 1.
 2. Enter the serial number in **Batch**. **Batch** takes only a number that is already registered, and not one that is on a shelf.
 3. If the number is new, receive the unit from its purchase order line and enter the number in **Supplier's batch**.
+
+Enter the day the goods arrived or leave the date blank for today. The month must be open. The supplier’s bill keeps its own date.
