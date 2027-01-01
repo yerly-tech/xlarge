@@ -609,3 +609,21 @@ async fn delegations_cleared_by(
     }
     Ok(dropped)
 }
+
+/// End the linked request in the transaction taking a document out of
+/// waiting. The caller has already checked the document and its version.
+/// The step event checks the person's right to stop this request as usual.
+pub const WITHDRAW_REQUEST: &str = "
+    IF $withdraw != NONE {
+        LET $linked = (SELECT id FROM type::record('approval_request', $withdraw)
+            WHERE state = 'pending' AND action = $approval_action AND about = $id
+              AND record::id(company ?? company:the) = $approval_company)[0];
+        IF $linked != NONE {
+            LET $open_step = (SELECT VALUE id FROM approval_step
+                WHERE request = $linked.id AND decision = NONE ORDER BY position LIMIT 1)[0];
+            UPDATE $open_step SET decision = 'rejected',
+                decided_by = type::record('app_user', $withdraw_by), decided_at = time::now();
+            UPDATE type::record('approval_request', $withdraw) SET state = 'rejected',
+                resolved_at = time::now();
+        };
+    };";

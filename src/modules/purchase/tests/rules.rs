@@ -68,6 +68,7 @@ pub(super) async fn ready_in(currency: &str) -> Result<World> {
     xlarge_module_stock::extend(&handle).await?;
     xlarge_module_stock::actions::seed_locations(&handle).await?;
     xlarge_module_purchase::migrate(&handle).await?;
+    xlarge_module_purchase::extend(&handle).await?;
     xlarge_module_purchase::seed(&handle).await?;
     // A return to a supplier writes its invoice (spec 025).
     xlarge_module_invoice::migrate(&handle).await?;
@@ -5285,5 +5286,40 @@ async fn award_terms_cheapest_gram_keeps_its_precision() -> Result<()> {
     offer_terms(&world, &id, Some("0.005"), "50", "TRY").await?;
     let found = rfqs::get(&world.buyer, &id).await?;
     assert_eq!(found.cheapest_price, Some(d("0.0025")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn stopping_either_side_releases_the_order_and_the_request() -> Result<()> {
+    let world = ready().await?;
+    for route in ["refusal", "withdrawal", "draft"] {
+        let order = an_order(&world, "2", "KG", "25").await?;
+        let sent = orders::submit(&world.buyer, at(&order)).await?;
+        let step = step_of(&world.handle, &order.row.id).await?;
+        if route == "draft" {
+            orders::withdraw(&world.buyer, at(&sent)).await?;
+        } else {
+            let who = if route == "refusal" {
+                &world.manager
+            } else {
+                &world.buyer
+            };
+            approval::decide(
+                who,
+                &xlarge_module_purchase::approvals::definitions(),
+                &step,
+                "rejected",
+            )
+            .await?;
+        }
+        let again = orders::get(&world.handle, &order.row.id).await?;
+        assert_eq!(again.row.state, "draft", "{route}");
+        assert!(again.row.request.is_none());
+        assert!(
+            approval::inbox(&world.handle, world.manager.actor())
+                .await?
+                .is_empty()
+        );
+    }
     Ok(())
 }

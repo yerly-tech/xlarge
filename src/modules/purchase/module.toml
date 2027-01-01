@@ -2,7 +2,7 @@ key = "purchase"
 name = "Purchase"
 group = "commercial"
 edition = "community"
-schema_version = 34
+schema_version = 35
 # Suppliers are partners, lines are products at a buying VAT rate in a
 # currency the workspace offers, and receipts are stock's moves (stock turns
 # the unit ordered into its own); a return to a supplier writes the invoice
@@ -15,7 +15,7 @@ uses = ["accounting"]
 # All nine extension points, declared even where empty, so a reader never has
 # to wonder whether this module reaches into something.
 [extends]
-schema = []       # fields this module adds to another module's tables
+schema = ["approval_request"]
 actions = [
   "purchase.orders", "purchase.late", "purchase.order", "purchase.order_line", "purchase.create_order",
   "purchase.update_order", "purchase.set_billing", "purchase.lock_order", "purchase.unlock_order",

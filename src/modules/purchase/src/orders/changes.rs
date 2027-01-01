@@ -5,7 +5,7 @@ use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
-use xlarge_platform::{ids, series};
+use xlarge_platform::{approval::WITHDRAW_REQUEST, ids, series};
 
 use super::{
     SERIES, approve_again, ask_for_approval, base_of, currency_named, get, money, places_of,
@@ -392,12 +392,19 @@ async fn set_state(ctx: &Ctx, at: At, state: &str) -> Result<Order> {
     handle
         .guarded(format!(
             "{RELEASE_ORDER}
-             UPDATE type::record('purchase_order', $id) SET state = $state,
+             LET $previous = (UPDATE type::record('purchase_order', $id) SET state = $state,
                  cancelled_on = IF $state = 'cancelled' THEN $today ELSE cancelled_on END,
                  request = IF $state = 'draft' THEN NONE ELSE request END,
                  version = version + 1
-             WHERE {READ_IN};"
+             WHERE version = $version AND {READ_IN} RETURN BEFORE)[0];
+             IF $previous = NONE {{ THROW '{{\"code\":\"purchase.stale\",\"field\":\"version\"}}' }};
+             LET $withdraw = IF $previous.state = 'waiting' THEN $previous.request ELSE NONE END;
+             LET $approval_company = record::id($previous.company ?? company:the);
+             {WITHDRAW_REQUEST}"
         ))
+        .bind("withdraw_by", ctx.actor())
+        .bind("approval_action", "purchase.approve")
+        .bind("version", at.version)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("id", found.id.clone())
