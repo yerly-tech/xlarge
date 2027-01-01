@@ -1,3 +1,6 @@
+-- sales, schema version 23: a draft line edit and automatic confirmation
+-- contend on the same order. Installing the event changes no existing rows.
+--
 -- sales, schema version 22 (spec 189): a team named on a record belongs to the
 -- record's company, and a target to the company it was set in. A row from
 -- before is given its company once.
@@ -375,6 +378,11 @@ DEFINE EVENT OVERWRITE sales_order_line_only_on_a_draft ON TABLE sales_order_lin
     THEN { THROW '{"code":"sales.order_not_draft","field":"state","params":{"state":"'
         + 'sales.order_state.' + (IF $event = "DELETE" THEN $before.sales_order ELSE $after.sales_order END).state
         + '"}}' };
+DEFINE EVENT OVERWRITE sales_order_line_moves_advance ON TABLE sales_order_line
+    WHEN $event IN ['CREATE','UPDATE','DELETE'] THEN {
+        LET $parent_order = IF $event = 'DELETE' THEN $before.sales_order ELSE $after.sales_order END;
+        UPDATE $parent_order SET version += 1 WHERE state = 'draft' AND prepayment_state = 'due';
+    };
 DEFINE INDEX OVERWRITE sales_order_line_order ON sales_order_line FIELDS sales_order, position;
 
 -- sales, schema version 3: subscriptions, salespeople and targets (spec 018).

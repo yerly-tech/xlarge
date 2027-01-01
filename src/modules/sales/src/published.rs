@@ -13,7 +13,7 @@ pub use crate::actions::places_of;
 pub use crate::cost::{UnitCost, ask, cost_of_qty, kurus_of};
 pub use crate::delivery_fee::{DeliveryFee, DeliveryPrice};
 pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
-pub use crate::orders::settle_prepayment_checked;
+pub use crate::orders::{settle_prepayment_checked, settle_priced_prepayment};
 pub use crate::prepay::{
     Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, quote_instructions,
     refresh_advance, split_gross,

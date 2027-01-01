@@ -908,3 +908,14 @@ async fn a_cancelled_draft_keeps_its_booked_money_visible_until_refund() -> Resu
     assert!(engine::look_at(&a.ctx).await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_price_change_during_confirmation_keeps_the_draft() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx.handle().conn().query("DEFINE EVENT raise_price ON invoice WHEN $after.state='issued' AND $before.state='draft' THEN {
+        UPDATE sales_order_line SET unit_price=200dec, version+=1 WHERE sales_order=$after.sales_order;
+    }").await?.check()?;
+    let _result = a.confirm().await;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    Ok(())
+}

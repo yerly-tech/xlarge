@@ -1288,7 +1288,13 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
             err
         }
     })?;
-    confirm_advance(ctx, &order, &row.id).await?;
+    // Numbering writes the order. Reprice after it, then fence that exact
+    // version in the confirmation write.
+    let order =
+        xlarge_module_sales::published::order_prepay(ctx.handle(), &row.document_id).await?;
+    if order.state == "draft" && order.currency == row.currency {
+        confirm_advance(ctx, &order, &row.id).await?;
+    }
     Ok(invoice)
 }
 
@@ -1303,7 +1309,7 @@ async fn confirm_advance(
         return Ok(());
     }
     let confirmed =
-        xlarge_module_sales::published::settle_prepayment_checked(ctx, &order.id, |write| {
+        xlarge_module_sales::published::settle_priced_prepayment(ctx, &order.id,order.version, |write| {
             // For a new advance only the receipt clears the refusal.
             // A concurrent refund or manual decision writes this same row.
             write

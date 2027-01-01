@@ -36,11 +36,22 @@ pub async fn settle_prepayment_checked<'a>(
     if order.row.state == "confirmed" {
         return Ok(order);
     }
+    settle_priced_prepayment(ctx, id, order.row.version, check).await
+}
+
+/// The amount being checked was priced at this version. A changed line
+/// invalidates it just like a change to the percentage or currency.
+pub async fn settle_priced_prepayment<'a>(
+    ctx: &'a Ctx,
+    id: &str,
+    version: i64,
+    check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
+) -> Result<Order> {
     confirm_inner(
         ctx,
         At {
-            id: order.row.id,
-            version: order.row.version,
+            id: id.to_owned(),
+            version,
         },
         true,
         check,
