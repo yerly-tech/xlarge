@@ -341,8 +341,8 @@ extends_sha256 = "ab853a71be9e56053ac1631ff6772bdeec05f960c0417fee2d68787a09babb
 
 [[module]]
 key = "stock"
-schema_version = 63
-schema_sha256 = "13604320203474f1194969935885bed054acaf764e7ba568d7f3ca28ed2efc01"
+schema_version = 64
+schema_sha256 = "4a9fc61b6125bd03f90c483b06ff386e9629274b51538381e6b78a37b1d2e84a"
 extends_sha256 = "3b793f05b2cd1996ffcbfccc057918de6ab1c489d76283e48e6e7d18e169fd5d"
 
 [[module]]
