@@ -55,6 +55,7 @@
 "dashboards.kind.chart" = "Chart"
 "dashboards.kind.list" = "List"
 "dashboards.kind.formula" = "Formula"
+"dashboards.help.formula" = "A formula shows the movement over the selected days, so for the balance at the end of a day choose that date on the balance sheet."
 "dashboards.field.formula" = "Formula"
 "dashboards.ready.accounting" = "Accounting"
 "dashboards.ready.sales" = "Sales"

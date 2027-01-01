@@ -55,6 +55,7 @@
 "dashboards.kind.chart" = "Diagramm"
 "dashboards.kind.list" = "Liste"
 "dashboards.kind.formula" = "Formel"
+"dashboards.help.formula" = "Eine Formel zeigt die Bewegungen im gewählten Zeitraum, den Saldo zum Tagesende sehen Sie in der Bilanz zum jeweiligen Datum."
 "dashboards.field.formula" = "Formel"
 "dashboards.ready.accounting" = "Buchhaltung"
 "dashboards.ready.sales" = "Verkauf"
