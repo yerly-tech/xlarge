@@ -268,13 +268,7 @@ pub async fn waiting_for(handle: &Handle, person: &str) -> Result<usize> {
     Ok(n.unwrap_or(0))
 }
 
-/// The whole of what this person could decide, unpaged.
-///
-/// Nothing a person opens reads through this any more — the screen takes
-/// `inbox_page` and the dashboard's number takes `waiting_for`. It is still
-/// here because `shell::metrics` counts its length, and a list that grows with
-/// use has no business being read for a count: that call is a one-line change
-/// to `waiting_for`, and this goes with it.
+/// The complete inbox. The screen uses `inbox_page` and the dashboard uses `waiting_for`.
 pub async fn inbox(handle: &Handle, person: &str) -> Result<Vec<Pending>> {
     let (every, mine, here) = companies_here(handle);
     let mut response = handle
@@ -314,7 +308,9 @@ pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_js
         "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS}, position FROM approval_step
          WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
          AND (({WAITING}) OR (((request.on_delivery != true AND request.requested_by = type::record('app_user', $person)) OR type::record('app_user', $person) IN fn::behind(request))
-            AND ($every OR record::id(request.company ?? type::record('company', 'the')) IN $mine)
+            AND ($every OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
+                AND (string::starts_with(request.subject, 'action:') = false
+                     OR record::id(request.company ?? company:the) = $here)))
             AND decision = NONE AND request.state = 'pending'))
          ORDER BY position LIMIT 1; }}"
     )).bind(("id",id.to_owned())).bind(("person",ctx.principal().user.clone()))

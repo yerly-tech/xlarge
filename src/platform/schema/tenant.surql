@@ -1269,7 +1269,7 @@ DEFINE FUNCTION OVERWRITE fn::approval_roster() -> object {
     LET $people = (SELECT id, fn::role_rank(role) AS rank, email, modules,
             $by_user[record::id(id)] ?? $fallback AS companies FROM app_user
         WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now())
-          AND role != 'staff' ORDER BY email);
+        ORDER BY email);
     LET $loans = (SELECT delegate AS person, lender, created_at FROM approval_delegation
         WHERE ended_at = NONE AND starts_at <= time::now() AND ends_at > time::now()
         ORDER BY created_at);
@@ -1284,17 +1284,19 @@ DEFINE FUNCTION OVERWRITE fn::viewer_authority($roster: object, $viewer: record<
     RETURN { people: $people, loans: $loans };
 };
 
--- Each choice consumes a person and, when needed, the authority lent
--- to them. Keep the direct requester out even when no choice remains.
+-- Each approval consumes a person and any authority lent to them.
+-- The direct requester cannot sign their own original request.
 DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $action: string,
     $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array, $refuse: bool, $continuing: bool, $roster: object) -> object {
     LET $needs = $roles.map(|$role| fn::role_rank($role));
     LET $later = array::slice($needs, 1);
     LET $app = string::split($action, '.')[0];
     LET $platform = $app IN fn::platform_apps();
+    LET $staff = fn::role_rank('staff');
     LET $eligible = array::filter($roster.people, |$p| $company IN $p.companies
-        AND ($platform OR $p.modules = NONE OR $app IN $p.modules)
-        AND ($p.id NOT IN $held OR ($refuse AND $p.id IN $behind)));
+        AND (($refuse AND $p.id IN $behind) OR
+            ($p.rank > $staff AND $p.id NOT IN $held
+             AND ($platform OR $p.modules = NONE OR $app IN $p.modules))));
     -- A signer running an approved write is the next request's nominal
     -- asker. Prefer anyone else, even the first asker, before that signer.
     LET $without = array::filter($eligible, |$p| $p.id != $direct);
@@ -1374,8 +1376,8 @@ DEFINE FUNCTION OVERWRITE fn::approval_card($r: record<approval_request>, $step:
 DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE approval_step
     WHEN $event != "DELETE" AND $after.decided_by != NONE
     THEN {
-        -- Segregation of duties (docs/invariants.md 128). The asker cannot be
-        -- the decider, whatever their role would otherwise allow.
+        -- Check the exact person and lender against the choices for this
+        -- decision, including writes that bypass the inbox.
         LET $behind = fn::behind($after.request);
         LET $choices = fn::step_choices($after.request, $after.id, $after.decision = 'rejected', fn::approval_roster()).choices;
         LET $valid = array::filter($choices, |$c| $c.person = $after.decided_by

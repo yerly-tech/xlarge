@@ -217,6 +217,13 @@ pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> R
     if !of_their_companies(ctx.handle(), &asked) {
         return Err(AppError::forbidden("approvals.of_another_company").on_field("step"));
     }
+    if !crate::permission::allows_for(ctx.principal(), "approvals.approve")
+        && (decision != "rejected" || !asked.approval_chain.contains(&ctx.principal().user))
+    {
+        return Err(AppError::forbidden("action.not_allowed")
+            .with("action", "approvals.decide")
+            .with("permission", "approvals.approve"));
+    }
     let mut prepared =
         if decision == "approved" && gated_write(&asked.subject) != Some(&asked.action) {
             ctx.continuing(asked.askers.clone(), asked.approval_chain.clone())

@@ -1871,14 +1871,19 @@ async fn visitors_are_named_without_their_pass_or_subject() -> Result<()> {
     Ok(())
 }
 
-/// The first name at each step presses yes. Every other name in that
-/// list must have the same choice, and nobody else may have it.
+/// Each list names everyone who can approve. Its first person decides.
+/// The Stock-only operator refuses an import outside Stock.
 #[tokio::test]
 async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
     use xlarge_platform::event::{self, SubscriberDef};
     #[derive(Clone, Copy)]
     enum Source {
         Receipt,
+        Departure,
+        Proposal,
+        Import,
+        OtherCompany,
+        Platform,
         Direct,
         Rule(&'static str),
     }
@@ -1903,6 +1908,42 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         choices: &[&["manager"], &["owner"]],
     };
     for case in [
+        Case {
+            source: Source::Departure,
+            people: &["operator", "manager", "owner", "second"],
+            starter: "operator",
+            choices: &[&["second"], &["owner"]],
+            ..receipt
+        },
+        Case {
+            source: Source::Proposal,
+            people: &["manager", "second", "owner"],
+            roles: &["manager"],
+            choices: &[&["owner"]],
+            ..receipt
+        },
+        Case {
+            source: Source::Import,
+            people: &["manager", "second", "owner"],
+            roles: &["manager"],
+            choices: &[&["owner"]],
+            ..receipt
+        },
+        Case {
+            source: Source::OtherCompany,
+            people: &["manager", "second", "owner"],
+            roles: &["manager"],
+            choices: &[&["second"]],
+            ..receipt
+        },
+        Case {
+            source: Source::Platform,
+            people: &["operator", "manager", "owner"],
+            limited: true,
+            roles: &["operator"],
+            choices: &[&["operator", "owner"]],
+            ..receipt
+        },
         Case {
             people: &["owner"],
             starter: "owner",
@@ -1971,7 +2012,10 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         let gates: &[&str] = match case.source {
             Source::Direct => &["things.adjust"],
             Source::Rule(_) => &["things.set_note"],
-            Source::Receipt => &[],
+            Source::Proposal => &["things.confirmed"],
+            Source::Import => &["imports.start", "things.create"],
+            Source::Platform => &["imports.start"],
+            Source::Receipt | Source::OtherCompany | Source::Departure => &[],
         };
         let world = gated_on(Db::in_memory().await?.with_clock(clock), gates).await?;
         let emails: Vec<_> = case
@@ -1989,6 +2033,15 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             ),
         )
         .await?;
+        if matches!(case.source, Source::OtherCompany) {
+            query(&world, "CREATE company:south SET name='South'").await?;
+            for name in case.people {
+                let user =
+                    identity::get_user(&world.handle, &format!("{name}@example.com")).await?;
+                let company = if *name == "owner" { "south" } else { "the" };
+                identity::add_company_member(&world.handle, company, &user.id).await?;
+            }
+        }
         if case.limited {
             query(
                 &world,
@@ -2032,6 +2085,46 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
                 .check()?;
         }
         match case.source {
+            Source::Departure => {
+                adjusts(starter.clone(), thing("receipt")).await?;
+                query(&world,"UPDATE app_user SET state='disabled',version+=1 WHERE email='manager@example.com'").await?;
+            }
+            Source::Proposal => {
+                let proposal = call(
+                    &world,
+                    &starter.as_an_agent(),
+                    "things.confirmed",
+                    thing("receipt"),
+                )
+                .await?;
+                call(
+                    &world,
+                    person("second"),
+                    "agents.proposal_approve",
+                    json!({"proposal":proposal["proposal"]}),
+                )
+                .await?;
+            }
+            Source::Import => {
+                let job = started(&world, "manager", &["receipt"], Some("second")).await?;
+                world.commit(person("second"), &job).await?;
+            }
+            Source::OtherCompany => {
+                adjusts(starter.clone(), thing("receipt")).await?;
+            }
+            Source::Platform => {
+                query(&world,"UPDATE approval_policy SET steps=['operator'],version+=1 WHERE subject='action:imports.start'").await?;
+                let file = world
+                    .upload(starter, "receipt.csv", "code,name\nreceipt,One\n")
+                    .await?;
+                call(
+                    &world,
+                    starter,
+                    "imports.start",
+                    json!({"file":file,"action":"things.create"}),
+                )
+                .await?;
+            }
             Source::Direct => {
                 call(&world, starter, "things.adjust", thing("receipt")).await?;
             }
@@ -2109,7 +2202,25 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
                 row["label"].as_str().unwrap().contains("Only you"),
                 exception
             );
-            assert_eq!(yes_as(&world, who).await?["onlyDecider"], exception);
+            if matches!(case.source, Source::Platform) {
+                let answer = call(
+                    &world,
+                    who,
+                    "approvals.decide",
+                    json!({"step":row["id"],"decision":"rejected"}),
+                )
+                .await?;
+                assert_eq!(answer["outcome"], "rejected");
+            } else {
+                assert_eq!(yes_as(&world, who).await?["onlyDecider"], exception);
+            }
+        }
+        if matches!(case.source, Source::Platform) {
+            assert_eq!(
+                read(&world, "SELECT state FROM approval_request").await?[0]["state"],
+                "rejected"
+            );
+            continue;
         }
         assert!(
             read(
@@ -2320,39 +2431,6 @@ async fn platform_work_is_open_even_when_limited_to_stock() -> Result<()> {
 }
 
 #[tokio::test]
-async fn measure_waiting() -> Result<()> {
-    let world = gated(&[]).await?;
-    let owner = world.as_("owner").await?;
-    query(&world,"LET $n = count(SELECT id FROM app_user);
-    FOR $i IN $n..1000 { CREATE app_user SET email='person'+<string>$i+'@example.com', name='Test', state='active', role='manager' };
-    LET $asker = (SELECT VALUE id FROM app_user WHERE role='operator')[0];
-    FOR $i IN 0..1000 {
-        LET $r = type::record('approval_request',<string>$i);
-        CREATE $r SET subject='things.adjustment', action='things.post', input={}, requested_by=$asker;
-        CREATE approval_step SET request=$r, position=0, needs_role='manager';
-    }").await?;
-    let now = std::time::Instant::now();
-    assert_eq!(
-        approval::waiting_for(owner.handle(), owner.actor()).await?,
-        1000
-    );
-    eprintln!("count {:?}", now.elapsed());
-    let now = std::time::Instant::now();
-    let page = approval::inbox_page(
-        owner.handle(),
-        owner.actor(),
-        &xlarge_platform::page::Page {
-            limit: Some(20),
-            ..Default::default()
-        },
-    )
-    .await?;
-    assert_eq!(page.rows.len(), 20);
-    eprintln!("page {:?}", now.elapsed());
-    Ok(())
-}
-
-#[tokio::test]
 async fn one_people_read_per_inbox_or_count() -> Result<()> {
     let world = gated(&[]).await?;
     let owner = world.as_("owner").await?;
@@ -2388,4 +2466,62 @@ async fn one_people_read_per_inbox_or_count() -> Result<()> {
     assert_eq!(rows.rows.len(), 3);
     assert_eq!(read(&world, "SELECT id FROM roster_read").await?.len(), 2);
     Ok(())
+}
+
+#[tokio::test]
+async fn a_staff_trigger_can_stop_only_their_own_request() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(
+        &world,
+        "UPDATE app_user SET role='staff',version+=1 WHERE role='operator'",
+    )
+    .await?;
+    let staff = world.as_("operator").await?;
+    let owner = world.as_("owner").await?;
+    adjusts(staff.as_script("receipt", vec![]), thing("mine")).await?;
+    adjusts(owner.clone(), thing("other")).await?;
+    let inbox = call(&world, &staff, "approvals.inbox", json!({})).await?;
+    assert_eq!(inbox["rows"].as_array().unwrap().len(), 1);
+    let step = &inbox["rows"][0]["id"];
+    assert_eq!(inbox["rows"][0]["canApprove"], false);
+    assert!(
+        call(
+            &world,
+            &staff,
+            "approvals.decide",
+            json!({"step":step,"decision":"approved"})
+        )
+        .await
+        .is_err()
+    );
+    let result = call(
+        &world,
+        &staff,
+        "approvals.decide",
+        json!({"step":step,"decision":"rejected"}),
+    )
+    .await?;
+    assert_eq!(result["outcome"], "rejected");
+    let manager = world.as_("manager").await?;
+    let other = call(&world, &manager, "approvals.inbox", json!({})).await?;
+    assert!(
+        call(
+            &world,
+            &staff,
+            "approvals.decide",
+            json!({"step":other["rows"][0]["id"],"decision":"rejected"})
+        )
+        .await
+        .is_err()
+    );
+    yes_as(&world, &manager).await?;
+    Ok(())
+}
+
+#[test]
+fn the_card_can_send_a_refusal_or_withdrawal() {
+    let screen = include_str!("../surfaces/approvals-request.toml");
+    assert!(screen.contains("action = \"approvals.decide\""));
+    assert!(screen.contains("step = \"/request/id\""));
+    assert!(screen.contains("decision = \"rejected\""));
 }

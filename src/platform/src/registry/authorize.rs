@@ -139,7 +139,10 @@ impl Registry {
 
         // One check, for every way in. A handler cannot opt out of this because
         // there is no other path to a handler.
-        if !crate::permission::allows_for(ctx.principal(), def.permission) {
+        // A person can also stop their own request. prepare_decision
+        // checks ownership before hooks run, and the event checks it again.
+        let personal = def.name == super::DECIDE && ctx.principal().is_person();
+        if !personal && !crate::permission::allows_for(ctx.principal(), def.permission) {
             tracing::warn!(
                 action = def.name,
                 role = ctx.role().as_str(),

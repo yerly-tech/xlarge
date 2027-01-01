@@ -24,3 +24,13 @@ rows = [
   { field = "needs_role", label = "approvals.field.needs_role", enum_prefix = "identity.role." },
   { field = "requested_at", label = "approvals.field.requested_at", format = "datetime" },
 ]
+
+[[components]]
+id = "refuse"
+type = "Button"
+parent = "root"
+label = "approvals.decision.rejected"
+action = "approvals.decide"
+context = { step = "/request/id", decision = "rejected" }
+confirm = true
+after = "screen:approvals.waiting"
