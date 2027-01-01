@@ -72,6 +72,8 @@ async fn owners(handle: &Handle) -> Result<i64> {
 async fn a_workspace_at_115_keeps_an_owner_and_what_was_lent_before() -> Result<()> {
     let (_db, handle) = at_115().await?;
     assert!(identity::migrate(&handle).await?);
+    // Definitions are live before the background index build publishes the version.
+    crate::index_build::recorded(&handle, "identity", identity::SCHEMA_VERSION).await?;
     assert_eq!(
         schema::current_version(&handle, "identity").await?,
         Some(identity::SCHEMA_VERSION)

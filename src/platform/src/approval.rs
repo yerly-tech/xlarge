@@ -220,9 +220,7 @@ pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> R
     if !crate::permission::allows_for(ctx.principal(), "approvals.approve")
         && (decision != "rejected" || !asked.approval_chain.contains(&ctx.principal().user))
     {
-        return Err(AppError::forbidden("action.not_allowed")
-            .with("action", "approvals.decide")
-            .with("permission", "approvals.approve"));
+        return Err(AppError::forbidden("approvals.not_senior_enough").on_field("decidedBy"));
     }
     let mut prepared =
         if decision == "approved" && gated_write(&asked.subject) != Some(&asked.action) {

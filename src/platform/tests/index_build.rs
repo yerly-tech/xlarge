@@ -57,7 +57,7 @@ async fn ready(handle: &Handle, index: &str, table: &str) -> Result<Option<i64>>
     .expect("index ready")
 }
 
-async fn recorded(handle: &Handle, module: &str, version: u32) -> Result<()> {
+pub(super) async fn recorded(handle: &Handle, module: &str, version: u32) -> Result<()> {
     tokio::time::timeout(TEST_BUDGET, async {
         while schema::current_version(handle, module).await? != Some(version) {
             tokio::time::sleep(Duration::from_millis(50)).await;

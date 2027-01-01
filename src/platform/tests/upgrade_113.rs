@@ -147,6 +147,8 @@ async fn upgrades_twice(from: u32, shipped: &str) -> Result<()> {
 
     for round in ["the first upgrade", "the second upgrade"] {
         assert!(identity::migrate(&handle).await?, "{round}");
+        // Definitions are live before the background index build publishes the version.
+        crate::index_build::recorded(&handle, "identity", identity::SCHEMA_VERSION).await?;
         assert_eq!(
             schema::current_version(&handle, "identity").await?,
             Some(identity::SCHEMA_VERSION),
