@@ -710,3 +710,48 @@ pub async fn movement_day(
             .ok_or_else(|| AppError::new("stock.move_without_a_day"))?;
     }
 }
+
+/// Outcome of a sale already completed at a disconnected counter.
+/// The correction excludes the sale's own entry.
+#[derive(Debug, serde::Deserialize, SurrealValue)]
+pub struct RecordedSale {
+    pub day: String,
+    pub correction: Decimal,
+}
+
+/// Record a fact from a till. Human shipments retain the shortage guard.
+/// A closed period moves the fact to the current open day.
+pub async fn recorded_sale(
+    handle: &Handle,
+    by: &str,
+    selling: Selling,
+    sold: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+) -> Result<RecordedSale> {
+    let day = sold.min(today).to_string();
+    let mut moves = sale_moves(handle, by, vec![selling], &day).await?;
+    moves
+        .binds
+        .push(("counter_today", today.to_string().into()));
+    let write = handle.guarded(
+        "LET $recorded_sale = true;
+         LET $on_day = IF fn::books_closed_between($on_day, $counter_today)
+             THEN $counter_today ELSE $on_day END;
+         LET $books_day = $on_day;",
+    );
+    moves
+        .append_to(write)
+        .and(
+            "LET $trigger = type::record('stock_move', $moves[0].out_id);
+         LET $shelf_company = $trigger.company;
+         LET $changes = SELECT VALUE (cover_change ?? 0dec) +
+             IF move.books_kind != NONE AND previous_value != NONE THEN
+                 math::abs(value) - math::abs(previous_value) ELSE 0dec END
+             FROM stock_move_cost WHERE revised_by = $trigger AND company = $shelf_company;
+         RETURN { day: $on_day, correction: <decimal>math::sum($changes) };",
+        )
+        .run()
+        .await?
+        .answer::<Option<RecordedSale>>()?
+        .ok_or_else(|| AppError::internal("stock.no_shelf_line"))
+}

@@ -251,6 +251,7 @@ DEFINE FIELD OVERWRITE reference ON stock_move TYPE option<string>;
 
 -- An event sees the statement's input, not the caller's LET bindings.
 -- Pass the write's slot through $input without storing it on the ledger.
+DEFINE FIELD OVERWRITE counter_sale ON stock_move TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE check_count ON stock_move TYPE option<bool> VALUE NONE;
 DEFINE FIELD OVERWRITE guard_slot ON stock_move TYPE option<int> VALUE NONE;
 
@@ -488,7 +489,11 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             };
             UPSERT type::record('stock_serial', record::id($after.lot)) SET units = $units;
         };
-        IF $after.location.kind = 'internal' AND $balance < 0dec {
+        -- A recorded counter sale is a fact. Only this path can leave
+        -- units waiting for the next receipt to establish their cost.
+        LET $counter = $after.counter_sale = true AND $after.books_kind = 'delivery.cost'
+            AND $after.reason = 'issue' AND $after.qty < 0dec;
+        IF !$counter AND $after.location.kind = 'internal' AND $balance < 0dec {
             LET $short = '"asked":"' + <string>math::abs($after.qty)
                 + '","available":"' + <string>($balance - $after.qty)
                 + '","place":"' + fn::json_text($after.location.code) + '"';
@@ -515,7 +520,7 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- Walk back from today's balance, undoing later days. Every
         -- warehouse and batch is a sum of these disjoint shelf balances.
         -- A row from before this version has no watermark yet.
-        IF $after.location.kind = 'internal' AND $day != NONE AND $after.qty < 0dec
+        IF !$counter AND $after.location.kind = 'internal' AND $day != NONE AND $after.qty < 0dec
            AND ($last = NONE OR $last > $day) {
             LET $later = SELECT moved_on, math::sum(qty) AS change FROM stock_move
                 WHERE product = $product AND company = $after.company
@@ -783,6 +788,8 @@ DEFINE FIELD OVERWRITE unvalued ON stock_move_cost TYPE decimal READONLY;
 DEFINE FIELD OVERWRITE at ON stock_move_cost TYPE datetime READONLY;
 DEFINE FIELD OVERWRITE moved_on ON stock_move_cost TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE revised_by ON stock_move_cost TYPE option<record<stock_move>> READONLY;
+DEFINE FIELD OVERWRITE covered ON stock_move_cost TYPE option<decimal> READONLY;
+DEFINE FIELD OVERWRITE cover_change ON stock_move_cost TYPE option<decimal> READONLY;
 DEFINE FIELD OVERWRITE previous_value ON stock_move_cost TYPE option<decimal> READONLY;
 DEFINE INDEX OVERWRITE stock_move_cost_revision ON stock_move_cost FIELDS revised_by;
 DEFINE INDEX OVERWRITE stock_move_cost_move ON stock_move_cost FIELDS move UNIQUE;
@@ -896,13 +903,16 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                              WHERE move IN $m.cost_sources AND company = $company;
                          ($m.value ?? 0dec) + math::sum($sources) - $m.source_value;
                      } ELSE IF $m.value != NONE THEN <decimal>$m.value
+                     ELSE IF $m.qty < 0dec AND $q > 0dec AND $q + $m.qty <= 0dec THEN -$v
                      ELSE IF $average != NONE THEN $m.qty * $average
                      ELSE 0dec END;
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
                         THEN $m.qty ELSE 0dec END;
         LET $nq = $q + $m.qty;
         -- Nothing left is worth nothing: a remainder of a division is not money.
-        LET $nv = IF $nq <= 0dec THEN 0dec ELSE $v + $moved END;
+        LET $covered = IF $q < 0dec AND $m.qty > 0dec THEN
+            $moved * math::min([-$q, $m.qty]) / $m.qty ELSE 0dec END;
+        LET $nv = IF $nq <= 0dec THEN 0dec ELSE $v + $moved - $covered END;
         LET $left_unpriced = IF $nq <= 0dec THEN 0dec
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
@@ -911,8 +921,9 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
             last_day = $m.moved_on ?? $c.last_day;
         LET $move_id = $m.id;
         LET $old = IF $replay = true AND $m.id != $new.id THEN
-            (SELECT VALUE value FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
+            (SELECT * FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
             ELSE NONE END;
+        LET $change = $covered - ($old.covered ?? 0dec);
         FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id AND (company ?? company:the) = $company) {
             DELETE type::record('stock_move_cost', record::id($row));
         };
@@ -923,8 +934,10 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
             on_hand_qty = $nq, on_hand_value = $nv, unvalued = $left_unpriced,
             average = IF $nq > $left_unpriced THEN $nv / $nq
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
-            revised_by = IF $old != NONE AND $old != $moved THEN $new.id ELSE NONE END,
-            previous_value = $old, at = $m.at, moved_on = $m.moved_on;
+            covered = $covered, cover_change = $change,
+            revised_by = IF ($old != NONE AND $old.value != $moved) OR $change != 0dec
+                         THEN $new.id ELSE NONE END,
+            previous_value = $old.value, at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end
             };
         };
@@ -1998,13 +2011,16 @@ FOR $m IN (SELECT * FROM stock_move
                              WHERE move IN $m.cost_sources AND company = $company;
                          ($m.value ?? 0dec) + math::sum($sources) - $m.source_value;
                      } ELSE IF $m.value != NONE THEN <decimal>$m.value
+                     ELSE IF $m.qty < 0dec AND $q > 0dec AND $q + $m.qty <= 0dec THEN -$v
                      ELSE IF $average != NONE THEN $m.qty * $average
                      ELSE 0dec END;
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
                         THEN $m.qty ELSE 0dec END;
         LET $nq = $q + $m.qty;
         -- Nothing left is worth nothing: a remainder of a division is not money.
-        LET $nv = IF $nq <= 0dec THEN 0dec ELSE $v + $moved END;
+        LET $covered = IF $q < 0dec AND $m.qty > 0dec THEN
+            $moved * math::min([-$q, $m.qty]) / $m.qty ELSE 0dec END;
+        LET $nv = IF $nq <= 0dec THEN 0dec ELSE $v + $moved - $covered END;
         LET $left_unpriced = IF $nq <= 0dec THEN 0dec
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
@@ -2013,8 +2029,9 @@ FOR $m IN (SELECT * FROM stock_move
             last_day = $m.moved_on ?? $c.last_day;
         LET $move_id = $m.id;
         LET $old = IF $replay = true AND $m.id != $new.id THEN
-            (SELECT VALUE value FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
+            (SELECT * FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
             ELSE NONE END;
+        LET $change = $covered - ($old.covered ?? 0dec);
         FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id AND (company ?? company:the) = $company) {
             DELETE type::record('stock_move_cost', record::id($row));
         };
@@ -2025,8 +2042,10 @@ FOR $m IN (SELECT * FROM stock_move
             on_hand_qty = $nq, on_hand_value = $nv, unvalued = $left_unpriced,
             average = IF $nq > $left_unpriced THEN $nv / $nq
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
-            revised_by = IF $old != NONE AND $old != $moved THEN $new.id ELSE NONE END,
-            previous_value = $old, at = $m.at, moved_on = $m.moved_on;
+            covered = $covered, cover_change = $change,
+            revised_by = IF ($old != NONE AND $old.value != $moved) OR $change != 0dec
+                         THEN $new.id ELSE NONE END,
+            previous_value = $old.value, at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end
 };
 

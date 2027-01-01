@@ -4368,7 +4368,7 @@ async fn goods_day_charge_before_scrap_follows_its_day() -> Result<()> {
 }
 
 async fn till_sale(h: &Handle, who: &str, day: &str) -> Result<()> {
-    use xlarge_module_stock::published::{Selling, sale_moves};
+    use xlarge_module_stock::published::{Selling, recorded_sale};
     h.guarded("CREATE stock_location:customer SET kind='customer',issues_to_work=true,code='CUSTOMER',name='Counter';")
         .run()
         .await?;
@@ -4379,12 +4379,31 @@ async fn till_sale(h: &Handle, who: &str, day: &str) -> Result<()> {
         qty: 3.into(),
         reference: "T1".into(),
     };
-    sale_moves(h, who, vec![sale], day)
-        .await?
-        .append_to(h.guarded("LET $counter = true"))
-        .run()
-        .await?;
+    let result = recorded_sale(
+        h,
+        who,
+        sale,
+        day.parse().expect("sale day"),
+        "2027-01-02".parse().expect("sync day"),
+    )
+    .await?;
+    assert_eq!(result.day, day);
+    assert_eq!(
+        result.correction,
+        rust_decimal::Decimal::from(if day == "2026-12-31" { 10 } else { 0 })
+    );
     Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_missing_till_unit_is_costed_at_receipt() -> Result<()> {
+    let (_db, h, who) = ready().await?;
+    let mut receipt = moving("ACID-1", "SUPPLIER", "STOCK", "2");
+    receipt.value = Some(20.into());
+    actions::move_stock(&h, &who, "receipt", receipt, "2026-12-30").await?;
+    priced(&h, &who, "2027-01-02", 100).await?;
+    till_sale(&h, &who, "2026-12-31").await?;
+    conserved(&h, "2027-01-02", 120, 30, 0).await
 }
 
 #[tokio::test]

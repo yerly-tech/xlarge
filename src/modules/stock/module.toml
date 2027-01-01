@@ -226,6 +226,7 @@ quantities = [
   # frozen for the books. Derived from the moves, which are never backdated
   # nor changed, so a moment's cost never moves after it.
   "stock_cost.qty", "stock_cost.value", "stock_cost.unvalued",
+  "stock_move_cost.covered", "stock_move_cost.cover_change",
   "stock_move_cost.previous_value", "stock_move_cost.qty", "stock_move_cost.value", "stock_move_cost.on_hand_qty",
   "stock_move_cost.on_hand_value", "stock_move_cost.average", "stock_move_cost.unvalued",
   # What is held for one sales order line (spec 015). Stored, not derivable: a

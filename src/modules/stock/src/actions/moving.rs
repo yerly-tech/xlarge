@@ -415,7 +415,17 @@ pub(crate) fn changed_costs() -> String {
           qty: '0', cost: <string>(0dec - math::abs(previous_value))}},
          {{product: record::id(product), sku: product.sku, name: product.name,
           qty: '0', cost: <string>math::abs(value)}}] AS lines
-        FROM stock_move_cost WHERE revised_by = $trigger AND company = $move_company{READ_AND};"
+        FROM stock_move_cost WHERE revised_by = $trigger AND company = $move_company
+            AND previous_value != NONE AND previous_value != value{READ_AND};
+    LET $covered = SELECT 'delivery.cost' AS kind,
+        'stock_revision:' + record::id(revised_by) + ':cover:' + record::id(move) AS document,
+        cover_change AS amount, moved_on AS day, product.sku AS reference,
+        record::id(company) AS company,
+        [{{product: record::id(product), sku: product.sku, name: product.name,
+          qty: '0', cost: <string>cover_change}}] AS lines
+        FROM stock_move_cost WHERE revised_by = $trigger AND company = $move_company
+            AND cover_change != 0dec{READ_AND};
+    LET $books_corrections = array::concat($books_corrections, $covered);"
     )
 }
 
@@ -526,6 +536,7 @@ fn move_body(books: &str) -> String {
                  product = $product, variant = $variant, lot = $lot,
                  location = $from, company = $move_company,
                  qty = -type::decimal($qty), reason = $reason,
+                 counter_sale = $recorded_sale ?? NONE,
                  books_kind = IF $from_is_a_shelf THEN $books_kind ELSE NONE END,
                  value = IF $from_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,
