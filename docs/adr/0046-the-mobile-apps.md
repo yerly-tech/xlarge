@@ -408,3 +408,8 @@ the workspace's zone.
 All four manifests list the 598 names and links in nsh 0.12.0's time zone
 database. On the same phone sources, adding them took the release bytecode
 from 581,535 to 1,574,191 bytes (129,109 more bytes with gzip).
+
+**Missing parts.** An unknown part takes one quiet line in its place, in
+the phone's language. It keeps the part's visibility rules. A child missing
+from the answer gets a line only where its parent asks to show it. If the
+whole screen is invalid, the app still reports the broken screen.

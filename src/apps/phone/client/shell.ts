@@ -322,9 +322,8 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       // A server newer than this app may send what its catalog has not; the
       // rest of the screen is still worth drawing.
       strictMode: false,
-      onError: () => undefined,
     });
-    const laidOut = adapted(messages, untracked(windowSize).width);
+    const laidOut = adapted(messages, untracked(windowSize).width, registry);
     try {
       store.processMessages(laidOut as never);
     } catch {

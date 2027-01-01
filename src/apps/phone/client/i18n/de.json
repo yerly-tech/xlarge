@@ -20,6 +20,7 @@
   "bar.sign_out": "Abmelden",
   "bar.change": "Server wechseln",
   "picture.none": "Ein Bild, das hier nicht gezeigt werden kann",
+  "part.missing": "Dieser Teil ist auf dem Handy noch nicht verfügbar. Sie können ihn am Computer öffnen.",
   "part.sending": "Wird gesendet. Es öffnet sich wieder, sobald der Server geantwortet hat.",
   "fault.address": "Unter dieser Adresse gibt es keinen Yerly-XL-Server. Prüfen Sie die Adresse.",
   "fault.address_shape": "Geben Sie nur den Namen des Servers ein, zum Beispiel erp.example.com, mit dem Port, falls er einen hat.",
