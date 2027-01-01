@@ -1325,7 +1325,8 @@ async fn confirm_advance(
     seller_confirmed: bool,
 ) -> Result<()> {
     use orders::{BALANCE, KEPT, LINKED, PARTS, UNWRITTEN};
-    use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
+    use xlarge_module_invoice::published::{ADVANCE_RECEIPTS, advance_bills};
+    let bills = advance_bills();
     let asked = order.advance_minor.unwrap_or(0);
     if asked > 0 {
         let balance = orders::receipts(ctx, order, current).await?;
@@ -1340,9 +1341,11 @@ async fn confirm_advance(
             // Lock the contributing payments and bills against concurrent
             // refunds and voids, and recompute inside the order write.
             let write=write.and(format!(
-                "LET $parts = (UPDATE payment_transaction SET version+=1 WHERE {KEPT} {READ_AND} RETURN {PARTS});
+                "LET $parts = (UPDATE payment_transaction SET version+=1 WHERE {KEPT} {READ_AND}
+                 AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)
+                 RETURN {PARTS});
                  LET $linked = (SELECT VALUE invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
-                 LET $advance_bills = ({ADVANCE_BILLS} {READ_AND});
+                 LET $advance_bills = ({bills});
                  {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE}"
             ));
             xlarge_module_invoice::published::guard_advance_collections(write)

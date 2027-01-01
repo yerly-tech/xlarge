@@ -19,14 +19,13 @@ pub(super) const KEPT: &str = "document_kind = 'order' AND document_id = $advanc
     AND currency = $advance_currency AND (company ?? company:the) = type::record('company', $advance_company)
     AND state IN ['done','partly_refunded'] AND dealt_at = NONE
     AND (invoice_payment != NONE OR advance_due != NONE OR record::id(id) = $prepayment)
-    AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back','payment.iyzico_late','payment.iyzico_twice','payment.iyzico_amount','payment.iyzico_no_place']
-    AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
+    AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back','payment.iyzico_late','payment.iyzico_twice','payment.iyzico_amount','payment.iyzico_no_place']";
 
 pub(super) const LINKED: &str =
     "document_kind='order' AND document_id=$advance_id AND (invoice_payment!=NONE OR advance_due=false)
     AND (company ?? company:the)=type::record('company',$advance_company)";
 
-use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
+use xlarge_module_invoice::published::{ADVANCE_RECEIPTS, advance_bills};
 
 /// Once a part has a receipt, only its live balance counts. Before that,
 /// keep the part and show any competing receipt on its bill separately.
@@ -92,15 +91,35 @@ pub(super) async fn balance(
     current: &str,
 ) -> Result<Balance> {
     let (open, companies) = super::bound(ctx.handle());
-    // Like settled(), use the scoped editor lookup for provider returns.
-    let mut response = ctx.handle().conn().query(format!(
-        "LET $parts = (SELECT {PARTS} FROM payment_transaction WHERE {KEPT} {READ_AND});
+    // Only the provider's return notices require the editor connection.
+    // A company session cannot read payment_try, even for its own orders.
+    let returned: Vec<String> = ctx
+        .handle()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM payment_try WHERE returned_at != NONE
+         AND payment.document_kind='order' AND payment.document_id=$order
+         AND (payment.company ?? company:the)=type::record('company',$company)
+         AND {THROUGH_PAYMENT}",
+            THROUGH_PAYMENT = super::rows::THROUGH_PAYMENT
+        ))
+        .bind(("order", id.to_owned()))
+        .bind(("company", company.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies.clone()))
+        .await?
+        .take(0)?;
+    let bills = advance_bills();
+    let mut response = ctx.handle().company_read().conn().query(format!(
+        "LET $parts = (SELECT {PARTS} FROM payment_transaction WHERE {KEPT} {READ_AND}
+            AND (provider != 'paytr' OR (provider_ref ?? record::id(id)) NOT IN $returned));
          LET $history = (SELECT record::id(id) AS key, invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
          LET $linked = $history.invoice_payment;
-         LET $advance_bills = ({ADVANCE_BILLS} {READ_AND});
+         LET $advance_bills = ({bills});
          {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE};
          RETURN {{ collected: $collected, parts: $parts, total: $total, uncertain: $uncertain, payment: $parts[0].key ?? $history[0].key }}"
     ))
+        .bind(("returned", returned))
         .bind(("advance_id", id.to_owned()))
         .bind(("advance_company", company.to_owned()))
         .bind(("advance_currency", currency.to_owned()))
