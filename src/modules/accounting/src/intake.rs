@@ -198,14 +198,15 @@ pub(crate) struct Refused {
 
 pub(crate) async fn refused(ctx: &Ctx) -> Result<Vec<Refused>> {
     let (open, companies) = company::bound(ctx.handle());
-    let fields = "document, reference, day, amount, record::id(company ?? company:the) AS company";
+    const FIELDS: &str =
+        "document, reference, day, amount, record::id(company ?? company:the) AS company";
     let mut response = ctx
         .handle()
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {fields} FROM posting_intake WHERE profile = $profile AND {READ_IN};
-             SELECT {fields} FROM posting_wait WHERE {READ_IN}"
+            "SELECT {FIELDS} FROM posting_intake WHERE profile = $profile AND {READ_IN};
+             SELECT {FIELDS} FROM posting_wait WHERE {READ_IN}"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))

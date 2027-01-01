@@ -8,6 +8,8 @@
 //! holder is left (`just rehearse custody`).
 
 use rust_decimal::Decimal;
+use xlarge_platform::books::RECONCILE_WAITS;
+use xlarge_platform::books::RETIRE_WAITS;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -29,7 +31,7 @@ pub(crate) const FIELDS: &str = "record::id(id) AS id, code, name, \
      category.depreciation_account AS depreciation_account, acquired_on, first_month, first_month_chosen, cost, salvage, \
      life_months, state, retired_on, holder, note, created_at, version";
 
-const STALE: &str = "{\"code\":\"assets.stale\",\"field\":\"version\"}";
+pub(crate) const STALE: &str = "{\"code\":\"assets.stale\",\"field\":\"version\"}";
 
 pub(crate) fn today(ctx: &Ctx) -> String {
     ctx.today().date.format("%Y-%m-%d").to_string()
@@ -318,7 +320,6 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
         .filter(|m| plan::due(m))
         .map(|m| format!("fixed_asset:{}:{}", was.id, m.month))
         .collect();
-    let reconcile = xlarge_platform::books::RECONCILE_WAITS;
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
@@ -335,7 +336,7 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
                  version = version + 1
                  WHERE version = $version{READ_AND} RETURN VALUE id);
              IF array::len($changed) = 0 {{ THROW '{STALE}' }};
-             {reconcile}"
+             {RECONCILE_WAITS}"
         ))
         .bind("due",due)
         .bind("xl_open", open)
@@ -418,7 +419,6 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
         return Err(AppError::new("assets.retired_before_acquired").on_field("day"));
     }
     let (open, companies) = company::bound(handle);
-    let clear_waits = xlarge_platform::books::RETIRE_WAITS;
     handle
         .guarded(format!(
             "LET $asset = type::record('fixed_asset', $id);
@@ -426,7 +426,7 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
                  version = version + 1
                  WHERE version = $version AND state IN ['active', 'in_repair']{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
-             {clear_waits}
+             {RETIRE_WAITS}
              UPDATE asset_custody SET until_day = IF from_day > $day THEN from_day ELSE $day END
                  WHERE asset = $asset AND until_day = NONE;"
         ))
