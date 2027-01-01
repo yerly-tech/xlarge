@@ -1,4 +1,4 @@
--- accounting, schema version 46: one workspace limit across companies.
+-- accounting, schema version 47: one workspace limit across companies.
 -- accounting, schema version 45: closed posting waits and year-end budget exclusions.
 -- accounting, schema version 44: optional closing and opening marks.
 --
@@ -287,7 +287,7 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
                 LET $flat = array::flatten((SELECT VALUE
                     IF year_end = NONE THEN lines
                     ELSE IF reverses = NONE THEN array::filter(lines, |$l| $sign * ($l.debit - $l.credit) > 0dec)
-                    ELSE array::filter(lines, |$l| $sign * ($l.debit - $l.credit) < 0dec) END END
+                    ELSE array::filter(lines, |$l| $sign * ($l.debit - $l.credit) < 0dec) END
                     FROM journal_entry WHERE day >= $hit.first_day AND day <= $hit.last_day
                       AND (ledger ?? 'VUK') = 'VUK' AND id != $after.id));
                 LET $mine = array::filter($flat, |$l| $l.account = $line.account);
