@@ -1,0 +1,1 @@
+- Review history opens even when an old payment is missing. An entry without a saved balance or payment shows zero.

@@ -1,3 +1,5 @@
+-- documents, schema version 6: automatic terms and draft numbering.
+--
 -- documents, schema version 5 (spec 189): what was posted or printed belongs to
 -- the company of what it is about.
 --
@@ -263,8 +265,21 @@ DEFINE EVENT OVERWRITE signature_request_is_kept ON TABLE signature_request
 -- keeps the terms before in its amendment trail. Terminated, it is closed.
 -- Expiring soon is worked out when asked, never stored (821).
 DEFINE TABLE OVERWRITE contract SCHEMAFULL PERMISSIONS FOR select FULL;
-DEFINE FIELD OVERWRITE number ON contract TYPE string READONLY
-    ASSERT string::matches($value, '^SZL-[0-9]{4}-[0-9]{4,}$');
+DEFINE FIELD OVERWRITE number ON contract TYPE string
+    ASSERT string::matches($value, '[0-9]{4}-[0-9]+$');
+-- Only a draft moving between years may exchange its number.
+DEFINE EVENT OVERWRITE contract_number_follows_year ON TABLE contract
+    WHEN $event = "UPDATE"
+    THEN {
+        LET $year = string::slice($after.starts_on, 0, 4);
+        LET $moving = $before.state = 'draft' AND $after.state = 'draft'
+            AND $year != string::slice($before.starts_on, 0, 4);
+        IF ($moving AND ($before.number = $after.number
+            OR !string::matches($after.number, $year + '-[0-9]+$')))
+            OR (!$moving AND $before.number != $after.number) {
+            THROW '{"code":"documents.stale","field":"version"}'
+        };
+    };
 DEFINE INDEX OVERWRITE contract_number ON contract FIELDS number UNIQUE;
 DEFINE FIELD OVERWRITE title ON contract TYPE string
     ASSERT string::len(string::trim($value)) > 0;
@@ -277,6 +292,9 @@ DEFINE FIELD OVERWRITE ends_on ON contract TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE value ON contract TYPE option<decimal> ASSERT $value = NONE OR $value >= 0dec;
 DEFINE FIELD OVERWRITE currency ON contract TYPE option<string>;
+DEFINE FIELD OVERWRITE renewal_months ON contract TYPE option<int>
+    ASSERT $value = NONE OR ($value > 0 AND $value <= 120000);
+DEFINE FIELD OVERWRITE renewal_anchor ON contract TYPE option<string>;
 DEFINE FIELD OVERWRITE renewal ON contract TYPE string DEFAULT 'none'
     ASSERT $value IN ['none', 'automatic', 'notice'];
 DEFINE FIELD OVERWRITE document ON contract TYPE option<record<document>>
@@ -309,7 +327,7 @@ DEFINE EVENT OVERWRITE contract_moves_along_its_steps ON TABLE contract
         IF $after.title != $before.title OR $after.partner != $before.partner
            OR $after.kind != $before.kind OR $after.starts_on != $before.starts_on
            OR $after.ends_on != $before.ends_on OR $after.value != $before.value
-           OR $after.currency != $before.currency OR $after.renewal != $before.renewal
+           OR $after.currency != $before.currency OR $after.renewal != $before.renewal OR $after.renewal_months != $before.renewal_months
            OR $after.document != $before.document OR $after.note != $before.note {
             THROW '{"code":"documents.a_step_moves_alone","field":"state"}'
         };
@@ -321,7 +339,7 @@ DEFINE EVENT OVERWRITE contract_keeps_its_amendments ON TABLE contract
          AND ($after.title != $before.title OR $after.partner != $before.partner
               OR $after.kind != $before.kind OR $after.starts_on != $before.starts_on
               OR $after.ends_on != $before.ends_on OR $after.value != $before.value
-              OR $after.currency != $before.currency OR $after.renewal != $before.renewal
+              OR $after.currency != $before.currency OR $after.renewal != $before.renewal OR $after.renewal_months != $before.renewal_months
               OR $after.document != $before.document OR $after.note != $before.note)
     THEN {
         IF $before.state = 'terminated' {
@@ -330,7 +348,7 @@ DEFINE EVENT OVERWRITE contract_keeps_its_amendments ON TABLE contract
         CREATE contract_amendment SET contract = $before.id, title = $before.title,
             partner = $before.partner, kind = $before.kind, starts_on = $before.starts_on,
             ends_on = $before.ends_on, value = $before.value, currency = $before.currency,
-            renewal = $before.renewal, document = $before.document, note = $before.note,
+            renewal = $before.renewal, renewal_months = $before.renewal_months, document = $before.document, note = $before.note,
             replaced_in_version = $before.version;
     };
 DEFINE EVENT OVERWRITE contract_only_a_draft_goes ON TABLE contract
@@ -347,6 +365,7 @@ DEFINE FIELD OVERWRITE starts_on ON contract_amendment TYPE string READONLY;
 DEFINE FIELD OVERWRITE ends_on ON contract_amendment TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE value ON contract_amendment TYPE option<decimal> READONLY;
 DEFINE FIELD OVERWRITE currency ON contract_amendment TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE renewal_months ON contract_amendment TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE renewal ON contract_amendment TYPE string READONLY;
 DEFINE FIELD OVERWRITE document ON contract_amendment TYPE option<record<document>> READONLY;
 DEFINE FIELD OVERWRITE note ON contract_amendment TYPE option<string> READONLY;

@@ -1,0 +1,1 @@
+- A stocktake can record what is on a restricted shelf. Approving an arrival or finishing an order explains which shelf rule conflicts with a transfer on its way.

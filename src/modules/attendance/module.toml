@@ -2,7 +2,7 @@ key = "attendance"
 name = "Attendance"
 group = "organisation"
 edition = "community"
-schema_version = 9
+schema_version = 10
 # The people are those who sign in; nothing else is needed.
 depends_on = []
 uses = []

@@ -743,7 +743,8 @@ pub async fn advance(ctx: &Ctx, input: Advancing) -> Result<KitchenTicket> {
 
 /// Move some lines onto a second draft bill. The two bills together are what
 /// the one was; the new one is a draft on the same till and session, with no
-/// table of its own so the table keeps one open order.
+/// table of its own so the table keeps one open order. The receipt's discount
+/// is a percent of every line, so both bills carry it.
 ///
 /// The new draft and the lines leaving the first are one guarded transaction:
 /// if the original cannot be rewritten, the second bill is not left behind.
@@ -801,6 +802,9 @@ async fn split_with(ctx: &Ctx, input: Splitting, fail: bool) -> Result<Split> {
                  till_session = $src.till_session,
                  cashier = $src.cashier,
                  partner = $src.partner,
+                 discount = $src.discount,
+                 discount_product = $src.discount_product,
+                 discount_product_name = $src.discount_product_name,
                  by = type::record('app_user', $by),
                  sold = $moving;
              IF $fail {{

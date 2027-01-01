@@ -9,7 +9,7 @@ worked out to the cent; payslips; and the books told on close.
 | Edition | community |
 | Group | organisation |
 | Depends on | employees; uses attendance for the working days meal and travel are paid for, and for overtime |
-| Schema version | 9 |
+| Schema version | 10 |
 
 ## No rate in the code
 
@@ -59,9 +59,10 @@ figure to a row; loading it again writes the new rows alone.
   way. Meal and travel in cash are exempt up to their rates a working day.
 - A card begun inside a month splits it: a later card
   pays its own days on the calendar, the earlier card the rest of the
-  month's thirty. Only a person with no card on the month's first day is a
-  hire inside it, paid their own days of thirty. Meal, travel and disability
-  are the card's in force on the month's last day.
+  month's thirty. A partial month pays the calendar days covered by
+  employment and a pay card, including the leaving day. A return skips
+  the gap. Meal, travel and disability use the last paid day's card.
+  Typed days are kept, with a warning if they exceed the days covered.
 - Where an employment contract covers a card's last day in the month, that
   contract's wage is what that card's days pay: whole kuruş, read as lira.
   The gross stored on the card is used only when no contract covers that

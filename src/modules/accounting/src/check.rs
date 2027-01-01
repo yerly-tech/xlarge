@@ -105,6 +105,7 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
             company: document.company,
         });
     }
+    // Depreciation awaits its producer to retry.
     // A payment the closed month refused is not among the documents: posting
     // it when the month opens would record money that never left. It is a
     // finding for as long as that month stays closed (spec 142).

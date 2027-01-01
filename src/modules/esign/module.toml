@@ -2,7 +2,7 @@ key = "esign"
 name = "Electronic signatures"
 group = "quality"
 edition = "community"
-schema_version = 5
+schema_version = 6
 # A report is signed through the report source a host wires (`reports`,
 # spec 207 step 3.2), so this module depends on no vertical.
 depends_on = []

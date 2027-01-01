@@ -1,0 +1,1 @@
+- When sales is read-only, sellers see when they can send a new payment request for a draft order.

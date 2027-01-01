@@ -4627,6 +4627,14 @@
       "confirm": true
     },
     {
+      "name": "documents.renew_due",
+      "module": "documents",
+      "summary": "Renew due active contracts with an explicit term in months",
+      "permission": "documents.admin",
+      "kind": "write",
+      "confirm": false
+    },
+    {
       "name": "documents.request_signature",
       "module": "documents",
       "summary": "A request for somebody to sign a document",
@@ -5797,7 +5805,7 @@
     {
       "name": "esign.generate_key",
       "module": "esign",
-      "summary": "Generate this workspace's signing key, its private half sealed",
+      "summary": "Generate this workspace's signing key, both private halves sealed",
       "permission": "esign.admin",
       "kind": "write",
       "confirm": true
@@ -5869,7 +5877,7 @@
     {
       "name": "esign.verify",
       "module": "esign",
-      "summary": "What a signature signed and who signed it, with the public key",
+      "summary": "Check both signatures over the statement. An earlier signature returns a notice that verification requires the original document",
       "permission": "esign.public",
       "kind": "read",
       "confirm": false

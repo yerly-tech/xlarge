@@ -167,6 +167,8 @@ pub(super) async fn checked(
         "input": asking.input,
         "reviewed": crate::review::seen(asking.action),
         "steps": steps,
+        "asked_before": ctx.askers(),
+        "on_delivery": ctx.on_delivery(),
     });
     Ok((id, row))
 }
@@ -245,6 +247,21 @@ pub struct ApprovedWrite {
     /// What the asker's card showed, when an assistant's card asked
     /// (`crate::review`): the approved write is held to it as the press was.
     pub reviewed: Option<String>,
+    /// Everybody who had a hand in asking for it, the first to ask first and
+    /// the request's own asker last.
+    pub asked_by: Vec<String>,
+}
+
+/// Everybody who asked for a request, as ids: whoever asked for what it came
+/// out of, then its own asker.
+const ASKED_BY: &str =
+    "array::distinct(array::concat(asked_before ?? recovered_askers ?? [], IF on_delivery = true THEN [] ELSE [requested_by] END))
+     .map(|$one| record::id($one)) AS asked_by";
+
+fn ids_in(list: &serde_json::Value) -> Vec<String> {
+    let ids = list.as_array().into_iter().flatten();
+    ids.filter_map(|id| id.as_str().map(str::to_string))
+        .collect()
 }
 
 /// The write an approved request gates as itself, and what it was asked
@@ -253,11 +270,15 @@ pub struct ApprovedWrite {
 pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<ApprovedWrite>> {
     let mut response = handle
         .conn()
-        .query(
-            "SELECT subject, action, input, reviewed, record::id(company ?? company:the) AS company
+        .query(format!(
+            "SELECT subject, action, input, reviewed, {ASKED_BY},
+                    record::id(company ?? company:the) AS company
              FROM type::record('approval_request', $request)
-             WHERE state = 'approved' AND ran = NONE",
-        )
+             WHERE state = 'approved' AND ran = NONE
+               AND ($every OR (record::id(company ?? company:the) IN $mine
+                    AND record::id(company ?? company:the) = $here))"
+        ))
+        .bind(visibility(handle))
         .bind(("request", request.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -271,6 +292,7 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
             action: action.to_string(),
             input: row["input"].clone(),
             reviewed: row["reviewed"].as_str().map(str::to_string),
+            asked_by: ids_in(&row["asked_by"]),
         })
     }))
 }
@@ -305,7 +327,8 @@ pub(crate) async fn ran_with_record(
 /// written and the yes was spent on nothing. The request that was decided
 /// stays decided and names this one, as it does when an approved write asks
 /// again, and this one can be approved once the module is open.
-pub(crate) async fn asked_again(handle: &Handle, request: &str) -> Result<String> {
+pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
+    let handle = ctx.handle();
     let mut response = handle
         .conn()
         .query(
@@ -334,7 +357,8 @@ pub(crate) async fn asked_again(handle: &Handle, request: &str) -> Result<String
                  subject = $old.subject, about = $old.about, transition = $old.transition,
                  amount = $old.amount, requested_by = $old.requested_by,
                  company = $old.company, action = $old.action, input = $old.input,
-                 reviewed = $old.reviewed;
+                 reviewed = $old.reviewed, on_delivery = $old.on_delivery,
+                 asked_before = $people.map(|$one| type::record('app_user', $one));
              FOR $at IN $steps {
                  CREATE type::record('approval_step', $at.id) SET
                      request = $new, position = $at.position, needs_role = $at.needs_role
@@ -344,6 +368,9 @@ pub(crate) async fn asked_again(handle: &Handle, request: &str) -> Result<String
         )
         .bind("request", request)
         .bind("id", &id)
+        // Keep a proposer of the decision too. The unspent approval
+        // itself contributes no new account.
+        .bind("people", ctx.askers())
         .bind("steps", steps)
         .run()
         .await?;

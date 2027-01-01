@@ -213,6 +213,104 @@ pub async fn consumption_move(
     super::receiving::outward_moves(handle, by, "issue", vec![part], &to, on_day).await
 }
 
+/// The two groups of moves in a build or an unbuild, ready for the order's
+/// transaction. The first sets $materials from the actual shelf lines. For
+/// a build, the caller splits that cost into $output_values before the second.
+pub struct ProductionMoves {
+    pub take: super::SaleMoves,
+    pub lay: super::SaleMoves,
+    pub lot: Option<String>,
+}
+
+pub enum Production {
+    Build { expires_on: Option<String> },
+    Unbuild,
+}
+
+/// A serial needs an explicit number even where batches default to
+/// the manufacturing order number.
+pub async fn needs_batch(handle: &Handle, sku: &str) -> Result<bool> {
+    let product = crate::actions::product_named(handle, sku).await?;
+    Ok(
+        xlarge_module_products::published::tracking_of(handle, &product.id)
+            .await?
+            .is_some_and(|flags| flags.batches && !flags.serials),
+    )
+}
+
+/// The finished product comes first, followed by any by-products. A new
+/// batch and its history must commit with the moves and the order.
+pub async fn production_moves(
+    handle: &Handle,
+    by: &str,
+    day: &str,
+    company: &str,
+    inputs: Vec<Selling>,
+    outputs: Vec<Selling>,
+    kind: Production,
+) -> Result<ProductionMoves> {
+    let handle = &handle.only_in(company)?;
+    let place = production_place(handle, Some(company)).await?;
+    let mut take =
+        super::receiving::outward_moves(handle, by, "issue", inputs, &place, day).await?;
+    take.binds.push(("only_company", company.into()));
+    let mut rows = Vec::with_capacity(outputs.len());
+    let mut batches = std::collections::HashMap::new();
+    let mut lot = None;
+    for (index, mut line) in outputs.into_iter().enumerate() {
+        let mut batch = None;
+        let reason = match &kind {
+            Production::Build { expires_on } => {
+                if line.lot.is_none() && needs_batch(handle, &line.sku).await? {
+                    line.lot = Some(line.reference.clone());
+                }
+                if let Some(code) = line.lot.take() {
+                    batch = Some((code, if index == 0 { expires_on.clone() } else { None }));
+                }
+                "receipt"
+            }
+            Production::Unbuild => "return",
+        };
+        if index == 0 {
+            lot = batch.as_ref().map(|(code, _)| code.clone());
+        }
+        let moving = crate::model::Moving {
+            sku: line.sku,
+            lot: line.lot,
+            from: place.clone(),
+            to: line.shelf,
+            qty: line.qty,
+            unit: None,
+            value: None,
+            reference: Some(line.reference),
+        };
+        rows.push(
+            crate::actions::production_output(handle, reason, moving, batch, day, &mut batches)
+                .await?,
+        );
+    }
+    let mut statement = String::new();
+    if matches!(kind, Production::Build { .. }) {
+        take.statement.push_str(&format!(
+            "LET $issued = $moves.map(|$m| type::record('stock_move', $m.out_id));
+             LET $costs = SELECT VALUE math::abs(value) FROM stock_move_cost
+                 WHERE move IN $issued AND company = type::record('company', $only_company) {READ_AND};
+             IF array::len($costs) != array::len($issued) {{ THROW '{{\"code\":\"stock.no_shelf_line\"}}' }};
+             LET $materials = <decimal>math::sum($costs);"
+        ));
+        statement.push_str(
+            "LET $outputs = array::map($outputs, |$row, $i|
+                object::extend($row, {paid_value: $output_values[$i]}));",
+        );
+    }
+    statement.push_str(&crate::actions::production_outputs_statement());
+    let lay = super::SaleMoves {
+        statement,
+        binds: vec![("outputs", rows.into())],
+    };
+    Ok(ProductionMoves { take, lay, lot })
+}
+
 /// Components used on a manufacturing order (spec 092): one move off the
 /// shelf into production, refused as any move is when the shelf has not got
 /// them, answering what they cost at the moving average of that moment. No

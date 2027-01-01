@@ -197,6 +197,8 @@ pub fn plan(row: &AssetRow, posted: &[PostedMonth], places: u32) -> Vec<PlanMont
         accumulated += amount;
         out.push(PlanMonth {
             posted: told.is_some(),
+            carried: told.is_none() && row.first_month.as_ref().is_some_and(|first| month < *first),
+            review: false,
             month,
             amount,
             accumulated,
@@ -208,8 +210,12 @@ pub fn plan(row: &AssetRow, posted: &[PostedMonth], places: u32) -> Vec<PlanMont
 
 /// What it is worth today by its plan: its cost less the months ended.
 pub fn book_value(row: &AssetRow, posted: &[PostedMonth], places: u32, today: &str) -> Decimal {
+    value_at(row, &plan(row, posted, places), today)
+}
+
+pub(crate) fn value_at(row: &AssetRow, months: &[PlanMonth], today: &str) -> Decimal {
     let this_month = &today[..7.min(today.len())];
-    plan(row, posted, places)
+    months
         .iter()
         .rev()
         .find(|month| month.month.as_str() < this_month)
@@ -250,8 +256,96 @@ struct DueCompany {
     company: String,
 }
 
+#[derive(Deserialize, SurrealValue)]
+struct Review {
+    cutoff: String,
+    decision: Option<String>,
+}
+
+// The caller has read this asset in the request's companies.
+async fn review(handle: &Handle, id: &str) -> Result<Option<Review>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT cutoff, decision FROM type::record('asset_review',$id)
+            WHERE asset IN (SELECT VALUE id FROM type::record('fixed_asset',$id) WHERE {READ_IN})"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .bind(("id", id.to_owned()))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
+pub(crate) async fn classify(ctx: &Ctx, row: &AssetRow, months: &mut [PlanMonth]) -> Result<usize> {
+    if row.first_month.is_none() {
+        let review = review(ctx.handle(), &row.id).await?;
+        let fallback = month_ended(&register::today(ctx));
+        let cutoff = review.as_ref().map_or(&fallback, |r| &r.cutoff);
+        let decision = review.as_ref().and_then(|r| r.decision.as_deref());
+        for m in months.iter_mut().filter(|m| !m.posted && m.month < *cutoff) {
+            m.review = decision.is_none();
+            m.carried = decision == Some("carried");
+        }
+    }
+    Ok(months.iter().filter(|m| m.review).count())
+}
+
+async fn start_review(ctx: &Ctx, row: &AssetRow) -> Result<()> {
+    let handle = ctx.handle();
+    let (open, companies) = company::bound(handle);
+    handle
+        .guarded(format!(
+            "LET $asset = type::record('fixed_asset', $id);
+        IF !record::exists(type::record('asset_review',$id)) AND array::len(SELECT VALUE id FROM $asset WHERE first_month = NONE AND {READ_IN}) > 0 {{
+            CREATE type::record('asset_review',$id) SET asset=$asset, cutoff=$cutoff;
+        }};"
+        ))
+        .bind("id",&row.id)
+        .bind("cutoff",month_ended(&register::today(ctx)))
+        .bind("xl_open",open)
+        .bind("xl_companies",companies)
+        .run().await?;
+    Ok(())
+}
+
+/// Decide exactly once. A post decision survives a closed month or an
+/// interrupted run, so the next night picks up only the outstanding months.
+pub async fn decide(ctx: &Ctx, at: crate::model::At, post: bool) -> Result<Depreciated> {
+    let handle = ctx.handle();
+    let row = register::row(handle, &at.id).await?;
+    if row.first_month.is_some() || row.version != at.version {
+        return Err(AppError::new("assets.stale").on_field("version"));
+    }
+    start_review(ctx, &row).await?;
+    let (open, companies) = company::bound(handle);
+    handle
+        .guarded(format!(
+            r#"LET $allowed = (SELECT VALUE id FROM type::record('fixed_asset',$id) WHERE version=$version AND {READ_IN});
+        LET $changed=(UPDATE type::record('asset_review',$id) SET decision=$decision WHERE decision=NONE AND asset IN $allowed RETURN VALUE id);
+        IF array::len($changed)=0 {{ THROW '{{"code":"assets.stale","field":"version"}}' }};"#))
+        .bind("id",&row.id).bind("version",at.version).bind("decision",if post {"post"} else {"carried"}).bind("xl_open",open).bind("xl_companies",companies).run().await?;
+    if !post {
+        return Ok(Depreciated {
+            month: month_ended(&register::today(ctx)),
+            waiting: vec![],
+            posted: 0,
+            already: 0,
+            amount: Decimal::ZERO,
+        });
+    }
+    run(ctx, Depreciating::default(), Some(&row.id)).await
+}
+
 /// Post the requested month, or catch up every ended month on the nightly run.
 pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
+    run(ctx, asked, None).await
+}
+
+async fn run(ctx: &Ctx, asked: Depreciating, only: Option<&str>) -> Result<Depreciated> {
     let handle = ctx.handle();
     let month = match asked
         .month
@@ -270,6 +364,7 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
     }
     let catch_up = asked.month.as_deref().is_none_or(|m| m.trim().is_empty());
     let check = books::CHECK_MONTH;
+    let track = books::TRACK_WAIT;
     let (open, companies) = company::bound(handle);
     let mut found = handle
         .company_read()
@@ -277,8 +372,9 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
         .query(format!(
             "SELECT record::id(id) AS id,
                     record::id(company ?? type::record('company', 'the')) AS company
-                 FROM fixed_asset WHERE acquired_on < $first AND {READ_IN} ORDER BY code"
+                 FROM fixed_asset WHERE (($only ?? NONE) = NONE OR record::id(id) = $only) AND acquired_on < $first AND {READ_IN} ORDER BY code"
         ))
+        .bind(("only",only.map(str::to_owned)))
         .bind(("first", format!("{month}-01")))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
@@ -297,7 +393,12 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
     for item in rows {
         let row = register::row(handle, &item.id).await?;
         let posted = posted_months(handle, &row.id).await?;
-        for this in plan(&row, &posted, places)
+        if catch_up && row.first_month.is_none() && review(handle, &row.id).await?.is_none() {
+            start_review(ctx, &row).await?;
+        }
+        let mut months = plan(&row, &posted, places);
+        classify(ctx, &row, &mut months).await?;
+        for this in months
             .into_iter()
             .filter(|one| one.month == month || (catch_up && one.month < month))
         {
@@ -306,7 +407,7 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
                 done.already += 1;
                 continue;
             }
-            if this.amount <= Decimal::ZERO {
+            if this.review || this.carried || this.amount <= Decimal::ZERO {
                 continue;
             }
             let day = last_day(&month)?;
@@ -317,11 +418,14 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
                      THROW '{{\"code\":\"assets.posted_already\",\"field\":\"month\"}}'
                  }};
                  {check}
-                 IF $month_closed {{ THROW '{{\"code\":\"assets.month_closed\"}}' }};
-                 CREATE type::record('asset_depreciation', $key) SET
-                     asset = type::record('fixed_asset', $asset), month = $month,
-                     amount = <decimal> $books_amount;
-                 {entry};"
+                 {track}
+                 IF !$month_closed {{
+                     CREATE type::record('asset_depreciation', $key) SET
+                         asset = type::record('fixed_asset', $asset), month = $month,
+                         amount = <decimal> $books_amount;
+                     {entry};
+                 }};
+                 RETURN $month_closed;"
                 ))
                 .bind("asset", &row.id)
                 .bind("month", &month)
@@ -337,21 +441,21 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
                 .run()
                 .await;
             match written {
-                Ok(_) => {
-                    done.posted += 1;
-                    done.amount += this.amount;
+                Ok(mut result) => {
+                    if result.answer::<Option<bool>>()? == Some(true) {
+                        done.waiting.push(crate::model::Waiting {
+                            id: row.id.clone(),
+                            code: row.code.clone(),
+                            month,
+                            reason: "assets.month_closed".into(),
+                        });
+                    } else {
+                        done.posted += 1;
+                        done.amount += this.amount;
+                    }
                 }
                 // Another run wrote it first.
                 Err(err) if err.code == "assets.posted_already" => done.already += 1,
-                Err(err) if err.code == "assets.month_closed" => {
-                    tracing::warn!(asset = %row.code, month, "depreciation waits for a closed month");
-                    done.waiting.push(crate::model::Waiting {
-                        id: row.id.clone(),
-                        code: row.code.clone(),
-                        month,
-                        reason: err.code,
-                    });
-                }
                 Err(err) => return Err(err),
             }
         }
@@ -385,6 +489,7 @@ mod tests {
             expense_account: "770".into(),
             depreciation_account: "257".into(),
             acquired_on: acquired.into(),
+            first_month: None,
             cost: Decimal::from_str_exact(cost).expect("a cost"),
             salvage: Decimal::from_str_exact(salvage).expect("a salvage"),
             life_months: life,

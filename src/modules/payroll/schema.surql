@@ -1,3 +1,5 @@
+-- payroll, schema version 10: run warnings and exclusions.
+--
 -- Payroll schema version 9 records the weekly minutes paid across month
 -- boundaries. Closed lines from versions 1 to 8 keep their original figures.
 --
@@ -121,6 +123,10 @@ DEFINE FIELD OVERWRITE month ON payroll_run TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE state ON payroll_run TYPE string DEFAULT 'draft'
     ASSERT $value IN ['draft', 'reviewed', 'closed', 'cancelled'];
+DEFINE FIELD OVERWRITE left_before_month ON payroll_run TYPE option<array<record<employees>>>;
+DEFINE FIELD OVERWRITE unavailable ON payroll_run TYPE option<array<record<employees>>>;
+DEFINE FIELD OVERWRITE no_pay_card ON payroll_run TYPE option<array<record<employees>>>;
+DEFINE FIELD OVERWRITE missing_holiday_year ON payroll_run TYPE option<string>;
 DEFINE FIELD OVERWRITE worked_at ON payroll_run TYPE option<datetime>;
 DEFINE FIELD OVERWRITE closed_on ON payroll_run TYPE option<string>;
 -- Earlier months closed when this run was worked out. A new close can
@@ -176,6 +182,9 @@ DEFINE FIELD OVERWRITE employee_name ON payroll_line TYPE string;
 DEFINE FIELD OVERWRITE paid_on ON payroll_line TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE days ON payroll_line TYPE int DEFAULT 30 ASSERT $value >= 0 AND $value <= 30;
+DEFINE FIELD OVERWRITE covered_days ON payroll_line TYPE option<int>;
+DEFINE FIELD OVERWRITE paid_through ON payroll_line TYPE option<string>;
+DEFINE FIELD OVERWRITE automatic_days ON payroll_line TYPE option<bool>;
 DEFINE FIELD OVERWRITE meal_days ON payroll_line TYPE int DEFAULT 0 ASSERT $value >= 0 AND $value <= 31;
 DEFINE FIELD OVERWRITE extra ON payroll_line TYPE decimal DEFAULT 0dec ASSERT $value >= 0dec;
 -- The hours attendance counted beyond the daily and weekly minutes (spec 178,

@@ -52,6 +52,7 @@ for (const [width, height, name] of [
       .getByRole("combobox", { name: text("assets.field.category"), exact: true })
       .selectOption({ label: text("assets.category.computers") });
     await writing.getByLabel(text("assets.field.acquired_on"), { exact: true }).fill("2026-08-20");
+    await expect(writing.getByLabel(text("assets.field.first_month"), { exact: true })).toHaveValue("2026-08");
     await writing.getByLabel(text("assets.field.cost"), { exact: true }).fill("12000");
     await writing.getByLabel(text("assets.field.life_months"), { exact: true }).fill("36");
     await writing.getByRole("button", { name: text("assets.action.create"), exact: true }).click();

@@ -840,7 +840,7 @@ async fn walk_every_field_of_every_form() {
         call(
             "purchase.receive",
             serde_json::json!({ "id": received_line["id"], "qty": "10", "place": "STOCK",
-                                "lot": "WORLD-1", "expiresOn": "2027-12-31" }),
+                                "lot": "WORLD-1", "expiresOn": "2099-12-31" }),
         )
         .await;
         let request = call(
@@ -1080,6 +1080,7 @@ async fn walk_every_field_of_every_form() {
         let contract = call(
             "documents.new_contract",
             serde_json::json!({ "title": "Analysis agreement",
+                                "renewal": "automatic", "endsOn": "2026-12-31",
                                 "partner": partners["rows"][0]["id"],
                                 "startsOn": "2026-01-01" }),
         )
@@ -3626,6 +3627,10 @@ async fn walk_every_field_of_every_form() {
             )
             .await;
             assert_eq!(status, 200, "{surface}: {saved}");
+            if submit == "purchase.add_quote" {
+                // The order form follows the offer and needs a winner.
+                call("purchase.award", serde_json::json!({"id":saved["id"]})).await;
+            }
             // The chosen activity returns its real id and the new version.
             // Removals return the remaining week or an acknowledgement.
             match submit {
@@ -3695,6 +3700,11 @@ async fn walk_every_field_of_every_form() {
                 forms += 1;
                 continue;
             }
+            let saved = if submit == "purchase.order_from_rfq" {
+                &saved["lines"][0]
+            } else {
+                &saved
+            };
             for (name, value) in fields {
                 // A number box sends the text typed and the record answers a
                 // number: the same value, compared as the text a person sees.

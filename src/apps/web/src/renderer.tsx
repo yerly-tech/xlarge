@@ -192,7 +192,7 @@ function consentHeld(fields: Component[], ctx: RenderContext): boolean {
     const checks = props.checks;
     const required = Array.isArray(checks) && checks.includes("required");
     if (props.input !== "flag" || !required) return false;
-    const value = ctx.draft()[draftKey(field)] ?? defaultOf(props, ctx.model());
+    const value = ctx.draft()[draftKey(field)] ?? defaultOf(props, ctx.model(), ctx.draft());
     return value !== true;
   });
 }

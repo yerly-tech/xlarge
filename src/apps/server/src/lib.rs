@@ -169,6 +169,8 @@ mod shell;
 mod short_link;
 mod sign_up;
 #[cfg(test)]
+mod signature_walks;
+#[cfg(test)]
 mod similar_walks;
 #[cfg(test)]
 mod simple_walks;

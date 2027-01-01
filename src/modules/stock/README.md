@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 59 |
+| Schema version | 62 |
 
 ## What it holds
 
@@ -284,9 +284,18 @@ cannot take the quantity is skipped, and with nowhere that fits the goods
 stay where the route sent them (spec 181). A shelf restricted to one product
 checks every line of a package, including when it starts empty. A shelf that
 must be empty takes a whole delivery at once. Both rules count goods already
-on their way to the shelf. Sending a transfer and receiving goods write
-the same guard without changing the shelf's edit version. Goods already in transit
-can always be received if the shelf fills up.
+on their way to the shelf. Putaway skips shelves that would refuse the
+goods and counts space assigned to earlier lines of the same picking.
+A mixed shelf spreads arrivals across 128 guard keys. All lines in one
+write use the same slot on every shelf and category. A category has
+its own set, so changing a rule takes the same number of writes for one
+shelf or a thousand. Changing a shelf's category claims every key for
+that shelf. Restricted arrivals and dispatches also share one shelf key.
+A count records goods already there, even if the shelf would refuse a new
+delivery. It claims the same keys so later arrivals see the counted stock.
+Approval still checks the current rule for goods moved from another shelf
+or a supplier. Stock moves leave the shelf's edit version alone. A transfer
+already in transit can still arrive after a rule change.
 
 A shelf's **removal** strategy, or the product category's `stock_removal` which
 wins, orders the lots a reservation picks. `fifo` opens the oldest lot,

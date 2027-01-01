@@ -13,7 +13,7 @@ use super::{here, owner, registry};
 
 const FIELDS: &str = "record::id(id) AS id, name, created_by, version";
 const VERSION_FIELDS: &str = "record::id(id) AS id, script, n, text, digest, grants, status, \
-     operations, wall_ms, calls, approved_by";
+     operations, wall_ms, calls, approved_by, authors";
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +38,8 @@ pub(super) struct Version {
     pub wall_ms: i64,
     pub calls: i64,
     pub approved_by: Option<String>,
+    #[serde(skip)]
+    pub authors: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -139,7 +141,14 @@ pub(super) async fn approved(handle: &Handle, script: &str) -> Result<Version> {
         .await
         .map_err(AppError::from)?;
     let row: Option<Version> = found.take(0).map_err(AppError::from)?;
-    row.ok_or_else(|| AppError::new("scripts.not_approved").on_field("id"))
+    let mut version = row.ok_or_else(|| AppError::new("scripts.not_approved").on_field("id"))?;
+    if version.authors.is_none() {
+        // A version saved before setup was recorded still has these links.
+        let mut authors = vec![get(handle, script).await?.created_by];
+        authors.extend(version.approved_by.clone());
+        version.authors = Some(authors);
+    }
+    Ok(version)
 }
 
 async fn latest_draft(handle: &Handle, script: &str) -> Result<Option<Version>> {
@@ -172,7 +181,7 @@ pub(super) async fn create(ctx: &Ctx, new: NewScript) -> Result<serde_json::Valu
                  name = $name, created_by = $who, version = 1;
              CREATE type::record('script_version', $vid) SET
                  script = $id, n = 1, text = $text, digest = $digest,
-                 grants = $grants, status = 'draft',
+                 grants = $grants, authors = $authors, status = 'draft',
                  operations = 100000, wall_ms = 2000, calls = 50;",
         )
         .bind("id", &id)
@@ -182,6 +191,7 @@ pub(super) async fn create(ctx: &Ctx, new: NewScript) -> Result<serde_json::Valu
         .bind("text", text)
         .bind("digest", &digest)
         .bind("grants", &grants)
+        .bind("authors", ctx.set_going_by())
         .run()
         .await?;
     shown(ctx.handle(), &id).await
@@ -199,30 +209,35 @@ pub(super) async fn edit(ctx: &Ctx, change: Edit) -> Result<serde_json::Value> {
     if text.is_empty() {
         return Err(AppError::new("scripts.text_required").on_field("text"));
     }
+    let base = match latest_draft(ctx.handle(), &script.id).await? {
+        Some(draft) => draft,
+        None => approved(ctx.handle(), &script.id).await?,
+    };
     let grants = match change.grants {
         Some(raw) => grants_of(&registry()?, &raw)?,
-        None => latest_draft(ctx.handle(), &script.id)
-            .await?
-            .or(approved(ctx.handle(), &script.id).await.ok())
-            .map(|v| v.grants)
-            .unwrap_or_default(),
+        None => base.grants,
     };
-    if let Some(draft) = latest_draft(ctx.handle(), &script.id).await? {
+    // Older drafts only recorded the creator. An approved base already
+    // includes its approver, even when recovered from the legacy fields.
+    let earlier = base.authors.unwrap_or_else(|| vec![script.created_by]);
+    let authors = Ctx::asking_accounts(earlier.into_iter().chain(ctx.set_going_by()));
+    if base.status == "draft" {
         ctx.handle()
             .guarded(
                 "UPDATE type::record('script_version', $id) SET
-                     text = $text, digest = $digest, grants = $grants
+                     text = $text, digest = $digest, grants = $grants, authors = $authors
                  WHERE status = 'draft';
                  LET $x = (UPDATE type::record('script', $script) SET version = version + 1
                      WHERE version = $version RETURN VALUE id);
                  IF array::len($x) = 0 { THROW '{\"code\":\"scripts.stale\",\"field\":\"version\"}' };",
             )
-            .bind("id", &draft.id)
+            .bind("id", &base.id)
             .bind("script", &script.id)
             .bind("version", version)
             .bind("text", text)
             .bind("digest", version_digest(text, &grants))
             .bind("grants", &grants)
+            .bind("authors", authors)
             .run()
             .await?;
     } else {
@@ -232,7 +247,7 @@ pub(super) async fn edit(ctx: &Ctx, change: Edit) -> Result<serde_json::Value> {
                      ORDER BY n DESC LIMIT 1)[0] ?? 0;
                  CREATE type::record('script_version', $vid) SET
                      script = $script, n = $n + 1, text = $text, digest = $digest,
-                     grants = $grants, status = 'draft',
+                     grants = $grants, authors = $authors, status = 'draft',
                      operations = 100000, wall_ms = 2000, calls = 50;
                  LET $x = (UPDATE type::record('script', $script) SET version = version + 1
                      WHERE version = $version RETURN VALUE id);
@@ -244,6 +259,7 @@ pub(super) async fn edit(ctx: &Ctx, change: Edit) -> Result<serde_json::Value> {
             .bind("text", text)
             .bind("digest", version_digest(text, &grants))
             .bind("grants", &grants)
+            .bind("authors", authors)
             .run()
             .await?;
     }
@@ -268,7 +284,8 @@ pub(super) async fn approve(ctx: &Ctx, asked: Approving) -> Result<serde_json::V
     ctx.handle()
         .guarded(
             "LET $x = (UPDATE type::record('script_version', $id) SET
-                 status = 'approved', approved_by = $who, approved_at = time::now()
+                 status = 'approved', approved_by = $who, approved_at = time::now(),
+                 authors = array::distinct(array::concat(authors ?? [$creator], $approvers))
              WHERE status = 'draft' AND digest = $digest RETURN VALUE id);
              IF array::len($x) = 0 { THROW '{\"code\":\"scripts.stale\",\"field\":\"digest\"}' };
              UPDATE script_version SET status = 'retired'
@@ -277,6 +294,8 @@ pub(super) async fn approve(ctx: &Ctx, asked: Approving) -> Result<serde_json::V
         )
         .bind("script", &asked.id)
         .bind("id", &draft.id)
+        .bind("creator", get(ctx.handle(), &asked.id).await?.created_by)
+        .bind("approvers", ctx.set_going_by())
         .bind("digest", &asked.digest)
         .bind("who", ctx.actor())
         .run()

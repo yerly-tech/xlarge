@@ -1,0 +1,1 @@
+- The line that takes a paid advance off a final invoice can no longer be removed on its own; the invoice then asked for the advance again. Throw the draft away instead, and the advance is free to be taken off a new one.

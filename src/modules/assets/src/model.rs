@@ -58,6 +58,7 @@ pub struct AssetRow {
     pub expense_account: String,
     pub depreciation_account: String,
     pub acquired_on: String,
+    pub first_month: Option<String>,
     pub cost: Decimal,
     pub salvage: Decimal,
     pub life_months: i64,
@@ -74,6 +75,7 @@ pub struct AssetRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listed {
+    pub pending: usize,
     #[serde(flatten)]
     pub row: AssetRow,
     pub holder_name: Option<String>,
@@ -84,6 +86,8 @@ pub struct Listed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanMonth {
+    pub review: bool,
+    pub carried: bool,
     /// `2026-11`.
     pub month: String,
     pub amount: Decimal,
@@ -119,6 +123,7 @@ pub struct CustodyShown {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
+    pub needs_review: bool,
     #[serde(flatten)]
     pub listed: Listed,
     /// Not `rows`: an answer with rows is read as a list.
@@ -143,6 +148,7 @@ pub struct NewAsset {
     /// The category, by its id or its name.
     pub category: String,
     pub acquired_on: String,
+    pub first_month: Option<String>,
     pub cost: Decimal,
     #[serde(default)]
     pub salvage: Option<Decimal>,

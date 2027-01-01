@@ -20,6 +20,35 @@ heading = "/contract/title"
 subtitle = "/contract/number"
 
 [[components]]
+id = "missing_term"
+type = "Text"
+parent = "root"
+when = "/contract/missingTerm"
+code = "documents.text.missing_term"
+
+[[components]]
+id = "term"
+type = "Form"
+parent = "root"
+title = "documents.field.renewal_months"
+submit = "documents.update_contract"
+submit_label = "documents.action.set_term"
+version = "/contract/version"
+when = "/contract/missingTerm"
+after = "screen:documents.contract"
+
+[[components]]
+id = "months"
+type = "Field"
+parent = "term"
+field = "renewalMonths"
+input = "number"
+label = "documents.field.renewal_months"
+default = "/contract/suggestedMonths"
+example = "12"
+checks = ["required"]
+
+[[components]]
 id = "activate"
 type = "Button"
 parent = "root"
@@ -93,6 +122,7 @@ rows = [
   { field = "value", label = "documents.field.value", format = "decimal", edit = { input = "money", example = "120000" } },
   { field = "currency", label = "documents.field.currency", edit = { input = "record", from = "currency.list", show = "code", value = "code" } },
   { field = "renewal", label = "documents.field.renewal", enum_prefix = "documents.renewal.", edit = { input = "choice", options = ["none", "automatic", "notice"], option_prefix = "documents.renewal." } },
+  { field = "renewal_months", label = "documents.field.renewal_months", format = "number", edit = { input = "number", field = "renewalMonths", example = "12" } },
   { field = "document_number", label = "documents.field.wording", edit = { input = "record", field = "document", from = "documents.documents", show = "number", value = "id" } },
   { field = "note", label = "documents.field.note", edit = { input = "note", example = "documents.example.note" } },
 ]
@@ -141,3 +171,8 @@ format = "date"
 field = "value"
 label = "documents.field.value"
 format = "decimal"
+
+[[components.columns]]
+field = "renewal_months"
+label = "documents.field.renewal_months"
+format = "number"

@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 44 |
+| Schema version | 45 |
 
 ## What it holds
 
@@ -56,7 +56,9 @@ the ledger's card on the management overview.
   existing grant VUK and preserves every other field, so it cannot be granted
   a second time under a different stored ledger value.
   Schema 44 adds an optional year-end mark to entries and held drafts.
-  Only the balance sheet and income statement omit marked entries.
+  In schema 45 a closed depreciation month stays in the ledger check by company and document until reopening. The usual daily alerts cover it.
+  The balance sheet keeps initial openings and excludes closings and the following year's carryovers in that company and ledger. Both statements list omitted entries.
+  Income, profitability, the management overview and budget usage exclude both marks.
   Schema 43 stores the last seal and its number on `journal_watermark` for
   each company, ledger and journal. The first posting recovers older chains
   from their links and restores the counts for each year. Every insert moves

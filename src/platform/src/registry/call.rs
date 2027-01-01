@@ -199,7 +199,18 @@ impl Registry {
             },
             "action"
         );
-        let ctx = ctx.for_action(def.name);
+        let mut ctx = ctx.for_action(def.name);
+        if def.name == DECIDE
+            && let (Some(step), Some(decision)) =
+                (input["step"].as_str(), input["decision"].as_str())
+        {
+            ctx = crate::approval::prepare_decision(&ctx, step, decision).await?;
+        }
+        if def.name == "imports.commit"
+            && let Some(id) = input["id"].as_str()
+        {
+            ctx = crate::import::prepare_load(&ctx, id).await?;
+        }
         if let Some(expected) = approved {
             // Before even a guard or before-hook can write, compare the
             // destination as it stands now with the company that said yes.
@@ -429,7 +440,13 @@ impl Registry {
             // and how many records it answered — never what they said.
             record_a_read(ctx, def, input, &result).await;
         }
-        if def.name == DECIDE && result["outcome"] == "approved" {
+        if def.name == DECIDE
+            && result["outcome"] == "approved"
+            && ctx
+                .decision
+                .as_ref()
+                .is_some_and(|row| crate::approval::gated_write(&row.subject) == Some(&row.action))
+        {
             return self
                 .run_the_approved_write(ctx, result)
                 .await
@@ -462,10 +479,11 @@ impl Registry {
         let Some(id) = approved["proposal"].as_str().map(str::to_string) else {
             return Ok(approved);
         };
-        let Some((action, input)) = crate::proposal::to_run(ctx.handle(), &id).await? else {
+        let Some(found) = crate::proposal::approved(ctx.handle(), &id).await? else {
             return Ok(approved);
         };
-        let ran = Box::pin(self.call_once(ctx, &action, input, None)).await;
+        let ctx = &ctx.also_asked_by(found.askers());
+        let ran = Box::pin(self.call_once(ctx, &found.action, found.input, None)).await;
         let how = match &ran {
             Ok(did) if did.approval.is_some() => "waiting".to_string(),
             Ok(_) => "done".to_string(),
@@ -521,6 +539,7 @@ impl Registry {
         let Some(write) = crate::approval::approved_write(ctx.handle(), &request).await? else {
             return Ok(decided);
         };
+        let ctx = &ctx.also_asked_by(write.asked_by);
         let run = Box::pin(self.call_once(ctx, &write.action, write.input, Some(&write.company)));
         // Asked from an assistant's card: held to what that card showed, now
         // that somebody has decided on it.
@@ -533,7 +552,7 @@ impl Registry {
         if let Err(err) = &ran
             && err.is_read_only()
         {
-            crate::approval::asked_again(ctx.handle(), &request).await?;
+            crate::approval::asked_again(ctx, &request).await?;
             decided["ran"] = "waiting".into();
             decided["said"] = serde_json::json!({
                 "code": "approvals.write_waits_for_module",

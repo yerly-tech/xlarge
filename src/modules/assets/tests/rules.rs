@@ -147,6 +147,7 @@ async fn a_laptop(ready: &Ready, code: &str) -> Result<Asset> {
             name: "Laptop".into(),
             category: "computers".into(),
             acquired_on: "2026-08-20".into(),
+            first_month: None,
             cost: d("12000.00"),
             salvage: None,
             life_months: 36,
@@ -207,6 +208,7 @@ async fn a_months_depreciation_names_the_assets_company() -> Result<()> {
             name: "South laptop".into(),
             category: "computers".into(),
             acquired_on: "2026-08-20".into(),
+            first_month: None,
             cost: d("12000.00"),
             salvage: None,
             life_months: 36,
@@ -238,6 +240,7 @@ async fn an_asset_is_registered_once_by_its_code_and_its_amounts_make_sense() ->
         name: "Desk".into(),
         category: "furniture".into(),
         acquired_on: "2026-08-20".into(),
+        first_month: None,
         cost: d("100"),
         salvage: Some(d("100")),
         life_months: 12,
@@ -637,6 +640,7 @@ async fn a_desk(ready: &Ready) -> Result<Asset> {
             name: "Desk".into(),
             category: "computers".into(),
             acquired_on: "2026-08-20".into(),
+            first_month: None,
             cost: d("1000"),
             salvage: None,
             life_months: 3,
@@ -721,6 +725,7 @@ async fn year_turn_night_catches_up_and_names_the_closed_month() -> Result<()> {
             name: "Laptop".into(),
             category: "computers".into(),
             acquired_on: "2026-09-20".into(),
+            first_month: None,
             cost: d("100"),
             salvage: None,
             life_months: 3,
@@ -768,5 +773,76 @@ async fn year_turn_night_catches_up_and_names_the_closed_month() -> Result<()> {
     assert_eq!(due.len(), 3);
     assert!(due.iter().any(|one| one.day == "2026-10-31"));
     assert_eq!(due.iter().map(|one| one.amount).sum::<Decimal>(), d("100"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_old_register_waits_for_review() -> Result<()> {
+    let ready = ready().await?;
+    ready.handle.conn().query("CREATE fixed_asset:legacy SET code='OLD', name='Desk', category=asset_category:computers, acquired_on='2026-06-01', cost=300dec, life_months=6, created_by=app_user:manager").await?.check()?;
+    let run = plan::depreciate(&ready.manager, Depreciating::default()).await?;
+    assert_eq!(run.posted, 1);
+    assert_eq!(books_due(&ready.handle).await?[0].day, "2026-09-30");
+    let old = register::asset(&ready.manager, "legacy").await?;
+    assert_eq!(old.listed.pending, 2);
+    assert!(old.plan[0].review);
+    assert_eq!(
+        plan::decide(&ready.manager, at(&old), true).await?.posted,
+        2
+    );
+    assert!(plan::decide(&ready.manager, at(&old), false).await.is_err());
+    assert_eq!(
+        plan::depreciate(&ready.manager, Depreciating::default())
+            .await?
+            .posted,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_a_transfer_does_not_repeat_the_opening() -> Result<()> {
+    let ready = ready().await?;
+    let input=serde_json::from_value(serde_json::json!({"code":"TRANSFER","name":"Desk","category":"computers","acquiredOn":"2026-06-01","firstMonth":"2026-09","cost":"300","lifeMonths":6})).expect("transfer");
+    register::create(&ready.manager, input).await?;
+    assert_eq!(
+        plan::depreciate(&ready.manager, Depreciating::default())
+            .await?
+            .posted,
+        1
+    );
+    assert_eq!(
+        plan::depreciate(
+            &ready.manager,
+            Depreciating {
+                month: Some("2026-07".into())
+            }
+        )
+        .await?
+        .posted,
+        0
+    );
+    let due = books_due(&ready.handle).await?;
+    assert_eq!(
+        (due[0].day.as_str(), due[0].amount),
+        ("2026-09-30", d("50"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_accepting_opening_survives_a_second_upgrade() -> Result<()> {
+    let ready = ready().await?;
+    ready.handle.conn().query("CREATE fixed_asset:legacy SET code='OLD', name='Desk', category=asset_category:computers, acquired_on='2026-06-01', cost=300dec, life_months=6, created_by=app_user:manager").await?.check()?;
+    let old = register::asset(&ready.manager, "legacy").await?;
+    plan::decide(&ready.manager, at(&old), false).await?;
+    for _ in 0..2 {
+        xlarge_module_assets::migrate(&ready.handle).await?;
+        plan::depreciate(&ready.manager, Depreciating::default()).await?;
+    }
+    let old = register::asset(&ready.manager, "legacy").await?;
+    assert_eq!(old.listed.pending, 0);
+    assert!(old.plan[0].carried && old.plan[1].carried && old.plan[2].posted);
+    assert_eq!(books_due(&ready.handle).await?.len(), 1);
     Ok(())
 }

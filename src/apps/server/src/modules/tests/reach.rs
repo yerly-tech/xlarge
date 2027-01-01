@@ -20,7 +20,7 @@ use super::*;
 /// esign's, since it joined the core (spec 207 step 3.B): the published key
 /// and a signature's check, which `/verify/signature/<id>` answers with no
 /// session (spec 098, decision 4; `verify.rs`). They show the signer's name
-/// and nothing else about the person. Any other open action is refused here.
+/// and keep the account id private. Any other open action is refused here.
 #[test]
 fn nothing_of_xlarge_is_open_to_a_stranger_or_a_guest() {
     use std::path::Path;

@@ -100,6 +100,8 @@ impl SurrealValue for LedgerKind {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
+    #[serde(skip)]
+    pub(crate) company: String,
     pub year_end: Option<String>,
     pub id: String,
     /// `YEV-2026-000001`.

@@ -1371,3 +1371,30 @@ async fn year_turn_claim_and_vat_follow_the_open_month() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_approval_never_posts_in_the_future() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-10T09:00:00Z").expect("fixed"));
+    let claim = claims::create(
+        &ready.ada,
+        NewClaim {
+            title: "January".into(),
+            period: Some("2027-01".into()),
+        },
+    )
+    .await?;
+    let claim = claims::add_line(
+        &ready.ada,
+        a_line(&claim, "2027-01-08", "travel", "120", Some("KDV20A")),
+    )
+    .await?;
+    let claim = claims::submit(&ready.ada, at(&claim)).await?;
+    let approved = claims::approve(&ready.manager, at(&claim)).await?;
+    assert_eq!(approved.listed.row.posted_on.as_deref(), Some("2027-01-10"));
+    let due = books_due(&ready.handle).await?;
+    assert_eq!((due[0].day.as_str(), due[0].vat), ("2027-01-10", d("20")));
+    Ok(())
+}

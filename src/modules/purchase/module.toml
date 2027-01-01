@@ -2,7 +2,7 @@ key = "purchase"
 name = "Purchase"
 group = "commercial"
 edition = "community"
-schema_version = 32
+schema_version = 34
 # Suppliers are partners, lines are products at a buying VAT rate in a
 # currency the workspace offers, and receipts are stock's moves (stock turns
 # the unit ordered into its own); a return to a supplier writes the invoice
@@ -157,7 +157,7 @@ quantities = [
   # What was asked for, and what each supplier offered: a price and how many
   # days to deliver, as they gave them.
   "rfq.qty", "rfq.lines.*.qty", "rfq.version", "rfq_quote.unit_price",
-  "rfq_quote.line_prices.*", "rfq_quote.lead_days",
+  "rfq_quote.line_prices.*", "rfq_quote.discount", "rfq_quote.lead_days",
   # A supplier's scores for a period, as somebody gave them; the averages are
   # worked out (docs/invariants.md 320).
   "supplier_evaluation.quality", "supplier_evaluation.delivery", "supplier_evaluation.price",

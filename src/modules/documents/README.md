@@ -36,7 +36,10 @@ The laboratory's controlled documents and its contracts (spec 021).
   moves nothing with it. Past the draft, every change of terms keeps the terms
   before in its trail, written by the database. Expiring soon — in force and
   ending within thirty days — is worked out when asked, and the managers are
-  told thirty days ahead, once per end date.
+  told thirty days ahead, once per end date. Automatic terms repeat on
+  their end date by the confirmed number of months. Whole calendar
+  terms are suggested on the form. An end edit resets the anchor.
+  Missing lengths, including older contracts, require manual review.
 
 - **Posted and printed** (`dispatch`): the provider's reference and state of a
   letter or a printed sales order. It belongs to the company of the order, of

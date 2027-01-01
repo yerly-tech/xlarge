@@ -49,6 +49,26 @@ example = "2"
 checks = ["required"]
 
 [[components]]
+id = "unit"
+type = "Field"
+parent = "add"
+field = "unit"
+label = "purchase.field.unit"
+input = "text"
+example = "KG"
+
+[[components]]
+id = "currency"
+type = "Field"
+parent = "add"
+field = "currency"
+label = "purchase.field.currency"
+input = "record"
+from = "currency.list"
+show = "code"
+value = "code"
+
+[[components]]
 id = "needed"
 type = "Field"
 parent = "add"

@@ -25,3 +25,4 @@ Sie sehen Ihren Urlaub, Ihre Schichten und Ihre Stempelzeiten. Führungskräfte 
 - Hinterlassen Sie im **Dienstplan** mit **Übergabe schreiben** eine Notiz. Eine andere Person kann sie mit **Übergabe bestätigen** einmal bestätigen.
 - Eine Pause von mehr als elf Stunden hat die Schicht beendet, als sie begann. Drücken Sie am nächsten Tag **Einstempeln** oder **Pause beenden**: Beides beginnt eine neue Schicht.
 - Überstunden von Montag bis Sonntag zählen am Sonntag. Endet der letzte Vertrag, kann die Lohnabrechnung die letzte Woche früher auszahlen.
+- Übriger Jahresurlaub wird ins Folgejahr übertragen. Eine manuell eingetragene Jahressumme enthält den Übertrag bereits. Prüfen Sie die Daten im Antrag, wenn Feiertage für ein Jahr fehlen. Auch ein negativer Saldo wird übertragen. Prüfen Sie ältere Summen, bevor Sie fehlende Tage ergänzen.

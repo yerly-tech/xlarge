@@ -314,7 +314,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
   const p = () => props.component.properties ?? {};
   // What the box starts at: its default, or what the screen holds where the
   // default points (spec 038).
-  const fallback = () => defaultOf(p(), props.ctx.model());
+  const fallback = () => defaultOf(p(), props.ctx.model(), props.ctx.draft());
   const name = () => String(p().field);
   const error = () => props.ctx.errors()[name()];
   const required = () => ((p().checks as string[] | undefined) ?? []).includes("required");

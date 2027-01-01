@@ -2,7 +2,7 @@ key = "payroll"
 name = "Payroll"
 group = "organisation"
 edition = "community"
-schema_version = 9
+schema_version = 10
 stage = "beta"
 # A pay card is a person's, read through what employees publishes.
 depends_on = ["employees"]
@@ -128,7 +128,7 @@ quantities = [
   "payroll_settings.version",
   "payroll_card.gross", "payroll_card.meal_daily", "payroll_card.travel_daily",
   "payroll_card.disability", "payroll_run.version",
-  "payroll_line.days", "payroll_line.meal_days", "payroll_line.extra",
+  "payroll_line.days", "payroll_line.covered_days", "payroll_line.meal_days", "payroll_line.extra",
   "payroll_line.carried_weeks.*.minutes",
   "payroll_line.overtime_hours", "payroll_line.overtime_pay",
   "payroll_line.overtime_week.paid_minutes", "payroll_line.overtime_week.carried_minutes",

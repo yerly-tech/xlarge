@@ -143,6 +143,19 @@ pub(crate) struct OrderDraft<'a> {
 
 /// The order's own row, numbered in the transaction that writes it.
 pub(crate) async fn write_order(ctx: &Ctx, draft: OrderDraft<'_>) -> Result<String> {
+    let id = ids::new_id();
+    let write = prepare_order(ctx, draft, &id).await?;
+    let _one_at_a_time = series::hold(ctx.handle()).await;
+    write.run().await?;
+    Ok(id)
+}
+
+/// Include a source document's lines and link in the same numbered write.
+pub(crate) async fn prepare_order<'a>(
+    ctx: &'a Ctx,
+    draft: OrderDraft<'_>,
+    id: &str,
+) -> Result<xlarge_platform::db::Guarded<'a>> {
     let handle = ctx.handle();
     let OrderDraft {
         partner,
@@ -157,9 +170,7 @@ pub(crate) async fn write_order(ctx: &Ctx, draft: OrderDraft<'_>) -> Result<Stri
     let key = the_series(handle, &company).await?;
     let period = series::period_now(handle, &key, ctx.timezone()).await?;
     let take = series::taking(&key, &period, "code")?;
-    let _one_at_a_time = series::hold(handle).await;
-    let id = ids::new_id();
-    handle
+    Ok(handle
         .guarded(format!(
             "{take}
              CREATE type::record('purchase_order', $id) SET
@@ -169,7 +180,7 @@ pub(crate) async fn write_order(ctx: &Ctx, draft: OrderDraft<'_>) -> Result<Stri
                  dropship = $dropship, service = $service, origin = $origin ?? NONE,
                  created_by = type::record('app_user', $by);"
         ))
-        .bind("id", id.clone())
+        .bind("id", id.to_string())
         .bind("company", company)
         .bind("partner", partner.to_string())
         .bind("currency", currency.to_string())
@@ -177,10 +188,7 @@ pub(crate) async fn write_order(ctx: &Ctx, draft: OrderDraft<'_>) -> Result<Stri
         .bind("dropship", dropship)
         .bind("service", service)
         .bind("origin", tidy(origin))
-        .bind("by", ctx.principal().user.clone())
-        .run()
-        .await?;
-    Ok(id)
+        .bind("by", ctx.principal().user.clone()))
 }
 
 /// A purchase order for one subcontracting fee (spec 178, C27).

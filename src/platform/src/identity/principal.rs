@@ -70,6 +70,14 @@ pub struct Principal {
 }
 
 impl Principal {
+    pub(crate) fn account(&self) -> Option<&str> {
+        (self.is_person()
+            || self.is_agent()
+            || matches!(self.kind.as_str(), "stream" | "automation")
+            || self.kind.starts_with("key:"))
+        .then_some(self.user.as_str())
+    }
+
     /// The machine acting on its own behalf: migrations, scheduled jobs and
     /// sign-up. Named in the audit trail exactly like this, so that work nobody
     /// asked for is never attributed to a person who was merely nearby. The

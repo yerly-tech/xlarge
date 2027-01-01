@@ -3367,3 +3367,250 @@ async fn late_documents_date_manufacturing_orders() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_refused_output_leaves_every_part_for_retry() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    let order = started(&world, "20").await?;
+    // A busy shelf refuses both the finished goods and any attempted returns.
+    h.conn()
+        .query(
+            r#"DEFINE EVENT OVERWRITE refuse_arrival ON TABLE stock_move
+        WHEN $event = 'CREATE' AND $after.location.kind = 'internal' AND $after.qty > 0dec
+        THEN { THROW '{"code":"db.busy"}' }"#,
+        )
+        .await?
+        .check()?;
+    let finish = || making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0"));
+    assert_eq!(finish().await.unwrap_err().code, "db.busy");
+    assert_eq!(making::order_row(h, &order.id).await?.state, "in_progress");
+    assert_eq!(on_the_shelf(h, "A").await?, d("20"));
+    assert_eq!(on_the_shelf(h, "B").await?, d("5"));
+    assert_eq!(on_the_shelf(h, "KIT").await?, Decimal::ZERO);
+    h.conn()
+        .query("REMOVE EVENT refuse_arrival ON TABLE stock_move")
+        .await?
+        .check()?;
+    assert_eq!(finish().await?.row.state, "done");
+    assert_eq!(finish().await.unwrap_err().code, "manufacturing.stale");
+    assert_eq!(on_the_shelf(h, "A").await?, d("16"));
+    assert_eq!(on_the_shelf(h, "B").await?, d("3"));
+    assert_eq!(on_the_shelf(h, "KIT").await?, d("20"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_unbuild_keeps_the_finished_goods() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    let order = started(&world, "10").await?;
+    let done = making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0")).await?;
+    h.conn()
+        .query(
+            r#"DEFINE EVENT OVERWRITE refuse_arrival ON TABLE stock_move
+        WHEN $event = 'CREATE' AND $after.location.kind = 'internal' AND $after.qty > 0dec
+        THEN { THROW '{"code":"db.busy"}' }"#,
+        )
+        .await?
+        .check()?;
+    let unbuild = || making::unbuild(&world.owner, at(&done.row));
+    assert_eq!(unbuild().await.unwrap_err().code, "db.busy");
+    assert_eq!(on_the_shelf(h, "KIT").await?, d("10"));
+    h.conn()
+        .query("REMOVE EVENT refuse_arrival ON TABLE stock_move")
+        .await?
+        .check()?;
+    unbuild().await?;
+    assert_eq!(on_the_shelf(h, "KIT").await?, Decimal::ZERO);
+    assert_eq!(on_the_shelf(h, "A").await?, d("20"));
+    assert_eq!(on_the_shelf(h, "B").await?, d("5"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn refusing_done_discards_the_batch_costs_and_moves() -> Result<()> {
+    // invariant 279
+    assert!(
+        xlarge_module_manufacturing::manifest()?
+            .invariants
+            .held
+            .contains(&279)
+    );
+    let world = ready().await?;
+    let h = &world.handle;
+    let order = started(&world, "10").await?;
+    let finish = || making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0"));
+    h.conn()
+        .query(
+            r#"DEFINE EVENT OVERWRITE refuse_done ON TABLE mfg_order
+        WHEN $after.state = 'done' THEN { THROW '{"code":"db.busy"}' }"#,
+        )
+        .await?
+        .check()?;
+    assert_eq!(finish().await.unwrap_err().code, "db.busy");
+    let batches: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE code FROM stock_lot WHERE code=$code")
+        .bind(("code", order.code.clone()))
+        .await?
+        .take(0)?;
+    assert!(batches.is_empty());
+    assert_eq!(on_the_shelf(h, "A").await?, d("20"));
+    assert_eq!(on_the_shelf(h, "B").await?, d("5"));
+    assert_eq!(on_the_shelf(h, "KIT").await?, Decimal::ZERO);
+    let document = format!("mfg_order:{}", order.id);
+    assert!(due_for(h, &document).await?.is_empty());
+    h.conn()
+        .query("REMOVE EVENT refuse_done ON TABLE mfg_order")
+        .await?
+        .check()?;
+    assert_eq!(finish().await?.row.state, "done");
+    assert_eq!(due_for(h, &document).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrading_preserves_an_order_in_progress_and_its_version() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    let order = started(&world, "10").await?;
+    h.conn()
+        .query("UPDATE _schema_version:manufacturing SET version = 12")
+        .await?
+        .check()?;
+    assert!(xlarge_module_manufacturing::migrate(h).await?);
+    assert!(!xlarge_module_manufacturing::migrate(h).await?);
+    let kept = making::order_row(h, &order.id).await?;
+    assert_eq!(kept.state, "in_progress");
+    assert_eq!(kept.version, order.version);
+    let done = making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0")).await?;
+    assert_eq!(done.row.state, "done");
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_byproducts_share_a_batch_and_keep_both_shares() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    product(h, "OFFCUT", "KG", true).await?;
+    let mut version = world.bill.version;
+    for (qty, share) in [("1", "25"), ("2", "10")] {
+        version = making::add_byproduct(
+            h,
+            serde_json::from_value(json!({
+                "id": world.bill.id, "version": version, "product": "OFFCUT",
+                "qty": qty, "share": share
+            }))
+            .expect("a by-product"),
+        )
+        .await?
+        .row
+        .version;
+    }
+    let order = started(&world, "10").await?;
+    let done = making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0")).await?;
+    assert_eq!(done.row.lot.as_deref(), Some(order.code.as_str()));
+    // The finished goods have the same batch code but their own batch.
+    for (sku, qty, value) in [("OFFCUT", "3", "29.40"), ("KIT", "10", "54.60")] {
+        let batches =
+            xlarge_module_stock::published::batches_on(h, sku, "STOCK", "2026-10-13").await?;
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].code, order.code);
+        assert_eq!(batches[0].qty, d(qty));
+        let cost = xlarge_module_stock::actions::cost(h, sku).await?;
+        assert_eq!((cost.on_hand_qty, cost.on_hand_value), (d(qty), d(value)));
+    }
+    let mut shares: Vec<Decimal> = h
+        .conn()
+        .query(
+            "SELECT VALUE value FROM stock_move
+                WHERE product.sku='OFFCUT' AND location.code='STOCK' AND company=company:the",
+        )
+        .await?
+        .take(0)?;
+    shares.sort();
+    assert_eq!(shares, [d("8.40"), d("21")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn finishing_explains_why_the_orders_shelf_is_reserved() -> Result<()> {
+    use xlarge_module_stock::{actions, model::NewLocation, putaway, transfers};
+    let world = ready().await?;
+    let h = &world.handle;
+    let order = started(&world, "10").await?;
+    actions::add_location(
+        h,
+        NewLocation {
+            code: "BIN".into(),
+            name: "Bin".into(),
+            kind: "internal".into(),
+            issues_to_work: false,
+            parent: Some("STOCK".into()),
+        },
+    )
+    .await?;
+    actions::move_stock(
+        h,
+        &world.owner.principal().user,
+        "transfer",
+        xlarge_module_stock::model::Moving {
+            sku: "B".into(),
+            from: "STOCK".into(),
+            to: "BIN".into(),
+            lot: None,
+            qty: Decimal::ONE,
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-13",
+    )
+    .await?;
+    transfers::ensure_transit_place(h).await?;
+    let transfer = transfers::new_transfer(
+        &world.owner,
+        transfers::NewTransfer {
+            from: "BIN".into(),
+            to: "STOCK".into(),
+            note: None,
+        },
+    )
+    .await?;
+    transfers::add_line(
+        &world.owner,
+        transfers::NewTransferLine {
+            id: transfer.id.clone(),
+            sku: "B".into(),
+            lot: None,
+            qty: Decimal::ONE,
+        },
+    )
+    .await?;
+    transfers::send(&world.owner, &transfer.id).await?;
+    let cat = putaway::add_storage_category(
+        h,
+        putaway::NewStorageCategory {
+            name: "Strict".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(h, "STOCK", &cat.id).await?;
+    for (rule, expected) in [
+        ("empty", "stock.incoming_needs_empty"),
+        ("same", "stock.incoming_needs_same"),
+    ] {
+        putaway::set_allow_new(h, &cat.id, rule).await?;
+        let failure = making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0"))
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, expected);
+        assert_eq!(
+            making::order_row(h, &order.id).await?.version,
+            order.version
+        );
+    }
+    Ok(())
+}

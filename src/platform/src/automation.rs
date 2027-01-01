@@ -159,6 +159,7 @@ struct Saved {
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 struct RuleRow {
     id: String,
+    asked_before: Vec<String>,
     owner: String,
     model: String,
     trigger: String,
@@ -276,6 +277,7 @@ pub async fn save(registry: &Registry, ctx: &Ctx, owner: &str, input: Put) -> Re
     let mut sets = vec![
         "name = $name",
         "owner = type::record('app_user', $owner)",
+        "asked_before = $asked_before",
         "model = $model",
         "trigger = $trigger",
         "enabled = true",
@@ -327,6 +329,7 @@ pub async fn save(registry: &Registry, ctx: &Ctx, owner: &str, input: Put) -> Re
         .bind("id", id.clone())
         .bind("name", name.clone())
         .bind("owner", owner.to_string())
+        .bind("asked_before", ctx.askers())
         .bind("model", model)
         .bind("trigger", trigger)
         .bind("actions", &actions)

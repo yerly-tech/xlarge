@@ -328,6 +328,20 @@ label = "purchase.field.unit_price"
 format = "decimal"
 
 [[components.columns]]
+field = "vatCode"
+label = "purchase.field.vat"
+
+[[components.columns]]
+field = "vatRate"
+label = "purchase.field.vat_rate"
+format = "decimal"
+
+[[components.columns]]
+field = "listPriceUsed"
+label = "purchase.field.list_price_used"
+format = "flag"
+
+[[components.columns]]
 field = "net"
 label = "purchase.field.net"
 format = "decimal"

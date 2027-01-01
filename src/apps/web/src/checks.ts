@@ -18,8 +18,12 @@ import { atPath, CHECKS, type AppError, type Component } from "./protocol";
 /** A box's default: what it says, or — written as a path, `/_period/from` —
  *  what the screen holds there (spec 038), so a box can start at the period
  *  the screen was read for. */
-export function defaultOf(props: Record<string, unknown>, model?: unknown): unknown {
+export function defaultOf(props: Record<string, unknown>, model?: unknown, draft?: Record<string, unknown>): unknown {
   const given = props.default;
+  if (given && typeof given === "object" && "monthOf" in given) {
+    const day = draft?.[String(given.monthOf)];
+    return typeof day === "string" ? day.slice(0, 7) : undefined;
+  }
   return typeof given === "string" && given.startsWith("/") ? atPath(model, given) ?? undefined : given;
 }
 
@@ -130,7 +134,7 @@ export function withDefaults(
     const props = field.properties ?? {};
     const name = String(props.field);
     // The same reading as below, so what passes the checks is what is sent.
-    const value = draft[draftKey(field)] ?? defaultOf(props, model);
+    const value = draft[draftKey(field)] ?? defaultOf(props, model, draft);
     if (value !== undefined) sent[name] = value;
     const figure = fieldFigure(field, draft);
     if (typeof figure === "string") sent[name] = figure === "" ? null : figure;
@@ -156,7 +160,7 @@ export function refusals(
   for (const field of fields) {
     const props = field.properties ?? {};
     const name = String(props.field);
-    const value = draft[draftKey(field)] ?? defaultOf(props, model);
+    const value = draft[draftKey(field)] ?? defaultOf(props, model, draft);
     const figure = fieldFigure(field, draft);
     if (typeof figure === "object") {
       refused[name] = { ...figure, field: name };
