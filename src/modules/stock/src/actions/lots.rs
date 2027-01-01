@@ -11,8 +11,6 @@ use crate::model::{
     Batches, KeepingBySerial, KeepingInBatches, Lot, Move, Moving, NewLot, ScanHit, Serials,
 };
 
-use super::moving::move_stock_booked;
-
 const LOT_FIELDS: &str = "record::id(id) AS id, record::id(product) AS product, code, code_key, \
                           produced_on, expires_on, version";
 // ──────────────────────────────── lots ───────────────────────────────
@@ -274,6 +272,18 @@ pub async fn receive_with_serials(
     on_day: &str,
     variant: Option<String>,
 ) -> Result<Vec<Move>> {
+    receive_checked(handle, by, moving, serials, on_day, variant, false).await
+}
+
+pub(super) async fn receive_checked(
+    handle: &Handle,
+    by: &str,
+    moving: Moving,
+    serials: Option<String>,
+    on_day: &str,
+    variant: Option<String>,
+    check_count: bool,
+) -> Result<Vec<Move>> {
     let named: Vec<String> = serials
         .unwrap_or_default()
         .lines()
@@ -282,7 +292,7 @@ pub async fn receive_with_serials(
         .filter(|serial| !serial.is_empty())
         .collect();
     if named.is_empty() {
-        return receive_booked(handle, by, moving, on_day, variant).await;
+        return receive_booked(handle, by, moving, on_day, variant, check_count).await;
     }
     let mut seen = std::collections::BTreeSet::new();
     if named
@@ -299,7 +309,9 @@ pub async fn receive_with_serials(
     }
     let each = moving.value.map(|value| value / moving.qty);
     let mut rows = Vec::new();
-    for serial in named {
+    let last = named.len() - 1;
+    let mut remaining = moving.value;
+    for (index, serial) in named.into_iter().enumerate() {
         let lot = find_or_create_lot_on(
             handle,
             NewLot {
@@ -311,23 +323,27 @@ pub async fn receive_with_serials(
             Some(on_day),
         )
         .await?;
-        rows.extend(
-            receive_booked(
-                handle,
-                by,
-                Moving {
-                    lot: Some(lot.code),
-                    qty: Decimal::ONE,
-                    value: each,
-                    ..moving.clone()
-                },
-                on_day,
-                variant.clone(),
-            )
-            .await?,
-        );
+        // Keep the remainder on the last unit so the cost of the
+        // receipt survives a split into thirds.
+        let value = if index == last { remaining } else { each };
+        if let (Some(left), Some(cost)) = (&mut remaining, value) {
+            *left -= cost;
+        }
+        let mut row = super::moving::prepared(
+            handle,
+            "receipt",
+            Moving {
+                lot: Some(lot.code),
+                qty: Decimal::ONE,
+                value,
+                ..moving.clone()
+            },
+        )
+        .await?;
+        row["variant_id"] = serde_json::json!(variant);
+        rows.push(row);
     }
-    Ok(rows)
+    super::moving::receive_units(handle, by, on_day, rows, check_count).await
 }
 
 /// One receipt, with the variant it shelves. Issue and transfer do not come
@@ -338,8 +354,9 @@ async fn receive_booked(
     moving: Moving,
     on_day: &str,
     variant: Option<String>,
+    check_count: bool,
 ) -> Result<Vec<Move>> {
-    move_stock_booked(
+    super::moving::checked_move(
         handle,
         by,
         "receipt",
@@ -348,6 +365,7 @@ async fn receive_booked(
         None,
         (books::kind::DELIVERY_COST, books::kind::RETURN_COST),
         variant,
+        check_count,
     )
     .await
 }

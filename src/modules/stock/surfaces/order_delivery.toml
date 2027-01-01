@@ -51,15 +51,14 @@ checks = ["required"]
 
 [[components]]
 id = "ship"
-type = "Button"
+type = "Form"
 parent = "root"
-label = "stock.action.ship_order"
-variant = "primary"
-action = "stock.ship_order"
+title = "stock.action.ship_order"
+submit = "stock.ship_order"
+submit_label = "stock.action.ship_order"
 when = "/delivery/shippable"
 unless = "/delivery/consignment"
 after = "screen:sales.order"
-icon = "upload"
 
 [[components]]
 id = "consignment"
@@ -168,3 +167,19 @@ grow = true
 field = "shipped_on"
 label = "stock.field.shipped_on"
 format = "date"
+
+[[components]]
+id = "ship_day"
+type = "Field"
+parent = "ship"
+field = "movedOn"
+label = "stock.field.moved_on"
+input = "date"
+
+[[components]]
+id = "consignment_day"
+type = "Field"
+parent = "consignment"
+field = "movedOn"
+label = "stock.field.moved_on"
+input = "date"

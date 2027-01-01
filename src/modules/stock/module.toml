@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 62
+schema_version = 63
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -226,7 +226,7 @@ quantities = [
   # frozen for the books. Derived from the moves, which are never backdated
   # nor changed, so a moment's cost never moves after it.
   "stock_cost.qty", "stock_cost.value", "stock_cost.unvalued",
-  "stock_move_cost.qty", "stock_move_cost.value", "stock_move_cost.on_hand_qty",
+  "stock_move_cost.previous_value", "stock_move_cost.qty", "stock_move_cost.value", "stock_move_cost.on_hand_qty",
   "stock_move_cost.on_hand_value", "stock_move_cost.average", "stock_move_cost.unvalued",
   # What is held for one sales order line (spec 015). Stored, not derivable: a
   # promise made to a customer is a fact of its own, not a sum of moves.

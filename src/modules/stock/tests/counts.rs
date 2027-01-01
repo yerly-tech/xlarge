@@ -24,7 +24,18 @@ fn d(text: &str) -> Decimal {
 /// A workspace with two people, acid and a base on its shelves, a shelf inside
 /// the warehouse, a second store room, and a manager who decides differences.
 async fn ready() -> Result<(Db, Handle, Ctx, Ctx)> {
-    let db = Db::in_memory().await?;
+    at_clock(xlarge_platform::clock::Clock::System).await
+}
+
+async fn december() -> Result<(Db, Handle, Ctx, Ctx)> {
+    at_clock(
+        xlarge_platform::clock::Clock::fixed("2026-12-30T09:00:00Z").expect("fixed test clock"),
+    )
+    .await
+}
+
+async fn at_clock(clock: xlarge_platform::clock::Clock) -> Result<(Db, Handle, Ctx, Ctx)> {
+    let db = Db::in_memory().await?.with_clock(clock);
     tenant::create(
         &db,
         tenant::NewTenant {
@@ -1821,7 +1832,8 @@ async fn two_dispatches_compete_for_one_empty_shelf() -> Result<()> {
 #[tokio::test]
 async fn rule_changes_share_the_departure_guard() -> Result<()> {
     use xlarge_module_stock::putaway::{self, NewStorageCategory};
-    let (db, h, keeper, _) = ready().await?;
+    // The simulated retry on 31 December must follow the opening receipt.
+    let (db, h, keeper, _) = december().await?;
     let cat = putaway::add_storage_category(
         &h,
         NewStorageCategory {
@@ -2238,5 +2250,218 @@ async fn upgrading_with_a_pending_count_keeps_the_guard_keys() -> Result<()> {
     transfers::receive(&keeper, &transfer).await?;
     assert_eq!(on_hand(&h, "ACID", "LAB").await?, Decimal::ONE);
     assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ONE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_receipt_obeys_the_workspace_calendar() -> Result<()> {
+    let (db, handle, keeper, _) = december().await?;
+    db.advance_days(3);
+    let actions = registry()?;
+    let input = |day| serde_json::json!({"sku":"ACID","from":"SUPPLIER","to":"STOCK","qty":"1","movedOn":day});
+    let err = actions
+        .call(&keeper, "stock.receive", input("2027-01-03"))
+        .await
+        .expect_err("tomorrow");
+    assert_eq!(err.code, "stock.bad_movement_day");
+    actions
+        .call(&keeper, "stock.receive", input("2026-12-31"))
+        .await?;
+    let days: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE moved_on FROM stock_move WHERE moved_on = '2026-12-31'")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(days.len(), 2);
+    handle
+        .conn()
+        .query("CREATE type::record('fiscal_period', '2026-12') SET state = 'closed'")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let err = actions
+        .call(&keeper, "stock.receive", input("2026-12-31"))
+        .await
+        .expect_err("closed");
+    assert_eq!(err.code, "stock.bad_movement_day");
+    let err = actions
+        .call(&keeper, "stock.receive", input("2026-11-30"))
+        .await
+        .expect_err("the balance carried through closed December cannot change");
+    assert_eq!(err.code, "stock.bad_movement_day");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_count_uses_close_unless_the_month_has_closed() -> Result<()> {
+    let (db, handle, keeper, manager) = december().await?;
+    let count = counts::open_count(
+        &keeper,
+        counts::Opening {
+            place: "STOCK".into(),
+        },
+    )
+    .await?;
+    for sku in ["ACID", "BASE"] {
+        counts::count_line(&keeper, counting(&count.id, sku, "STOCK", "12")).await?;
+    }
+    counts::close_count(&keeper, &count.id).await?;
+    db.advance_days(3);
+    let steps: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM approval_step WHERE decision = NONE")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(steps.len(), 2);
+    for (step, day) in steps.iter().zip(["2026-12-30", "2027-01-02"]) {
+        assert_eq!(
+            counts::count(&handle, &count.id).await?.approval_day,
+            day == "2027-01-02"
+        );
+        approval::decide(
+            &manager,
+            &xlarge_module_stock::approvals::definitions(),
+            step,
+            "approved",
+        )
+        .await?;
+        let days: Vec<String> = handle
+            .conn()
+            .query(
+                "SELECT VALUE moved_on FROM stock_move
+                    WHERE reason = 'adjustment' AND moved_on = $day",
+            )
+            .bind(("day", day))
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)?;
+        assert_eq!(days.len(), 2);
+        if day == "2026-12-30" {
+            handle
+                .conn()
+                .query("CREATE type::record('fiscal_period', '2026-12') SET state = 'closed'")
+                .await
+                .map_err(AppError::from)?
+                .check()
+                .map_err(AppError::from)?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_crossing_a_count_requires_a_decision() -> Result<()> {
+    let (db, _, keeper, _) = december().await?;
+    db.advance_days(1);
+    let count = counts::open_count(
+        &keeper,
+        counts::Opening {
+            place: "STOCK".into(),
+        },
+    )
+    .await?;
+    counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "10")).await?;
+    counts::close_count(&keeper, &count.id).await?;
+    db.advance_days(1);
+    let actions = registry()?;
+    let mut input = serde_json::json!({"sku":"ACID","from":"SUPPLIER","to":"STOCK","qty":"1","movedOn":"2026-12-30"});
+    let err = actions
+        .call(&keeper, "stock.receive", input.clone())
+        .await
+        .expect_err("the count might include this receipt");
+    assert_eq!(err.code, "stock.check_count");
+    input["countChecked"] = true.into();
+    actions.call(&keeper, "stock.receive", input).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_later_delivery_has_one_separate_correction() -> Result<()> {
+    let (_, handle, keeper, _) = december().await?;
+    let actions = registry()?;
+    for (day, from, to, qty, value) in [
+        ("2026-12-26", "SUPPLIER", "LAB", "10", Some("100")),
+        ("2026-12-29", "LAB", "CUSTOMER", "4", None),
+        ("2026-12-28", "SUPPLIER", "LAB", "10", Some("200")),
+    ] {
+        let mut input = serde_json::json!({"sku":"BASE","from":from,"to":to,"qty":qty,"value":value,"movedOn":day});
+        if value.is_none() {
+            let moving: Moving = serde_json::from_value(input.take()).unwrap();
+            actions::move_stock(&handle, &keeper.principal().user, "issue", moving, day).await?;
+        } else {
+            actions.call(&keeper, "stock.receive", input).await?;
+        }
+    }
+    let amounts:Vec<String> = handle.conn().query("SELECT VALUE payload.amount FROM _outbox WHERE name = 'books.entry_due' AND payload.kind = 'delivery.cost' AND payload.day = '2026-12-29' ORDER BY at").await.map_err(AppError::from)?.take(0).map_err(AppError::from)?;
+    assert_eq!(
+        amounts.iter().map(|a| d(a)).collect::<Vec<_>>(),
+        [d("40"), d("20")]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_transfer_cannot_silently_accept_a_receipt_date() -> Result<()> {
+    let (_, _, keeper, _) = december().await?;
+    let err=registry()?.call(&keeper,"stock.transfer",serde_json::json!({"sku":"ACID","from":"STOCK","to":"LAB","qty":"1","movedOn":"2026-12-29"})).await.expect_err("a transfer has its own day");
+    assert_eq!(err.code, "stock.transfer_day");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_revalues_a_delivery_entered_before_upgrade() -> Result<()> {
+    let (_, handle, keeper, _) = december().await?;
+    let actions = registry()?;
+    let receipt = |day, value| {
+        serde_json::json!({
+            "sku":"BASE","from":"SUPPLIER","to":"LAB","qty":"10","value":value,"movedOn":day
+        })
+    };
+    actions
+        .call(&keeper, "stock.receive", receipt("2026-12-26", "100"))
+        .await?;
+    // The old movement had no posting metadata. The original event did.
+    handle
+        .conn()
+        .query(
+            "
+        CREATE stock_move:legacy SET product = (SELECT VALUE id FROM product WHERE sku = 'BASE')[0],
+            location = (SELECT VALUE id FROM stock_location WHERE code = 'LAB')[0],
+            company = company:the, qty = -4dec, reason = 'issue',
+            moved_on = '2026-12-29', by = type::record('app_user', $who);
+        CREATE _outbox:legacy SET name = 'books.entry_due',
+            payload = { document: 'stock_move:legacy', kind: 'delivery.cost',
+                day: '2026-12-29', company: 'the', amount: '40' },
+            at = time::now(), attempts = 0, delivered = [];",
+        )
+        .bind(("who", keeper.principal().user.clone()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    actions
+        .call(&keeper, "stock.receive", receipt("2026-12-28", "200"))
+        .await?;
+    let amounts: Vec<String> = handle
+        .conn()
+        .query(
+            "
+        SELECT VALUE payload.amount FROM _outbox WHERE name = 'books.entry_due'
+        AND payload.kind = 'delivery.cost' AND payload.company = 'the' ORDER BY at",
+        )
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(
+        amounts.iter().map(|a| d(a)).collect::<Vec<_>>(),
+        [d("40"), d("20")]
+    );
     Ok(())
 }

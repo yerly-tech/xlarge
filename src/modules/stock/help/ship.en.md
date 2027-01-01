@@ -23,3 +23,5 @@ For a confirmed sales order, stock sets aside what is on the shelves and draws u
 - A delivery note is numbered like IRS-2026-0001, written once and never changed.
 - An order whose goods have been shipped cannot be cancelled.
 - On a draft in the workspace currency, choose a carrier under **Add the shipping line**. You can add the charge once. It uses the list price unless a price rule applies. You can’t set these rules on screen yet. The delivery note shows the carrier, weight, parcel count and a test tracking number. No booking goes to the carrier.
+
+Enter the day the goods left or leave the date blank for today. The month must be open. The invoice keeps its own date. If a later count is shown, check whether it already included this movement before submitting again.

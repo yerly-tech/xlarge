@@ -4081,3 +4081,171 @@ async fn a_legacy_move_counts_on_the_workspace_s_day_near_midnight() -> Result<(
     assert_eq!(first[0].fifo.normalize().to_string(), "100");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_later_receipt_cannot_cover_an_earlier_issue() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    actions::move_stock(
+        &handle,
+        &who,
+        "receipt",
+        moving("ACID-1", "SUPPLIER", "STOCK", "5"),
+        TODAY,
+    )
+    .await?;
+    let err = actions::move_stock(
+        &handle,
+        &who,
+        "issue",
+        moving("ACID-1", "STOCK", "SCRAP", "2"),
+        "2026-09-17",
+    )
+    .await
+    .expect_err("nothing held on the seventeenth");
+    assert_eq!(err.code, "stock.negative_on_day");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_replays_cost_in_business_order() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    for (day, value) in [(TODAY, "30"), ("2026-09-17", "10")] {
+        let mut receipt = moving("ACID-1", "SUPPLIER", "STOCK", "2");
+        receipt.value = Some(value.parse().unwrap());
+        actions::move_stock(&handle, &who, "receipt", receipt, day).await?;
+    }
+    for (day, expected) in [("2026-09-17", 10), (TODAY, 40)] {
+        let rows = xlarge_module_stock::worth::on_day(&handle, day.parse().unwrap(), "UTC").await?;
+        assert_eq!(rows[0].value, rust_decimal::Decimal::from(expected));
+    }
+    Ok(())
+}
+
+// Seed twenty thousand offsetting movements without benchmarking the seed itself.
+#[tokio::test]
+async fn goods_day_receipt_scale() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    let acid = product(&handle).await?;
+    for size in [0, 20_000] {
+        if size > 0 {
+            handle
+                .conn()
+                .query(
+                    "REMOVE EVENT stock_move_guard ON TABLE stock_move;
+                REMOVE EVENT stock_move_costs ON TABLE stock_move;",
+                )
+                .await
+                .map_err(AppError::from)?
+                .check()
+                .map_err(AppError::from)?;
+            for _ in 0..20 {
+                handle
+                    .conn()
+                    .query(
+                        "FOR $n IN 0..1000 {
+                    CREATE stock_move SET product = type::record('product', $product),
+                      location = stock_location:stock, qty = IF $n % 2 = 0 THEN 1dec ELSE -1dec END,
+                      reason = 'adjustment', moved_on = $day, by = type::record('app_user', $who);
+                };",
+                    )
+                    .bind(("who", who.clone()))
+                    .bind(("day", TODAY))
+                    .bind(("product", acid.clone()))
+                    .await
+                    .map_err(AppError::from)?
+                    .check()
+                    .map_err(AppError::from)?;
+            }
+            for name in ["stock_move_guard", "stock_move_costs"] {
+                let schema = xlarge_module_stock::SCHEMA;
+                let start = schema
+                    .find(&format!("DEFINE EVENT OVERWRITE {name} ON TABLE"))
+                    .unwrap();
+                let body = &schema[start..];
+                let end = body.find("\n    };").unwrap() + 7;
+                handle
+                    .conn()
+                    .query(body[..end].to_owned())
+                    .await
+                    .map_err(AppError::from)?
+                    .check()
+                    .map_err(AppError::from)?;
+            }
+        }
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            actions::move_stock(
+                &handle,
+                &who,
+                "receipt",
+                moving("ACID-1", "SUPPLIER", "STOCK", "1"),
+                TODAY,
+            )
+            .await?;
+            times.push(start.elapsed());
+        }
+        times.sort();
+        eprintln!("{size} additional movements: median {:?}", times[2]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_checks_the_days_between() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    for (day, qty, from, to, reason) in [
+        ("2026-09-12", "5", "SUPPLIER", "STOCK", "receipt"),
+        ("2026-09-15", "5", "STOCK", "SCRAP", "issue"),
+        (TODAY, "5", "SUPPLIER", "STOCK", "receipt"),
+    ] {
+        actions::move_stock(&handle, &who, reason, moving("ACID-1", from, to, qty), day).await?;
+    }
+    let err = actions::move_stock(
+        &handle,
+        &who,
+        "issue",
+        moving("ACID-1", "STOCK", "SCRAP", "1"),
+        "2026-09-13",
+    )
+    .await
+    .expect_err("a shortage from 15 to 17 September");
+    assert_eq!(err.code, "stock.negative_on_day");
+    assert!(format!("{err:?}").contains("ACID-1"));
+    assert!(format!("{err:?}").contains("2026-09-17"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_bill_difference_is_applied_once_during_replay() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    let receive = |amount: i64| Moving {
+        value: Some(amount.into()),
+        ..moving("ACID-1", "SUPPLIER", "STOCK", "10")
+    };
+    actions::move_stock(&handle, &who, "receipt", receive(100), "2026-12-26").await?;
+    let product = product(&handle).await?;
+    handle.guarded("CREATE stock_value_share SET product = type::record('product', $product), company = company:the,
+            bill = 'B', document = 'R', reference = 'R', day = '2026-12-27',
+            value = 20dec, left_already = 0dec, by = type::record('app_user', $who);
+        UPDATE type::record('stock_cost', $product) SET value += 20dec;")
+        .bind("product",product).bind("who",&who).run().await?;
+    actions::move_stock(
+        &handle,
+        &who,
+        "issue",
+        moving("ACID-1", "STOCK", "SCRAP", "4"),
+        "2026-12-29",
+    )
+    .await?;
+    actions::move_stock(&handle, &who, "receipt", receive(200), "2026-12-28").await?;
+    for (day, value) in [
+        ("2026-12-27", 120),
+        ("2026-12-28", 320),
+        ("2026-12-29", 256),
+    ] {
+        let rows = xlarge_module_stock::worth::on_day(&handle, day.parse().unwrap(), "UTC").await?;
+        assert_eq!(rows[0].value, rust_decimal::Decimal::from(value));
+    }
+    Ok(())
+}

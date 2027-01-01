@@ -244,3 +244,66 @@ async fn eight_receipts_of_one_serial_at_once_leave_one() -> Result<()> {
     assert_eq!(units(&handle, "SN-RACE").await?, Decimal::ONE);
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_serial_cannot_overlap_its_first_stay() -> Result<()> {
+    let (handle, who) = ready().await?;
+    let pump = || Moving {
+        lot: Some("S-1".into()),
+        ..receipt("PUMP-1", "1", "STOCK")
+    };
+    receive_with_serials(
+        &handle,
+        &who,
+        receipt("PUMP-1", "1", "STOCK"),
+        Some("S-1".into()),
+        "2026-12-27",
+        None,
+    )
+    .await?;
+    actions::move_stock(
+        &handle,
+        &who,
+        "issue",
+        Moving {
+            from: "STOCK".into(),
+            to: "CUSTOMER".into(),
+            value: None,
+            ..pump()
+        },
+        "2026-12-29",
+    )
+    .await?;
+    let err = actions::move_stock(&handle, &who, "receipt", pump(), "2026-12-28")
+        .await
+        .expect_err("one serial cannot be held twice on the 28th");
+    assert_eq!(err.code, "stock.serial_on_a_shelf");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_a_refused_serial_rolls_back_the_whole_receipt() -> Result<()> {
+    let (handle, who) = ready().await?;
+    receive_with_serials(
+        &handle,
+        &who,
+        receipt("PUMP-1", "1", "STOCK"),
+        Some("USED".into()),
+        "2026-12-27",
+        None,
+    )
+    .await?;
+    let err = receive_with_serials(
+        &handle,
+        &who,
+        receipt("PUMP-1", "2", "STOCK"),
+        Some("NEW,USED".into()),
+        "2026-12-26",
+        None,
+    )
+    .await
+    .expect_err("the second serial is already here");
+    assert_eq!(err.code, "stock.serial_on_a_shelf");
+    assert_eq!(units(&handle, "NEW").await?, Decimal::ZERO);
+    Ok(())
+}

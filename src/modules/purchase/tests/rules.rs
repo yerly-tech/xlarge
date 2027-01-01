@@ -4780,3 +4780,36 @@ async fn a_return_keeps_receipt_cost_and_gain_after_purchase_is_off() -> Result<
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_purchase_keeps_the_receipt_and_its_entry_together() -> Result<()> {
+    let world = ready().await?;
+    world.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-12-29T09:00:00Z").expect("fixed test clock"),
+    );
+    let order = an_order(&world, "2", "KG", "12").await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(&world, &world.manager, &order.row.id).await?;
+    world.db.advance_days(4);
+    let receive = xlarge_module_purchase::actions::definitions()
+        .into_iter()
+        .find(|action| action.name == "purchase.receive")
+        .unwrap();
+    (receive.handler)(
+        world.buyer.clone(),
+        serde_json::json!({
+            "id":order.lines[0].id, "place":"STOCK", "qty":"2", "movedOn":"2026-12-30"
+        }),
+    )
+    .await?;
+    let mut response=world.handle.conn().query(
+        "SELECT VALUE received_on FROM purchase_receipt;
+         SELECT VALUE moved_on FROM stock_move WHERE product.sku = 'ACID';
+         SELECT VALUE payload.day FROM _outbox WHERE name = 'books.entry_due' AND payload.kind = 'receipt.stock';"
+    ).await.map_err(AppError::from)?;
+    for (index, n) in [1, 2, 1].into_iter().enumerate() {
+        let days: Vec<String> = response.take(index).map_err(AppError::from)?;
+        assert_eq!(days, vec!["2026-12-30"; n]);
+    }
+    Ok(())
+}

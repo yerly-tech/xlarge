@@ -56,6 +56,7 @@ pub struct Count {
     pub company: String,
     pub opened_on: String,
     pub closed_on: Option<String>,
+    pub approval_day: bool,
     /// Still being counted: lines can be counted and added, and it can be
     /// closed or cancelled.
     pub open: bool,
@@ -516,6 +517,10 @@ async fn counting_place(handle: &Handle) -> Result<String> {
 
 /// One stocktake and its lines, when it is one of this request's companies'.
 pub async fn count(handle: &Handle, id: &str) -> Result<Count> {
+    count_as_of(handle, id, None).await
+}
+
+async fn count_as_of(handle: &Handle, id: &str, today: Option<String>) -> Result<Count> {
     #[derive(Deserialize, SurrealValue)]
     struct Head {
         id: String,
@@ -554,6 +559,23 @@ pub async fn count(handle: &Handle, id: &str) -> Result<Count> {
     let head: Option<Head> = response.take(0).map_err(AppError::from)?;
     let head = head.ok_or_else(|| AppError::not_found("stock.no_such_count").on_field("id"))?;
     let lines: Vec<CountLine> = response.take(1).map_err(AppError::from)?;
+    // The company session can read its counts, but cannot inspect which
+    // tables the workspace has. Ask the calendar only after the scoped read.
+    let approval_day = if let Some(day) = &head.closed_on
+        && head.state == "closed"
+    {
+        let mut calendar = handle
+            .conn()
+            .query("RETURN fn::books_closed_between($day, $as_of ?? $day);")
+            .bind(("day", day.clone()))
+            .bind(("as_of", today))
+            .await
+            .map_err(AppError::from)?;
+        let closed: Option<bool> = calendar.take(0).map_err(AppError::from)?;
+        closed == Some(true)
+    } else {
+        false
+    };
     Ok(Count {
         open: head.state == "open",
         id: head.id,
@@ -563,6 +585,7 @@ pub async fn count(handle: &Handle, id: &str) -> Result<Count> {
         company: head.company,
         opened_on: head.opened_on,
         closed_on: head.closed_on,
+        approval_day,
         lines,
     })
 }
@@ -626,8 +649,14 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = xlarge_platform::wire::read(input)?;
-                    crate::actions::with_places(&ctx, out(&count(ctx.handle(), &at.id).await?)?)
-                        .await
+                    crate::actions::with_places(
+                        &ctx,
+                        out(
+                            &count_as_of(ctx.handle(), &at.id, Some(ctx.today().to_string()))
+                                .await?,
+                        )?,
+                    )
+                    .await
                 })
             },
         },
