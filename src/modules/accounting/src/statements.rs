@@ -463,7 +463,7 @@ pub struct BalanceSheet {
 /// The input is one ledger through the report day, ordered by day. A
 /// reversal is visible only from its own day. A reversed closing and its
 /// reversal cancel, even if an opening falls between them.
-fn balances(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Entry>, bool) {
+pub(crate) fn balances(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Entry>, bool) {
     let reversed: BTreeSet<_> = entries
         .iter()
         .filter_map(|e| e.reverses.as_ref().map(|number| (&e.company, number)))
@@ -805,7 +805,8 @@ pub async fn partner_statement(ctx: &Ctx, input: OfPartner) -> Result<PartnerSta
     let fiscal = xlarge_module_partners::published::fiscal_of(handle, &partner)
         .await?
         .ok_or_else(|| AppError::not_found("accounting.no_such_partner").on_field("id"))?;
-    let entries = ledger::entries_of_partner_in(handle, &fiscal.id, &to, ledger).await?;
+    let (entries, _, _) =
+        balances(ledger::entries_of_partner_in(handle, &fiscal.id, &to, ledger).await?);
     let mut opening = Decimal::ZERO;
     let mut rows = Vec::new();
     let mut balance = Decimal::ZERO;
@@ -893,7 +894,7 @@ pub struct PartnerBalance {
 pub async fn partner_balance(ctx: &Ctx, id: &str) -> Result<PartnerBalance> {
     let handle = ctx.handle();
     let today = ctx.today().to_string();
-    let entries = ledger::entries_of_partner(handle, id.trim(), &today).await?;
+    let (entries, _, _) = balances(ledger::entries_of_partner(handle, id.trim(), &today).await?);
     let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
     for entry in &entries {
         for line in &entry.lines {
@@ -952,7 +953,7 @@ async fn owed(
 ) -> Result<Receivables> {
     let handle = ctx.handle();
     let today = ctx.today().to_string();
-    let entries = ledger::entries_in(handle, None, &today).await?;
+    let (entries, _, _) = balances(ledger::entries_in(handle, None, &today).await?);
     let mut by: BTreeMap<String, Decimal> = BTreeMap::new();
     for entry in &entries {
         for line in &entry.lines {

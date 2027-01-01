@@ -222,7 +222,8 @@ pub(crate) async fn entries_of_partner(
     entries_of_partner_in(handle, partner, to, LedgerKind::VUK).await
 }
 
-/// A partner's entries in one ledger, to `to` (spec 204).
+/// Include the ledger's boundary markers even when the opening itself
+/// does not name this partner. The report sums only the partner's lines.
 pub(crate) async fn entries_of_partner_in(
     handle: &Handle,
     partner: &str,
@@ -237,7 +238,7 @@ pub(crate) async fn entries_of_partner_in(
         .conn()
         .query(format!(
             "SELECT {fields} FROM journal_entry
-             WHERE day <= $to AND lines.partner CONTAINS type::record('partner', $partner)
+             WHERE day <= $to AND (year_end != NONE OR lines.partner CONTAINS type::record('partner', $partner))
                AND (ledger ?? 'VUK') = $ledger{READ_AND}
              ORDER BY day, id {timeout}"
         ))
