@@ -2721,3 +2721,99 @@ async fn my_requests_include_triggers_and_recent_outcomes() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn refusal_reaches_the_asker_with_its_reason() -> Result<()> {
+    let world = gated(&[]).await?;
+    let who = world.as_("operator").await?;
+    let other = world.as_("manager").await?;
+    let asked = adjusts(who.clone(), thing("refuse")).await?;
+    let card = call(
+        &world,
+        &who,
+        "approvals.request",
+        json!({"id":asked["request"]}),
+    )
+    .await?;
+    call(
+        &world,
+        &other,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"rejected","reason":"Wrong quantity"}),
+    )
+    .await?;
+    let reasons = read(
+        &world,
+        "SELECT VALUE reason FROM approval_step WHERE decision='rejected'",
+    )
+    .await?;
+    assert_eq!(reasons, vec![json!("Wrong quantity")]);
+    let notes = read(&world,"SELECT user, params.reason AS reason FROM notification WHERE code='approvals.notice.refused'").await?;
+    assert_eq!(
+        notes,
+        vec![json!({"user": who.actor(), "reason":"Wrong quantity"})]
+    );
+    for row in [
+        call(
+            &world,
+            &who,
+            "approvals.request",
+            json!({"id":asked["request"]}),
+        )
+        .await?,
+        call(&world, &who, "approvals.mine", json!({})).await?["rows"][0].clone(),
+    ] {
+        assert_eq!(row["reason"], "Wrong quantity");
+        assert_eq!(row["state"], "rejected");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdrawal_survives_a_first_signature() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(&world,"UPDATE approval_policy SET version += 1, steps=['manager','owner'] WHERE subject='things.adjustment'").await?;
+    let who = world.as_("operator").await?;
+    let other = world.as_("manager").await?;
+    let asked = adjusts(who.clone(), thing("older")).await?;
+    let card = call(
+        &world,
+        &who,
+        "approvals.request",
+        json!({"id":asked["request"]}),
+    )
+    .await?;
+    call(
+        &world,
+        &other,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"approved"}),
+    )
+    .await?;
+    call(
+        &world,
+        &who,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"rejected"}),
+    )
+    .await?;
+    assert_eq!(
+        read(
+            &world,
+            "SELECT VALUE decision FROM approval_step ORDER BY position"
+        )
+        .await?,
+        vec![json!("approved"), json!("rejected")]
+    );
+    let owner = world.as_("owner").await?;
+    let mut received = read(
+        &world,
+        "SELECT VALUE user FROM notification WHERE code='approvals.notice.withdrawn'",
+    )
+    .await?;
+    received.sort_by_key(Value::to_string);
+    let mut expected = vec![json!(other.actor()), json!(owner.actor())];
+    expected.sort_by_key(Value::to_string);
+    assert_eq!(received, expected);
+    Ok(())
+}

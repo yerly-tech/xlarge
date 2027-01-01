@@ -110,6 +110,7 @@ pub struct Pending {
     #[serde(skip)]
     options: Options,
     pub state: String,
+    pub reason: String,
     pub resolved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub requested_at: chrono::DateTime<chrono::Utc>,
 }
@@ -141,6 +142,9 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      fn::approval_card(request, id, type::record('app_user', $person), $roster) AS options,
      IF decision = 'rejected' AND decided_by IN fn::behind(request)
         THEN 'withdrawn' ELSE request.state END AS state,
+     array::join((SELECT VALUE reason FROM approval_step
+         WHERE request = $parent.request AND decision != NONE AND reason != NONE
+         ORDER BY position), ' · ') AS reason,
      request.resolved_at AS resolved_at,
      request.created_at AS requested_at";
 

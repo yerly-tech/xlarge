@@ -25,3 +25,5 @@ Manche Arbeit wartet auf das Ja eines anderen: ein Auftrag über einem Betrag, e
 - Auch eine Lagerausgabe kann auf ein Ja warten: Geben Sie unter **Freigabestufen** der **Lagerausgabe** eine Stufe ab der Menge, die eines braucht. Darunter und ohne Stufe geht die Ware sofort hinaus.
 
 Unter Meine Anträge finden Sie Ihre eigenen Anträge und die Anträge, die Sie ausgelöst haben. Abgeschlossene Anträge bleiben 30 Tage in der Liste. Solange Zeilen auf Genehmigung warten, erreichen Sie die Liste auch über den Import.
+
+Die Begründung steht auf der Antragskarte und unter Meine Anträge. Bei einer Ablehnung erhält die antragstellende Person den Grund. Bei einer Rücknahme werden alle benachrichtigt, die bereits zugestimmt haben oder gerade entscheiden sollen. Nach Ablehnung oder Rücknahme ist die Bestellung wieder ein Entwurf. Wenn Sie die Bestellung auf Entwurf zurücksetzen, wird der Antrag zurückgezogen.

@@ -25,3 +25,5 @@ Some work waits for somebody else's yes: an order above an amount, a stocktake d
 - Stock given out can wait for a yes too: on **Approval tiers**, give **Stock given out** a tier from the quantity that needs one. Below it, and with no tier, stock goes out at once.
 
 My requests lists work you requested or set in motion. Completed requests stay on the list for 30 days. You can also open the list from an import while rows need approval.
+
+The card and My requests show the reason for a decision. A refusal goes to the requester with its reason. A withdrawal goes to previous signers and those whose approval was pending. Refusing or withdrawing a purchase order returns it to draft. Returning it to draft also withdraws the request.

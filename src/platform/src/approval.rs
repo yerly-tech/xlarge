@@ -260,7 +260,7 @@ pub async fn decide(
     step: &str,
     decision: &str,
 ) -> Result<Outcome> {
-    decide_with_lender(ctx, effects, step, decision)
+    decide_with_lender(ctx, effects, step, decision, None)
         .await
         .map(|(outcome, ..)| outcome)
 }
@@ -272,6 +272,7 @@ async fn decide_with_lender(
     effects: &[EffectDef],
     step: &str,
     decision: &str,
+    reason: Option<&str>,
 ) -> Result<(Outcome, Option<String>, bool)> {
     // The decider is the session, never something the caller sent. An approval
     // whose approver could be named in the request body is not an approval.
@@ -417,12 +418,16 @@ async fn decide_with_lender(
         LET $current = (SELECT VALUE id FROM approval_step
                         WHERE request = $request AND decision = NONE
                         ORDER BY position ASC LIMIT 1)[0];
-        IF $current != $step {{
+        LET $actor = type::record('app_user', $decider_id);
+        -- A withdrawal is for the whole request. Never move a yes or
+        -- a refusal by a decider to a different step.
+        IF $current != $step AND !($decision = 'rejected' AND $s.decision = 'approved'
+            AND $actor IN fn::behind($request)) {{
             THROW '{{\"code\":\"approvals.not_the_current_step\",\"field\":\"step\"}}'
         }};
-        LET $actor = type::record('app_user', $decider_id);
         LET $only = $decision = 'approved' AND $actor IN fn::behind($request) AND $actor IN fn::step_choices($request, $step, false, fn::approval_roster()).choices.person;
-        UPDATE type::record('approval_step', $step_id) SET
+        UPDATE $current SET
+            reason = $reason ?? NONE,
             only_decider = $only,
             decided_by = type::record('app_user', $decider_id),
             on_behalf_of = IF ($on_behalf ?? NONE) = NONE THEN NONE
@@ -523,6 +528,7 @@ async fn decide_with_lender(
         .bind("mails", crate::mail::configured())
         .bind("today", ctx.today().to_string())
         .bind("decision", decision)
+        .bind("reason", reason.map(str::trim).filter(|s| !s.is_empty()))
         .bind(
             "effect_subject",
             if as_itself {

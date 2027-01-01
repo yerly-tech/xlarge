@@ -1199,6 +1199,7 @@ DEFINE FIELD OVERWRITE decided_by ON approval_step TYPE option<record<app_user>>
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE decision ON approval_step TYPE option<string>
     ASSERT $value = NONE OR $value IN ['approved', 'rejected'];
+DEFINE FIELD OVERWRITE reason ON approval_step TYPE option<string>;
 DEFINE FIELD OVERWRITE only_decider ON approval_step TYPE option<bool>;
 DEFINE FIELD OVERWRITE decided_at ON approval_step TYPE option<datetime>;
 -- Whose lent authority decided it, when the decider's own did not reach (spec
@@ -1372,6 +1373,32 @@ DEFINE FUNCTION OVERWRITE fn::approval_card($r: record<approval_request>, $step:
         ELSE NONE END;
     RETURN { allowed: $viewer IN $yes.choices.person, missing: $yes.missing, alternatives: $names };
 };
+
+-- The step and its notices commit together, including a withdrawal made
+-- from the document itself. Reconstruct the current choices before the
+-- decision just as the authority check does.
+DEFINE EVENT OVERWRITE approval_stopped ON TABLE approval_step
+    WHEN $event = 'UPDATE' AND $before.decision = NONE AND $after.decision = 'rejected'
+    THEN {
+        LET $r = $after.request;
+        LET $company = $r.company ?? company:the;
+        LET $behind = fn::behind($r);
+        LET $withdrawn = $after.decided_by IN $behind;
+        LET $people = IF $withdrawn THEN array::union(fn::prior_signers($r),
+            fn::step_choices($r, $after.id, false, fn::approval_roster()).choices.person)
+            ELSE $behind END;
+        FOR $person IN array::distinct($people) {
+            IF $person != $after.decided_by AND record::exists($person) AND fn::in_company($person, $company) {
+                CREATE type::record('notification', record::id($after.id) + '-' + record::id($person)) SET
+                    user = record::id($person), sender = record::id($after.decided_by),
+                    company = record::id($company), link = 'approvals.waiting',
+                    code = IF $withdrawn THEN 'approvals.notice.withdrawn'
+                        ELSE IF $after.reason != NONE THEN 'approvals.notice.refused'
+                        ELSE 'approvals.notice.rejected' END,
+                    params = { reason: $after.reason ?? '', subject: $r.subject }
+            }
+        }
+    };
 
 -- The rule the previous system kept in one `if`, kept here instead.
 --

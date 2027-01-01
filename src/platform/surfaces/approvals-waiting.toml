@@ -100,3 +100,8 @@ enum_prefix = "approvals.state."
 field = "resolvedAt"
 label = "approvals.field.resolved"
 format = "datetime"
+
+[[components.columns]]
+field = "reason"
+label = "approvals.field.reason"
+grow = true

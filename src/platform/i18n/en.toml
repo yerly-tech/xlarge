@@ -3198,3 +3198,6 @@
 "approvals.state.approved" = "Approved"
 "approvals.state.rejected" = "Rejected"
 "approvals.state.withdrawn" = "Withdrawn"
+"approvals.notice.refused" = "Your request was rejected. Reason: {reason}"
+"approvals.notice.rejected" = "Your request was rejected."
+"approvals.notice.withdrawn" = "A request sent to you for approval was withdrawn."

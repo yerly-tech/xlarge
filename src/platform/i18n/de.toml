@@ -3198,3 +3198,6 @@
 "approvals.state.approved" = "Genehmigt"
 "approvals.state.rejected" = "Abgelehnt"
 "approvals.state.withdrawn" = "Zurückgezogen"
+"approvals.notice.refused" = "Ihr Antrag wurde abgelehnt. Grund: {reason}"
+"approvals.notice.rejected" = "Ihr Antrag wurde abgelehnt."
+"approvals.notice.withdrawn" = "Ein Ihnen zur Genehmigung vorgelegter Antrag wurde zurückgezogen."

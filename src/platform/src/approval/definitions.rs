@@ -34,6 +34,7 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                     struct Args {
                         step: String,
                         decision: String,
+                        reason: Option<String>,
                     }
                     let args: Args = crate::wire::read(input)?;
                     // What it looked like before, so the chain carries the
@@ -48,6 +49,7 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                         EFFECTS.get().copied().unwrap_or(&[]),
                         &args.step,
                         &args.decision,
+                        args.reason.as_deref(),
                     )
                     .await?;
                     Ok(serde_json::json!({

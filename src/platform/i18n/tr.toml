@@ -3194,3 +3194,6 @@
 "approvals.state.approved" = "Onaylandı"
 "approvals.state.rejected" = "Reddedildi"
 "approvals.state.withdrawn" = "Geri çekildi"
+"approvals.notice.refused" = "Talebiniz reddedildi. Gerekçe: {reason}"
+"approvals.notice.rejected" = "Talebiniz reddedildi."
+"approvals.notice.withdrawn" = "Onayınıza sunulan talep geri çekildi."

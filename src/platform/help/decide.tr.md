@@ -25,3 +25,5 @@ Bazı işler başkasının onayını bekler: bir tutarın üstündeki bir sipari
 - Stok çıkışı da bir onayı bekleyebilir: **Onay kademeleri** ekranında **Stok çıkışı**na, onay gereken miktardan başlayan bir kademe verin. Altında ve kademe yokken stok hemen çıkar.
 
 Taleplerim bölümünde kendi taleplerinizi ve yaptığınız işlemlerle başlayan talepleri görebilirsiniz. Sonuçlanan talepler 30 gün boyunca listede kalır. Onay bekleyen satırlar varsa içe aktarma ekranından da bu listeye ulaşabilirsiniz.
+
+Kararın gerekçesini talep kartında ve Taleplerim bölümünde görebilirsiniz. Talebiniz reddedilirse gerekçesiyle birlikte size bildirilir. Talebi geri çekerseniz daha önce onay verenlere ve sırada onayı beklenenlere bildirim gider. Satın alma siparişi reddedildiğinde veya geri çekildiğinde yeniden taslak olur. Siparişi taslağa döndürürseniz onay talebi de geri çekilir.

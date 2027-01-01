@@ -20,6 +20,7 @@ parent = "root"
 record = "/request"
 rows = [
   { field = "state", label = "approvals.field.decision", enum_prefix = "approvals.state." },
+  { field = "reason", label = "approvals.field.reason" },
   { field = "resolved_at", label = "approvals.field.resolved", format = "datetime" },
   { field = "subject", label = "approvals.field.subject", enum_prefix = "approvals.subject." },
   { field = "requested_by", label = "approvals.field.requested_by" },
