@@ -26,7 +26,7 @@ pub(super) const LINKED: &str =
     "document_kind='order' AND document_id=$advance_id AND invoice_payment!=NONE
     AND (company ?? company:the)=type::record('company',$advance_company)";
 
-use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
+use xlarge_module_invoice::published::{ADVANCE_RECEIPTS, advance_bills};
 
 /// Once a part has a receipt, only its live balance counts. Before that,
 /// keep the part and show any competing receipt on its bill separately.
@@ -90,15 +90,26 @@ pub(super) async fn balance(
     current: &str,
 ) -> Result<Balance> {
     let (open, companies) = super::bound(ctx.handle());
-    // Like settled(), use the scoped editor lookup for provider returns.
-    let mut response = ctx.handle().conn().query(format!(
-        "LET $parts = (SELECT {PARTS} FROM payment_transaction WHERE {KEPT} {READ_AND});
+    // Only the editor can read a provider return. Scope it through the
+    // payment, then read the order transactions on the company session.
+    use super::rows::THROUGH_PAYMENT;
+    let returned:Vec<String>=ctx.handle().conn().query(format!(
+        "SELECT VALUE record::id(payment) FROM payment_try
+         WHERE returned_at != NONE AND payment.document_kind='order' AND payment.document_id=$advance_id
+         AND payment.provider='paytr' AND (payment.company ?? company:the)=type::record('company',$advance_company)
+         AND record::id(id)=(payment.provider_ref ?? record::id(payment)) AND {THROUGH_PAYMENT}"
+    )).bind(("advance_id",id.to_owned())).bind(("advance_company",company.to_owned()))
+    .bind(("xl_open",open)).bind(("xl_companies",companies.clone())).await?.take(0)?;
+    let bills = advance_bills(ctx.handle(), id, company, currency).await?;
+    let mut response = ctx.handle().company_read().conn().query(format!(
+        "LET $parts = (SELECT {PARTS} FROM payment_transaction WHERE {KEPT} AND record::id(id) NOT IN $returned {READ_AND});
          LET $history = (SELECT record::id(id) AS key, invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
          LET $linked = $history.invoice_payment;
-         LET $advance_bills = ({ADVANCE_BILLS} {READ_AND});
          {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE};
          RETURN {{ collected: $collected, parts: $parts, total: $total, uncertain: $uncertain, payment: $parts[0].key ?? $history[0].key }}"
     ))
+        .bind(("bill_ids",bills))
+        .bind(("returned",returned))
         .bind(("advance_id", id.to_owned()))
         .bind(("advance_company", company.to_owned()))
         .bind(("advance_currency", currency.to_owned()))

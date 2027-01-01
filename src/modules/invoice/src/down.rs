@@ -446,11 +446,34 @@ async fn deduction_exists(handle: &Handle, down_id: &str) -> Result<bool> {
 
 /// The payment engine supplies eligible parts and all previously linked
 /// receipt ids. Restrict both the origin lookup and receipts to this order.
-pub const ADVANCE_BILLS: &str = "SELECT VALUE id FROM invoice WHERE kind='down_payment' AND state='issued' AND currency=$advance_currency
+const ADVANCE_FILTER: &str = "kind='down_payment' AND state='issued' AND currency=$advance_currency
     AND sales_order=type::record('sales_order',$advance_id)
     AND (company ?? company:the)=type::record('company',$advance_company)";
 
+pub async fn advance_bills(
+    handle: &Handle,
+    order: &str,
+    company: &str,
+    currency: &str,
+) -> Result<Vec<String>> {
+    let (open, companies) = company::bound(handle);
+    Ok(handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM invoice WHERE {ADVANCE_FILTER} {READ_AND}"
+        ))
+        .bind(("advance_id", order.to_owned()))
+        .bind(("advance_company", company.to_owned()))
+        .bind(("advance_currency", currency.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?)
+}
+
 pub const ADVANCE_RECEIPTS: &str = "
+    LET $advance_bills = array::map($bill_ids, |$bill| type::record('invoice',$bill));
     LET $awaiting = (SELECT VALUE invoice FROM invoice_down_payment
         WHERE invoice IN $advance_bills AND record::id(id) IN $unwritten.key);
     LET $live = (SELECT record::id(id) AS receipt, <int>(held * $factor) AS amount,
@@ -461,7 +484,7 @@ pub const ADVANCE_RECEIPTS: &str = "
 /// A concurrent receipt, void or refund writes the same invoice.
 pub fn guard_advance_collections(write: Guarded<'_>) -> Guarded<'_> {
     write.and(format!(
-        "UPDATE invoice SET version+=1 WHERE id IN $advance_bills {READ_AND}"
+        "LET $bill_ids=(UPDATE invoice SET version+=1 WHERE {ADVANCE_FILTER} {READ_AND} RETURN VALUE record::id(id))"
     ))
 }
 
