@@ -619,6 +619,10 @@ async fn a_request_asked_again_keeps_everybody_who_asked() -> Result<()> {
     let met = yes(&world, "third").await?;
     assert_eq!(met["said"]["code"], "approvals.write_waits_for_module");
     query(&world, "DELETE shut:now").await?;
+    assert_eq!(
+        yes(&world, "third").await.unwrap_err().code,
+        "approvals.asker_cannot_decide"
+    );
     yes(&world, "fourth").await?;
     assert_eq!(made(&world, "shut").await?, ["fourth", "manager", "second"]);
     Ok(())

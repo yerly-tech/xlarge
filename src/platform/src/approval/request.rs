@@ -387,7 +387,7 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
                  subject = $old.subject, about = $old.about, transition = $old.transition,
                  amount = $old.amount, requested_by = $old.requested_by,
                  company = $old.company, action = $old.action, input = $old.input,
-                 approval_chain = $old.approval_chain, triggered_by = $old.triggered_by, automated = $old.automated,
+                 approval_chain = $participants, triggered_by = $old.triggered_by, automated = $old.automated,
                  reviewed = $old.reviewed, on_delivery = $old.on_delivery, unknown_origin = $old.unknown_origin,
                  asked_before = $people.map(|$one| type::record('app_user', $one));
              FOR $at IN $steps {
@@ -399,9 +399,11 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
         )
         .bind("request", request)
         .bind("id", &id)
-        // Keep a proposer of the decision too. The unspent approval
-        // itself contributes no new account.
-        .bind("people", ctx.askers())
+        // The last yes could not run the write. Its signer still stands
+        // aside on retry, but did not ask for the replacement. Preserve
+        // the original askers and anyone who proposed the decision.
+        .bind("participants", handle.conn().approval_chain.as_ref())
+        .bind("people", ctx.asked_by())
         .bind("steps", steps)
         .run()
         .await?;
