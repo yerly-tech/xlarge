@@ -273,13 +273,14 @@ pub struct OutputBatch {
 
 pub fn output_batches() -> String {
     format!(
-        "LET $receipts = $outputs.map(|$row| type::record('stock_move', $row.in_id));
-         RETURN SELECT product.sku AS sku, lot.code AS code, lot.expires_on AS expiry,
+        "RETURN $outputs.map(|$row| (SELECT product.sku AS sku, lot.code AS code,
+             lot.expires_on AS expiry,
              (SELECT what, at, id FROM stock_lot_event WHERE lot = $parent.lot
                AND what IN ['quarantined','released','recalled']
                ORDER BY at DESC, id DESC LIMIT 1)[0].what AS restriction
-             FROM $receipts WHERE lot != NONE
-               AND company = type::record('company', $only_company) {READ_AND};"
+             FROM type::record('stock_move', $row.in_id) WHERE lot != NONE
+               AND company = type::record('company', $only_company) {READ_AND})[0])
+             .filter(|$batch| $batch != NONE);"
     )
 }
 
