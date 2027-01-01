@@ -16,6 +16,7 @@ Bazı işler başkasının onayını bekler: bir tutarın üstündeki bir sipari
 
 ## Bilmeniz gerekenler
 - Kendi talebinizi onaylayamazsınız. Yaptığınız bir işlem otomatik bir talep oluşturursa kartta kimlerin karar verebileceğini görürsünüz. Her adımda farklı biri karar verir. Bu adımda sizden başka kimse karar veremiyorsa veya diğer kişilerin sonraki adımlarda karar vermesi gerekiyorsa kararı siz verebilirsiniz. Bu istisna karar geçmişine kaydedilir. Kuralı siz yazmış veya betiği siz onaylamış olsanız da başkasının işlemiyle oluşan talep hakkında karar verebilirsiniz.
+- Kendi asistanınızın önerisini kabul ettiğinizde veya tek başınıza başlattığınız içe aktarımı tamamladığınızda talebi siz oluşturmuş sayılırsınız.
 - Talebi siz başlattıysanız, önceki bir adımda onay verdiyseniz veya kalan adımlardan birinde yetkiniz varsa talep sonuçlanana kadar reddedebilirsiniz. Biri ayrılırsa onay sürecinin devam etmesi için başka birine hangi rolü vermeniz gerektiğini kartta görebilirsiniz.
 - Onaylanan işlem için yeniden onay gerekirse aynı istisna, önceki talebi oluşturan veya onaylayan herkes için geçerlidir. Yalnızca bu şirkette ilgili uygulamaya erişebilen, hesabı etkin ve kilitli olmayan kişiler hesaba katılır. Oturum açmadan siteye giren kişi kartta “Web sitesini ziyaret eden biri” olarak görünür.
 - Kimsenin başlatmadığı işler kartta “Otomatik talep” olarak görünür. Güncellemeden önce kaydedilen kuralları ve betik aboneliklerini kimin istediği bilinmiyor.

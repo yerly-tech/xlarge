@@ -225,7 +225,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 130 applies the platform app list to approvals.
 /// 131 reads approval authority once per page.
 /// 132 lets participants stop an open request after signing or losing app access.
-pub const SCHEMA_VERSION: u32 = 132;
+/// 133 requires a second participant for a continuing approval.
+pub const SCHEMA_VERSION: u32 = 133;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

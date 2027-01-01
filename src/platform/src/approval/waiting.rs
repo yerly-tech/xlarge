@@ -170,7 +170,7 @@ const OPEN: &str = "decision = NONE
 // Direct requests are counted separately. Their cards use the same
 // company and refusal checks as every inbox row.
 const INBOX: &str = "(request.automated = true OR request.on_delivery = true
-    OR record::id(request.requested_by) != $person OR $person IN (request.approval_chain ?? []))";
+    OR record::id(request.requested_by) != $person OR fn::continuing_approval($person, request.approval_chain ?? []))";
 
 /// How many requests this person asked for that nobody has decided yet.
 pub async fn pending_asked_by(handle: &Handle, person: &str) -> Result<usize> {

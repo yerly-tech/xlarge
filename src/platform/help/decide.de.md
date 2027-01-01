@@ -16,6 +16,7 @@ Manche Arbeit wartet auf das Ja eines anderen: ein Auftrag über einem Betrag, e
 
 ## Gut zu wissen
 - Ihren eigenen Antrag können Sie nicht selbst genehmigen. Löst Ihre Aktion eine automatische Anfrage aus, zeigt die Karte, wer entscheiden kann. Jeder Schritt braucht eine andere Person. Sie dürfen nur entscheiden, wenn sonst niemand infrage kommt oder alle anderen für spätere Schritte gebraucht werden. Diese Ausnahme wird im Verlauf vermerkt. Wer eine Regel erstellt oder ein Skript freigegeben hat, darf über Anfragen entscheiden, die andere ausgelöst haben.
+- Wenn Sie den Vorschlag Ihres eigenen Assistenten annehmen oder einen allein gestarteten Import laden, gilt das als eigener Antrag.
 - Sie können einen offenen Antrag ablehnen, wenn Sie ihn ausgelöst haben, einen früheren Schritt freigegeben haben oder einen der offenen Schritte übernehmen könnten. Scheidet jemand aus, zeigt die Karte, welche Rolle eine weitere Person braucht.
 - Wenn eine freigegebene Aktion eine weitere Freigabe braucht, gilt dieselbe Ausnahme für alle, die sie zuvor beantragt oder genehmigt haben. Nur aktive, nicht gesperrte Konten mit Zugriff auf die App in diesem Unternehmen zählen. Ein Besuch ohne Anmeldung erscheint als „Ein Besucher der Website“.
 - Ein Auftrag, den niemand angestoßen hat, erscheint als „Automatische Anfrage“. Bei Regeln und Skriptabonnements aus der Zeit vor dem Update ist unbekannt, wer sie angefordert hat.

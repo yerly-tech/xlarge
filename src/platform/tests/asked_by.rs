@@ -2551,3 +2551,101 @@ async fn the_request_card_offers_a_confirmed_no() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn an_own_proposal_stays_direct_after_the_other_person_leaves() -> Result<()> {
+    let world = gated(&["things.confirmed"]).await?;
+    let owner = world.as_("owner").await?;
+    let proposal = call(
+        &world,
+        &owner.as_an_agent(),
+        "things.confirmed",
+        thing("alone"),
+    )
+    .await?;
+    let result = call(
+        &world,
+        &owner,
+        "agents.proposal_approve",
+        json!({"proposal":proposal["proposal"]}),
+    )
+    .await?;
+    assert_eq!(result["ran"], "waiting");
+    let request = read(&world, "SELECT VALUE record::id(id) FROM approval_request").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version+=1 WHERE role!='owner'",
+    )
+    .await?;
+    let card = call(
+        &world,
+        &owner,
+        "approvals.request",
+        json!({"id":request[0]}),
+    )
+    .await?;
+    refusal_button(&card, "approvals.action.withdraw");
+    let decide = |decision| json!({"step": card["id"], "decision":decision});
+    assert_eq!(
+        call(&world, &owner, "approvals.decide", decide("approved"))
+            .await
+            .unwrap_err()
+            .code,
+        "approvals.asker_cannot_decide"
+    );
+    assert_eq!(card["canApprove"], false);
+    assert_eq!(
+        call(&world, &owner, "approvals.decide", decide("rejected")).await?["outcome"],
+        "rejected"
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn accepting_ones_own_agent_is_a_direct_request() -> Result<()> {
+    let world = gated(&["things.confirmed"]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version+=1 WHERE role!='owner'",
+    )
+    .await?;
+    let proposal = call(
+        &world,
+        &owner.as_an_agent(),
+        "things.confirmed",
+        thing("alone"),
+    )
+    .await?;
+    let result = call(
+        &world,
+        &owner,
+        "agents.proposal_approve",
+        json!({"proposal":proposal["proposal"]}),
+    )
+    .await?;
+    assert_eq!(result["ran"], "approvals.nobody_could_decide_this");
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn loading_ones_own_import_is_a_direct_request() -> Result<()> {
+    let world = gated(&["things.create"]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version+=1 WHERE role!='owner'",
+    )
+    .await?;
+    let job = started(&world, "owner", &["alone"], None).await?;
+    let result = world.commit(&owner, &job).await?;
+    assert_eq!(result["failed"], 1, "{result}");
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        0
+    );
+    Ok(())
+}

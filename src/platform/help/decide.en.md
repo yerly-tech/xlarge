@@ -16,6 +16,7 @@ Some work waits for somebody else's yes: an order above an amount, a stocktake d
 
 ## Good to know
 - You cannot approve your own direct request. If your action starts an automatic request, the card shows who can decide it. Each step needs a different person. You may decide only if everyone else who could take this step is needed for a later step or nobody else qualifies. The decision history records this exception. Writing a rule or approving a script does not prevent you from deciding a request someone else triggered.
+- Accepting your own agent’s proposal or loading an import you started alone counts as asking directly.
 - You can reject a pending request if you started it, signed an earlier step or qualify for any remaining step. If someone leaves, the card shows which role another person needs to continue.
 - If an approved action needs another approval, the same exception applies to everyone who requested or approved it earlier. Only active, unlocked accounts with access to the app in this company count. A visit without a session appears as “A visitor of the website”.
 - A job that nobody started appears as “Automatic request”. For rules and script subscriptions saved before the upgrade, the original requester is unknown.

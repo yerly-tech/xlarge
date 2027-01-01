@@ -1346,6 +1346,12 @@ DEFINE FUNCTION OVERWRITE fn::approval_chain($r: record<approval_request>) -> ar
     RETURN array::union(fn::behind($r), fn::prior_signers($r)).map(|$p| record::id($p));
 };
 
+-- Accepting one's own proposal or loading one's own import is still
+-- a direct request. The exception needs another participant in the chain.
+DEFINE FUNCTION OVERWRITE fn::continuing_approval($person: string, $chain: array) -> bool {
+    RETURN $person IN $chain AND array::len(array::distinct($chain)) > 1;
+};
+
 DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: record<approval_step>, $refuse: bool, $roster: object) -> object {
     -- A decision event sees the row after the write. Include that step in
     -- the work still to do and omit it from signatures already spent.
@@ -1355,13 +1361,13 @@ DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: 
     LET $direct = IF $r.automated = true OR $r.on_delivery = true THEN NONE ELSE $r.requested_by END;
     RETURN fn::approval_choices($r.company ?? company:the, $r.action, $open.needs_role,
         fn::held_steps($r, $step), $direct, fn::behind($r), $refuse,
-        $direct != NONE AND record::id($direct) IN ($r.approval_chain ?? []), $roster);
+        $direct != NONE AND fn::continuing_approval(record::id($direct), $r.approval_chain ?? []), $roster);
 };
 
 DEFINE FUNCTION OVERWRITE fn::approval_card($r: record<approval_request>, $step: record<approval_step>, $viewer: record<app_user>, $roster: object) -> object {
     LET $yes = fn::step_choices($r, $step, false, $roster);
     LET $names = IF $viewer IN fn::behind($r)
-        AND ($r.automated = true OR $r.requested_by != $viewer OR record::id($viewer) IN ($r.approval_chain ?? []))
+        AND ($r.automated = true OR $r.requested_by != $viewer OR fn::continuing_approval(record::id($viewer), $r.approval_chain ?? []))
         THEN array::filter($yes.choices.person, |$one| $one != $viewer).map(|$one| fn::named($one))
         ELSE NONE END;
     RETURN { allowed: $viewer IN $yes.choices.person, missing: $yes.missing, alternatives: $names };

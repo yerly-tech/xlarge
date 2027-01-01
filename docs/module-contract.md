@@ -1097,7 +1097,9 @@ approval must stand aside, including through lent authority. Keep these
 accounts separate from setup authors through events and retries.
 A rule or script author may decide another person's trigger. Without an
 external trigger the rule author or script setup account stands behind it.
-A fresh direct asker always needs somebody else. Proposals and import
+A fresh direct asker always needs somebody else. Accepting one's own
+agent proposal or loading an import one started alone counts as a direct
+request, even if another person leaves later. Proposals and import
 jobs carry the same approval participants as an approved write. In a
 company of two, if an operator asks and the owner approves, a second
 request for a manager can still be approved by that owner. The owner is

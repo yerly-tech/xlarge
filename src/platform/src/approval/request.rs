@@ -142,13 +142,14 @@ pub(super) async fn checked(
         .conn()
         .query(
             "RETURN array::len(fn::approval_choices(type::record('company', $company), $action,
-            $roles, [], IF $automated THEN NONE ELSE type::record('app_user', $asker) END, [], false, $continuing, fn::approval_roster()).choices)",
+            $roles, [], IF $automated THEN NONE ELSE type::record('app_user', $asker) END, [], false,
+            fn::continuing_approval($asker, $chain), fn::approval_roster()).choices)",
         )
         .bind(("company", company.clone()))
         .bind(("action", asking.action.to_owned()))
         .bind(("roles", policy.steps.clone()))
         .bind(("automated", automated))
-        .bind(("continuing", handle.conn().approval_chain.contains(asker)))
+        .bind(("chain", handle.conn().approval_chain.as_ref().clone()))
         .bind(("asker", asker.clone()))
         .await?;
     let count: Option<usize> = result.take(0)?;
