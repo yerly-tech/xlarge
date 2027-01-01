@@ -1398,3 +1398,34 @@ async fn year_turn_approval_never_posts_in_the_future() -> Result<()> {
     assert_eq!((due[0].day.as_str(), due[0].vat), ("2027-01-10", d("20")));
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_claim_keeps_three_places() -> Result<()> {
+    let ready = ready_in("KWD").await?;
+    ready
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-05T09:00:00Z").expect("fixed"));
+    let claim = claims::create(
+        &ready.ada,
+        NewClaim {
+            title: "Travel".into(),
+            period: Some("2026-12".into()),
+        },
+    )
+    .await?;
+    let claim = claims::add_line(
+        &ready.ada,
+        a_line(&claim, "2026-12-20", "travel", "1000", Some("KDV20A")),
+    )
+    .await?;
+    let claim = claims::submit(&ready.ada, at(&claim)).await?;
+    let approved = claims::approve(&ready.manager, at(&claim)).await?;
+    assert_eq!(approved.listed.row.currency, "KWD");
+    let due = books_due(&ready.handle).await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(
+        (due[0].day.as_str(), due[0].amount, due[0].vat),
+        ("2026-12-31", d("1000"), d("166.667"))
+    );
+    Ok(())
+}

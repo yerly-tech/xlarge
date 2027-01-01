@@ -198,7 +198,10 @@ async fn year_turn_closed_depreciation_stays_in_the_check() {
     )
     .await;
     let handle = server.db.tenant(&server.tenant).await.expect("workspace");
-    for _ in 0..2 {
+    for day in ["2027-01-10T09:00:00Z", "2027-01-11T09:00:00Z"] {
+        server
+            .db
+            .set_clock(xlarge_platform::clock::Clock::fixed(day).expect("fixed"));
         let run = call(&server, &owner, "assets.depreciate", json!({})).await;
         assert_eq!(run["waiting"][0]["month"], "2026-12", "{run}");
         let mut rows = handle

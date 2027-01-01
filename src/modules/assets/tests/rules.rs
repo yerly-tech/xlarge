@@ -846,3 +846,63 @@ async fn year_turn_accepting_opening_survives_a_second_upgrade() -> Result<()> {
     assert_eq!(books_due(&ready.handle).await?.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_correct_purchase_and_transfer() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .db
+        .set_clock(Clock::fixed("2027-01-05T09:00:00Z").expect("fixed"));
+    let ctx = &ready.manager;
+    let input=serde_json::from_value(serde_json::json!({"code":"CORRECT","name":"Desk","category":"computers","acquiredOn":"2026-12-05","cost":"120","lifeMonths":12})).expect("purchase");
+    let id = register::create(ctx, input).await?.listed.row.id;
+    let change = |fields: serde_json::Value| {
+        let mut value = fields;
+        value["id"] = serde_json::json!(id);
+        serde_json::from_value(value).expect("edit")
+    };
+    let moved =
+        register::update(ctx, change(serde_json::json!({"acquiredOn":"2026-03-05"}))).await?;
+    assert_eq!(moved.listed.row.first_month.as_deref(), Some("2026-03"));
+    assert!(moved.plan.iter().all(|m| !m.carried && !m.review));
+    for first in ["2026-09", "2026-07"] {
+        let edited = register::update(ctx, change(serde_json::json!({"firstMonth":first}))).await?;
+        assert_eq!(edited.listed.row.first_month.as_deref(), Some(first));
+    }
+    assert_eq!(
+        plan::depreciate(ctx, Depreciating::default()).await?.posted,
+        6
+    );
+    refused_with(
+        register::update(ctx, change(serde_json::json!({"firstMonth":"2026-04"}))).await,
+        "assets.posted_already",
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_retirement_removes_the_wait() -> Result<()> {
+    let ready = ready().await?;
+    let ctx = &ready.manager;
+    let asset = a_laptop(&ready, "STOP").await?;
+    ready.handle.conn().query("DEFINE TABLE posting_wait SCHEMALESS; CREATE type::record('fiscal_period','2026-09') SET state='closed'").await?.check()?;
+    let run = plan::depreciate(ctx, Depreciating::default()).await?;
+    assert_eq!(run.waiting.len(), 1);
+    register::retire(
+        ctx,
+        Retiring {
+            id: asset.listed.row.id,
+            version: asset.listed.row.version,
+            day: Some("2026-09-01".into()),
+        },
+    )
+    .await?;
+    let ids: Vec<String> = ready
+        .handle
+        .conn()
+        .query("SELECT VALUE document FROM posting_wait")
+        .await?
+        .take(0)?;
+    assert!(ids.is_empty(), "{ids:?}");
+    Ok(())
+}

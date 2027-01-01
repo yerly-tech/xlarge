@@ -184,3 +184,32 @@ async fn a_claim_is_submitted_approved_by_another_posted_and_paid() {
         "the expense stays: {trial}"
     );
 }
+
+#[tokio::test]
+async fn year_turn_export_keeps_the_trial_movements() {
+    let server = ready().await;
+    server
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-12-31T09:00:00Z").expect("fixed"));
+    entitlement::grant(&server.db, server.tenant.as_str(), "accounting", None, None)
+        .await
+        .expect("grant");
+    let token = server.owner().await;
+    for (debit, credit, mark) in [("100", "500", "opening"), ("500", "100", "closing")] {
+        call(&server,&token,"accounting.add_simple_entry",json!({"day":"2026-12-31","description":"Carry","debitAccount":debit,"creditAccount":credit,"amount":"1234","yearEnd":mark})).await;
+    }
+    let csv = String::from_utf8(
+        server
+            .bytes(
+                "/api/v1/export/accounting.trial_balance?shape=csv&language=en",
+                &token,
+            )
+            .await,
+    )
+    .expect("csv");
+    assert!(
+        csv.lines()
+            .any(|line| line.contains("100") && line.replace(',', "").matches("1234").count() >= 2),
+        "{csv}"
+    );
+}

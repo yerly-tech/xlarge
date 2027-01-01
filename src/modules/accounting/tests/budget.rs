@@ -805,3 +805,59 @@ async fn year_turn_closing_does_not_restore_the_budget() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_workspace_block() -> Result<()> {
+    let world = ready().await?;
+    let office = an_account(&world, "770.01", "expense").await?;
+    let made = a_budget(&world, "Office 2026", "block").await?;
+    a_line(&world, &made.id, &office, "100").await?;
+    let cash = ledger::by_code(&world.handle, "100")
+        .await?
+        .expect("cash")
+        .id;
+
+    spend(&world, "770.01", "90").await?;
+    let body = format!(
+        "[{}, {}]",
+        raw_line("office", "90", "0", None),
+        raw_line("cash", "0", "90", None)
+    );
+    let err = world
+        .handle
+        .conn()
+        .query(format!(
+            "CREATE journal_entry SET number = 'YEV-2026-000777', day = '2026-09-15',
+                 period = '2026-09', description = 'Straight past the budget', source = 'manual',
+                 journal = 'general', company = type::record('company', 'second'),
+                 lines = {body}, created_by = $by"
+        ))
+        .bind(("by", world.ctx.principal().user.clone()))
+        .bind(("office", office.clone()))
+        .bind(("cash", cash.clone()))
+        .await?
+        .check()
+        .map_err(AppError::from)
+        .expect_err("a raw write cannot pass the budget either");
+    assert_eq!(err.code, "accounting.budget_exceeded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_marked_spending_still_counts() -> Result<()> {
+    let world = ready().await?;
+    let office = an_account(&world, "770.01", "expense").await?;
+    let made = a_budget(&world, "Office 2026", "block").await?;
+    a_line(&world, &made.id, &office, "100").await?;
+    for mark in ["closing", "opening"] {
+        let input=serde_json::from_value(serde_json::json!({"day":"2026-12-31","description":"Expense","yearEnd":mark,"debitAccount":"770.01","creditAccount":"100","amount":"110"})).expect("entry");
+        assert_eq!(
+            ledger::add_simple_entry(&world.ctx, input)
+                .await
+                .expect_err("marked spending")
+                .code,
+            "accounting.budget_exceeded"
+        );
+    }
+    Ok(())
+}
