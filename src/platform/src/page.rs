@@ -672,17 +672,23 @@ async fn read_with<T: SurrealValue>(
         && cursor.is_none()
         && page.limit() <= PALETTE_LIMIT;
     let timeout = crate::db::read_timeout_clause();
+    let prepare = match mode {
+        ReadMode::Prepared(prepare) => Some(prepare),
+        _ => None,
+    };
     let mut query = if searching {
         reading.conn().query(format!(
             "SELECT {} FROM {} {where_clause} LIMIT $limit {timeout}",
             source.fields, source.table,
         ))
     } else if source.sort_key == SortKey::Id && source.order_by == "id" {
-        let sql = id_page(&source, &where_clause, direction, &timeout);
-        reading.conn().query(match mode {
-            ReadMode::Prepared(prepare) => format!("RETURN {{ {prepare} RETURN {sql}; }}"),
-            _ => sql,
-        })
+        reading.conn().query(id_page(
+            &source,
+            &where_clause,
+            direction,
+            &timeout,
+            prepare,
+        ))
     } else {
         reading.conn().query(format!(
             "SELECT {} FROM {} {where_clause} ORDER BY {} {direction}{tiebreak} LIMIT $limit {timeout}",
@@ -730,11 +736,23 @@ async fn read_with<T: SurrealValue>(
 // Sorting by the projected string (record::id(id) AS id) sorts the
 // whole result. Order by the record itself so the scan can stop at the
 // probe. OMIT keeps this private sort column out of every response.
-fn id_page(source: &Source<'_>, filter: &str, direction: &str, timeout: &str) -> String {
-    format!(
+// `prepare` is the code's own words, and `&'static str` is what says so: the
+// parameters a page works out once, ahead of its rows.
+fn id_page(
+    source: &Source<'_>,
+    filter: &str,
+    direction: &str,
+    timeout: &str,
+    prepare: Option<&'static str>,
+) -> String {
+    let page = format!(
         "SELECT {}, id AS __page_id OMIT __page_id FROM {} {filter} ORDER BY __page_id {direction} LIMIT $limit {timeout}",
         source.fields, source.table
-    )
+    );
+    match prepare {
+        Some(prepare) => format!("RETURN {{ {prepare} RETURN {page}; }}"),
+        None => page,
+    }
 }
 
 #[cfg(test)]
