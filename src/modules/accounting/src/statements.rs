@@ -441,6 +441,7 @@ pub struct SheetRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BalanceSheet {
+    pub early_opening: bool,
     pub excluded_count: usize,
     pub excluded: Vec<Entry>,
     pub at: String,
@@ -459,6 +460,68 @@ pub struct BalanceSheet {
     pub printed: serde_json::Value,
 }
 
+/// The input is one ledger through the report day, ordered by day. A
+/// reversal is visible only from its own day. A reversed closing and its
+/// reversal cancel, even if an opening falls between them.
+fn balances(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Entry>, bool) {
+    let reversed: BTreeSet<_> = entries
+        .iter()
+        .filter_map(|e| e.reverses.as_ref().map(|number| (&e.company, number)))
+        .collect();
+    let mut openings = BTreeMap::new();
+    let mut closes = BTreeSet::new();
+    let mut corrections = BTreeSet::new();
+    for e in &entries {
+        if e.year_end.as_deref() == Some("opening") && e.reverses.is_some() {
+            corrections.insert((&e.company, &e.day));
+        }
+        if e.reverses.is_some() || reversed.contains(&(&e.company, &e.number)) {
+            continue;
+        }
+        match e.year_end.as_deref() {
+            Some("opening") => {
+                openings.insert(e.company.clone(), e.day.clone());
+            }
+            Some("closing") => {
+                closes.insert((&e.company, &e.day));
+            }
+            _ => {}
+        }
+    }
+    // Several entries can form one opening. Only warn when there were
+    // balances before it and no intervening close, including on that day.
+    let mut previous = BTreeMap::new();
+    let mut early = false;
+    for e in &entries {
+        if e.reverses.is_some() || reversed.contains(&(&e.company, &e.number)) {
+            continue;
+        }
+        if e.year_end.as_deref() == Some("opening")
+            && !corrections.contains(&(&e.company, &e.day))
+            && !closes.contains(&(&e.company, &e.day))
+            && previous.get(&e.company).is_some_and(|last| *last < &e.day)
+        {
+            early = true;
+        }
+        if e.year_end.as_deref() == Some("closing") {
+            previous.remove(&e.company);
+        } else {
+            previous.insert(&e.company, &e.day);
+        }
+    }
+    let reversed: BTreeSet<_> = reversed
+        .into_iter()
+        .map(|(c, n)| (c.clone(), n.clone()))
+        .collect();
+    let (excluded, included) = entries.into_iter().partition(|e| {
+        e.year_end.as_deref() == Some("closing")
+            && e.reverses.is_none()
+            && !reversed.contains(&(e.company.clone(), e.number.clone()))
+            && openings.get(&e.company).is_none_or(|day| day < &e.day)
+    });
+    (included, excluded, early)
+}
+
 /// What the workspace has and owes on a day (429). An empty ledger's is
 /// nought on both sides (450).
 pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
@@ -469,32 +532,34 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         None => ctx.today().to_string(),
     };
     let entries = ledger::entries_in_ledger(handle, None, &day, ledger).await?;
-    // Only the same company's preceding year in this ledger can supply
-    // the balances brought forward. A first opening supplies them itself.
-    let mut closed = BTreeSet::new();
-    let (excluded, entries): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| {
-        let year = entry.day[..4].parse::<i32>().unwrap_or_default();
-        match entry.year_end.as_deref() {
-            Some("closing") => {
-                closed.insert((entry.company.clone(), year));
-                true
-            }
-            Some("opening") => closed.contains(&(entry.company.clone(), year - 1)),
-            _ => false,
-        }
-    });
+    let (entries, excluded, early_opening) = balances(entries);
     let names = chart(handle).await?;
     let mut rows = Vec::new();
-    // Entries are ordered by day. Earlier income stays on the sources side once.
-    let first = entries.partition_point(|entry| entry.day[..4] < day[..4]);
-    let prior_result: Decimal = sums(&entries[..first])
-        .into_iter()
-        .filter(|(code, _)| {
+    // January 1 closings transfer prior profit. Keep a reversal in
+    // the original closing's result even across a calendar boundary.
+    let closings: BTreeMap<_, _> = entries
+        .iter()
+        .filter(|e| e.year_end.as_deref() == Some("closing") && e.reverses.is_none())
+        .map(|e| ((&e.company, &e.number), &e.day))
+        .collect();
+    let prior_result: Decimal = entries
+        .iter()
+        .filter(|e| {
+            let date = e
+                .reverses
+                .as_ref()
+                .and_then(|n| closings.get(&(&e.company, n)).copied())
+                .unwrap_or(&e.day);
+            date[..4] < day[..4]
+                || (e.year_end.as_deref() == Some("closing") && date.ends_with("-01-01"))
+        })
+        .flat_map(|e| &e.lines)
+        .filter(|line| {
             names
-                .get(code)
+                .get(&line.account)
                 .is_some_and(|a| matches!(a.kind.as_str(), "income" | "expense"))
         })
-        .map(|(_, (debit, credit))| credit - debit)
+        .map(|line| line.credit - line.debit)
         .sum();
     let (mut assets, mut liabilities, mut equity, mut result) =
         (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
@@ -550,6 +615,7 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
     }
     let places = places(ctx).await?;
     Ok(BalanceSheet {
+        early_opening,
         excluded_count: excluded.len(),
         printed: serde_json::json!({
             "heading": printed(vec![

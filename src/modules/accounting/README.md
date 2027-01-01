@@ -57,7 +57,7 @@ the ledger's card on the management overview.
   a second time under a different stored ledger value.
   Schema 44 adds an optional year-end mark to entries and held drafts.
   In schema 45 a closed depreciation month stays in the ledger check by company and document until reopening. The usual daily alerts cover it.
-  The balance sheet keeps initial openings and excludes closings and the following year's carryovers in that company and ledger. Both statements list omitted entries.
+  The balance sheet counts openings and includes a closing from the carryover date in that company and ledger. Both statements list omitted entries.
   Income and profitability exclude both marks. Schema 46 enforces each
   blocking budget across the workspace. A marked charge still consumes
   the limit. Clearing the account at year end does not restore it.

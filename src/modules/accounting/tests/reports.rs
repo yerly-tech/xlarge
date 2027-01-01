@@ -527,7 +527,7 @@ async fn year_turn_keeps_the_sale_and_carries_its_result_once() -> Result<()> {
                 .iter()
                 .all(|e| e.year_end.as_deref() == Some("closing"))
         );
-        for (day, current, prior) in [("2026-12-31", "10", "0"), ("2027-01-01", "0", "10")] {
+        for (day, current, prior) in [("2026-12-31", "10", "0"), ("2027-01-01", "0", "0")] {
             let sheet = statements::balance_sheet(
                 &world.ctx,
                 At {
@@ -541,9 +541,14 @@ async fn year_turn_keeps_the_sale_and_carries_its_result_once() -> Result<()> {
                 (d("10"), d("10"), d(current))
             );
             assert_eq!(sheet.prior_result, d(prior));
+            // The opening has brought the profit forward in equity.
+            assert_eq!(
+                sheet.equity,
+                if day == "2026-12-31" { d("0") } else { d("10") }
+            );
             assert_eq!(
                 sheet.excluded_count,
-                if day == "2026-12-31" { 2 } else { 3 }
+                if day == "2026-12-31" { 2 } else { 0 }
             );
         }
     }
@@ -717,4 +722,17 @@ async fn year_turn_overview_keeps_receivables() -> Result<()> {
         serde_json::json!(d("10"))
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_new_year_close_transfers_last_years_profit() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2026-12-30", "100", "600", "10", "ordinary").await?;
+    check_turn(ctx, "2026-12-31", "10", "10", "0", false).await?;
+    turn(ctx, "2027-01-01", "600", "500", "10", "closing").await?;
+    turn(ctx, "2027-01-01", "500", "100", "10", "closing").await?;
+    check_turn(ctx, "2027-01-01", "10", "0", "10", false).await?;
+    turn(ctx, "2027-01-01", "100", "500", "10", "opening").await?;
+    check_turn(ctx, "2027-01-01", "10", "0", "0", false).await
 }

@@ -495,3 +495,4 @@
 "accounting.deferrals_waiting" = "Bekleyen kayıtlar: {items}"
 "accounting.year_end.ordinary" = "Normal kayıt"
 "accounting.field.excluded" = "Hesaba katılmayan kayıt sayısı"
+"accounting.early_opening" = "Kapanış kaydı eksik olduğu için açılıştaki bakiyeler iki kez görünüyor."

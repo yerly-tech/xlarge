@@ -44,6 +44,13 @@ default = "VUK"
 checks = ["required"]
 
 [[components]]
+id = "early_opening"
+type = "Text"
+parent = "root"
+code = "accounting.early_opening"
+when = "/sheet/earlyOpening"
+
+[[components]]
 id = "table"
 type = "Table"
 parent = "root"

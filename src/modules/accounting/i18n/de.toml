@@ -495,3 +495,4 @@
 "accounting.deferrals_waiting" = "Ausstehende Buchungen: {items}"
 "accounting.year_end.ordinary" = "Laufende Buchung"
 "accounting.field.excluded" = "Ausgelassene Buchungen"
+"accounting.early_opening" = "Ohne Abschlussbuchung erscheinen die Eröffnungssalden doppelt."

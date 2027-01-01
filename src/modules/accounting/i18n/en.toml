@@ -495,3 +495,4 @@
 "accounting.deferrals_waiting" = "Pending entries: {items}"
 "accounting.year_end.ordinary" = "Ordinary entry"
 "accounting.field.excluded" = "Entries left out"
+"accounting.early_opening" = "A missing closing entry makes the opening balances appear twice."
