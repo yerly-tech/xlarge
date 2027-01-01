@@ -2478,6 +2478,17 @@ async fn can_stop_own_requests(change: &str) -> Result<()> {
         .await?;
         assert_eq!(card["canApprove"], false);
         refusal_button(&card, label);
+        if operator.principal().role == Role::Staff {
+            let error = call(
+                &world,
+                &operator,
+                "approvals.decide",
+                json!({"step":card["id"],"decision":"approved"}),
+            )
+            .await
+            .expect_err("staff may only stop their own work");
+            assert_eq!(error.code, "action.not_allowed");
+        }
         let result = call(
             &world,
             &operator,

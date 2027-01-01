@@ -118,6 +118,8 @@ async fn a_log_entry_younger_than_three_years_cannot_be_removed() -> Result<()> 
 #[tokio::test]
 async fn a_person_another_module_keeps_is_not_asked_for() -> Result<()> {
     let (db, handle) = ready().await?;
+    // The unattended request needs an active manager, not an invitation.
+    identity::set_password(&handle, "manager@example.com", "a long enough password").await?;
     let schema = "
         DEFINE TABLE OVERWRITE person SCHEMAFULL;
         DEFINE FIELD OVERWRITE name ON person TYPE string;

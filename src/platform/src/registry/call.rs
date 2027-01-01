@@ -55,6 +55,16 @@ impl Registry {
         // for itself stays a value, so the caller can read its rows (spec 176).
         let _entered = crate::page::enter_call();
         let def = self.authorize(ctx, name)?;
+        // Staff may stop their own work. Only a refusal can pass without
+        // the usual approval permission, before any proposal or hook.
+        if def.name == DECIDE
+            && input["decision"] != "rejected"
+            && !crate::permission::allows_for(ctx.principal(), "approvals.approve")
+        {
+            return Err(AppError::forbidden("action.not_allowed")
+                .with("action", def.name)
+                .with("permission", "approvals.approve"));
+        }
         // A sensitive act asks a person to prove themselves again when their
         // password or their app's code was not entered in the last ten minutes
         // (spec 178, task 3). The door turns the named code into a prompt; the
