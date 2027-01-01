@@ -131,6 +131,43 @@ pub(super) async fn reconsider(ctx: &Ctx, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Reuse the exact receipt calculation for each currency, including bills
+/// whose original transaction was refunded or closed by the seller.
+pub(super) async fn other_balances(
+    ctx: &Ctx,
+    id: &str,
+    company: &str,
+    currency: &str,
+) -> Result<Vec<(String, u32, Balance)>> {
+    let (open, companies) = super::bound(ctx.handle());
+    let currencies: Vec<String> = ctx
+        .handle()
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE currency FROM payment_transaction WHERE document_kind='order'
+         AND document_id=$order AND currency!=$currency
+         AND (company ?? company:the)=type::record('company',$company)
+         AND state IN ['done','partly_refunded','refunded'] {READ_AND} GROUP BY currency"
+        ))
+        .bind(("order", id.to_owned()))
+        .bind(("company", company.to_owned()))
+        .bind(("currency", currency.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    let mut held = Vec::new();
+    for code in currencies {
+        let places = xlarge_module_sales::published::places_of(ctx.handle(), &code).await?;
+        let money = balance(ctx, id, company, &code, places, "").await?;
+        if money.total > 0 {
+            held.push((code, places, money));
+        }
+    }
+    Ok(held)
+}
+
 pub(super) fn covered(asked: i64, paid: i64) -> bool {
     paid > 0 && asked.saturating_sub(paid) <= 1
 }
@@ -184,11 +221,29 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
     }
     let balance = receipts(ctx, &head, "").await?;
     let paid = balance.total;
-    let text = remaining_instructions(ctx, order, &head, paid).await?;
-    if paid == 0 || head.advance_minor.is_none() {
+    let others = other_balances(ctx, order, &head.company, &head.currency).await?;
+    let text = if head.state == "cancelled" {
+        None
+    } else {
+        remaining_instructions(ctx, order, &head, paid).await?
+    };
+    if others.is_empty() && (paid == 0 || head.advance_minor.is_none() || head.state == "confirmed")
+    {
         return Ok(text);
     }
-    let summary = balance.summary(ctx, &head);
+    let mut summary = balance.summary(ctx, &head);
+    for (code, places, held) in others {
+        summary.push_str(" · ");
+        summary.push_str(&xlarge_platform::i18n::say_from(
+            crate::dictionary,
+            ctx.language(),
+            "payment.advance_other",
+            &[
+                ("amount", &money_of(held.total, places).to_string()),
+                ("currency", &code),
+            ],
+        ));
+    }
     Ok(Some(match text {
         Some(text) => format!("{summary} · {text}"),
         None => summary,

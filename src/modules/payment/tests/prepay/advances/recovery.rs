@@ -6,7 +6,7 @@ use xlarge_module_invoice::{
 };
 
 impl Advance {
-    async fn rate(&self, rate: &str) -> Result<()> {
+    pub(super) async fn rate(&self, rate: &str) -> Result<()> {
         self.ctx
             .handle()
             .conn()
@@ -35,7 +35,7 @@ impl Advance {
         Ok(())
     }
 
-    async fn change_currency(&self, currency: &str) -> Result<()> {
+    pub(super) async fn change_currency(&self, currency: &str) -> Result<()> {
         let row = orders::get(&self.ctx, &self.order).await?.row;
         orders::update(
             &self.ctx,

@@ -1370,6 +1370,7 @@ impl LookRow {
                 "payment.order_currency" => "payment.order_currency",
                 "payment.ticket_unconfirmed"
                 | "payment.booth_unconfirmed"
+                | "payment.advance_foreign"
                 | "payment.advance_paid"
                 | "payment.late_refunded"
                 | "payment.transfer_retired"
@@ -1462,7 +1463,9 @@ async fn list_advances(
         let balance =
             super::orders::balance(ctx, &head.id, &head.company, &head.currency, places, "")
                 .await?;
-        if balance.total == 0 {
+        let mut balances =
+            super::orders::other_balances(ctx, &head.id, &head.company, &head.currency).await?;
+        if balances.is_empty() && (balance.total == 0 || head.confirmed) {
             continue;
         }
         let summary = match sales::order_prepay(ctx.handle(), &head.id).await {
@@ -1473,46 +1476,57 @@ async fn list_advances(
             }
         };
         summaries.insert(head.id.clone(), summary);
-        let mut held = Vec::new();
-        for receipt in &balance.collected {
-            let original = balance
-                .parts
-                .iter()
-                .find(|part| part.receipt.as_ref() == Some(&receipt.receipt));
-            held.push((
-                original.map_or(&receipt.receipt, |p| &p.key),
-                receipt.amount,
-                original.is_some_and(|p| p.test),
-                receipt.created_at,
-            ));
+        if balance.total > 0 && !head.confirmed {
+            balances.push((head.currency.clone(), places, balance));
         }
-        for part in &balance.parts {
-            if part.receipt.is_none()
-                && !rows
+        for (currency, _, balance) in balances {
+            let mut held = Vec::new();
+            for receipt in &balance.collected {
+                let original = balance
+                    .parts
                     .iter()
-                    .any(|r| r.payment_id.as_ref() == Some(&part.key))
-            {
-                held.push((&part.key, part.amount, part.test, part.created_at));
+                    .find(|part| part.receipt.as_ref() == Some(&receipt.receipt));
+                held.push((
+                    original.map_or(&receipt.receipt, |p| &p.key),
+                    receipt.amount,
+                    original.is_some_and(|p| p.test),
+                    receipt.created_at,
+                ));
             }
-        }
-        held.sort_by_key(|entry| std::cmp::Reverse(entry.3));
-        for (key, amount, test, created_at) in held {
-            rows.push(LookRow {
-                order: key.clone(),
-                sales_order: Some(head.id.clone()),
-                currency: head.currency.clone(),
-                amount_kurus: if head.cancelled {
-                    amount
-                } else {
-                    balance.total
-                },
-                test,
-                created_at,
-                unrecorded: head.cancelled.then(|| "payment.order_cancelled".into()),
-                ..LookRow::default()
-            });
-            if !head.cancelled {
-                break;
+            for part in &balance.parts {
+                if part.receipt.is_none()
+                    && !rows
+                        .iter()
+                        .any(|r| r.payment_id.as_ref() == Some(&part.key))
+                {
+                    held.push((&part.key, part.amount, part.test, part.created_at));
+                }
+            }
+            held.sort_by_key(|entry| std::cmp::Reverse(entry.3));
+            for (key, amount, test, created_at) in held {
+                rows.push(LookRow {
+                    order: key.clone(),
+                    sales_order: Some(head.id.clone()),
+                    currency: currency.clone(),
+                    amount_kurus: if head.cancelled {
+                        amount
+                    } else {
+                        balance.total
+                    },
+                    test,
+                    created_at,
+                    unrecorded: if head.cancelled {
+                        Some("payment.order_cancelled".into())
+                    } else if currency != head.currency {
+                        Some("payment.advance_foreign".into())
+                    } else {
+                        None
+                    },
+                    ..LookRow::default()
+                });
+                if !head.cancelled {
+                    break;
+                }
             }
         }
     }

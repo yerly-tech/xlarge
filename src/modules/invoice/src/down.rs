@@ -92,20 +92,20 @@ pub fn discard_unissued_advances<'a>(handle: &Handle, write: Guarded<'a>) -> Gua
     .bind("xl_companies", companies)
 }
 
-/// Deduct every issued down payment of this order onto the final invoice.
+/// Deduct each matching-currency down payment of this order onto the final invoice.
 /// Nothing to deduct is a success. A down payment already deducted is refused.
 pub async fn deduct_down_payments(ctx: &Ctx, invoice_id: &str, order_id: &str) -> Result<()> {
-    let mut response = ctx
-        .handle()
-        .conn()
-        .query(
-            "SELECT VALUE record::id(invoice) FROM invoice_down_payment
-             WHERE order = type::record('sales_order', $order) AND invoice.state = 'issued'",
-        )
+    let (open, companies) = company::bound(ctx.handle());
+    let mut response = ctx.handle().company_read().conn().query(format!(
+            "LET $target=(SELECT currency, company FROM ONLY type::record('invoice',$target_id) WHERE {READ_IN});
+             SELECT VALUE record::id(id) FROM invoice WHERE kind='down_payment' AND state='issued'
+             AND currency=$target.currency AND (company ?? company:the)=($target.company ?? company:the)
+             AND id IN (SELECT VALUE invoice FROM invoice_down_payment WHERE order=type::record('sales_order',$order)) {READ_AND}"
+        )).bind(("target_id",invoice_id.to_owned())).bind(("xl_open",open)).bind(("xl_companies",companies))
         .bind(("order", order_id.to_string()))
         .await
         .map_err(AppError::from)?;
-    let downs: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let downs: Vec<String> = response.take(1).map_err(AppError::from)?;
     for down in downs {
         deduct_one(ctx, invoice_id, &down).await?;
     }

@@ -205,6 +205,7 @@ pub struct AdvanceReview {
     pub id: String,
     pub code: String,
     pub cancelled: bool,
+    pub confirmed: bool,
 }
 
 pub async fn advances_for_review(handle: &Handle, ids: Vec<String>) -> Result<Vec<AdvanceReview>> {
@@ -213,9 +214,9 @@ pub async fn advances_for_review(handle: &Handle, ids: Vec<String>) -> Result<Ve
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company, state='cancelled' AS cancelled
+            "SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company, state='cancelled' AS cancelled, state='confirmed' AS confirmed
          FROM array::map($ids, |$id| type::record('sales_order',$id))
-         WHERE (state='cancelled' OR (state='draft' AND prepayment_state='due')) AND {READ_IN}"
+         WHERE (state='cancelled' OR prepayment_state IN ['due','paid']) AND {READ_IN}"
         ))
         .bind(("ids", ids))
         .bind(("xl_open", open))

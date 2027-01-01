@@ -304,3 +304,5 @@
 "payment.advance_paid" = "Der Auftrag ist bereits bezahlt oder bestätigt. Prüfen Sie die Zahlung vor der Rückerstattung."
 "audit.action.payment.apply_late" = "Verspätete Zahlung zugeordnet"
 "payment.advance_check" = "Auf der Rechnung stehen zusätzlich {amount} {currency}. Prüfen Sie, ob es dieselbe Zahlung ist. Der Beleg zählt nicht zusätzlich. Wenn die Anzahlung vollständig ist, bestätigen Sie den Auftrag."
+"payment.advance_other" = "Außerdem erhalten: {amount} {currency}. Dieser Betrag zählt nicht zur Anzahlung."
+"payment.advance_foreign" = "Zahlung in einer anderen Währung"

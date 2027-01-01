@@ -273,3 +273,39 @@ async fn booked_invoice_link_survives_failed_order_refresh() -> Result<()> {
     assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
     Ok(())
 }
+
+#[tokio::test]
+async fn booked_currency_survives_edits_and_cancellation() -> Result<()> {
+    let a = booked_part().await?;
+    a.rate("41").await?;
+    a.change_currency("USD").await?;
+    a.draft_with("24.00 TRY").await?;
+    a.draft_with("36.00 USD").await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].amount, d("24"));
+    assert_eq!(list[0].currency, "TRY");
+    a.change_currency("TRY").await?;
+    a.draft_with("12.00 TRY").await?;
+    a.change_currency("USD").await?;
+    a.cancel_order().await?;
+    assert_eq!(engine::look_at(&a.ctx).await?[0].amount, d("24"));
+    engine::refund(&a.ctx, &a.id, 2400).await?;
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_advance_is_not_deducted_as_local_money() -> Result<()> {
+    let a = booked_part().await?;
+    a.rate("41").await?;
+    a.change_currency("USD").await?;
+    a.ctx.handle().guarded("CREATE payment_transaction:dollars SET provider='transfer',document_kind='order',document_id=$order,link='dollars',amount_kurus=3600,currency='USD'").bind("order",&a.order).run().await?;
+    engine::confirm(&a.ctx, "dollars").await?;
+    let bill = invoices::from_order(&a.ctx, &a.order).await?;
+    assert_eq!(bill.gross, d("84"));
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].currency, "TRY");
+    Ok(())
+}
