@@ -35,3 +35,5 @@ Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz,
 - Bir satışın ödeme bağı açıkken ya da iptal edilmeden süresi dolmuşken satış bekletilir: satır eklenmez ya da çıkarılmaz, indirim ya da bahşiş verilmez, hesap bölünmez. Misafir bağın gösterdiği tutarı ödüyor. Ödeme bağlıysa **Ödeme geldi** ile süresi dolmuş bağı da kontrol edebilirsiniz. Bağ iptal edilince satış yeniden değiştirilebilir.
 
 - Bağlantı yokken yapılan satışlarda kasanın saat farkı düzeltilir ve çalışma alanının saat dilimi esas alınır. Saat bilgisi eksikse, satış zamanı gelecekteyse, satışın üzerinden 30 günden fazla geçmişse, o saatte kasa açık değilse veya ilgili ay kapanmışsa satış sisteme ulaştığı güne kaydedilir. Nedenini satış ekranında görebilirsiniz. Sayımdan sonra gelen satışlar kasa oturumunda ayrıca gösterilir.
+
+- Onay beklemek satış tarihini değiştirmez. Satışa numara verildikten sonra ay kapanırsa satış aynı numarayla işlemin tamamlandığı güne kaydedilir. Kasa oturumunda ilk kasa farkını ve düzeltilmiş tutarı yan yana görebilirsiniz. Sonradan eklenen satışlar günlük hasılata dahildir.

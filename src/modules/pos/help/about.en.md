@@ -35,3 +35,5 @@ A counter sale is sold in one step: you add what the customer buys, take the pay
 - While a sale's pay link is open, or has expired without being cancelled, the sale is held: no line is added or taken off, no discount or tip is given, and the bill is not split. The guest is paying the amount the link shows. With Payment connected, **Payment received** checks even an expired link. Once the link is cancelled, the sale can be changed again.
 
 - Offline sales use the workspace date after correcting the till clock. If the time is missing, in the future, over 30 days old, outside a session or in a closed month, the sale shows why it took the day it arrived. The session shows sales received after the count separately.
+
+- Waiting for approval does not move the sale date. If the month closes after numbering, the sale keeps its number and is recorded on the day it finishes. The session shows the corrected cash difference beside the original. The daily total already includes sales added later.

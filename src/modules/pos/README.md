@@ -37,7 +37,14 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   session. Missing or invalid clocks, future sales, sales over 30 days old,
   unmatched sessions and closed months use the arrival day with a reason.
   Receipts arriving after a count appear separately beside the frozen Z
-  figures, including the cash net of change.
+  figures, including the cash net of change. A manager's decision uses the
+  original request time. The 30 days measure time offline, excluding approval.
+  The handover checks the month again. If the month closed after numbering,
+  the sale keeps its number and posts on the day it finishes.
+- Cash received after counting reduces the recorded overage first, then
+  increases the shortage. Each correction posts separately alongside the
+  sale so the drawer still balances to the count. A return of a late sale
+  refunds it on the return day and leaves that reconciliation in place.
 - A sale numbered with a paid link can finish after its session closes.
   The till checks the payment again when handing over the goods, including
   when it resumes after a stop. Its receipt and money are in the Z report of the session the till closes
