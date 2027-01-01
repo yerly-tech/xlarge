@@ -2731,3 +2731,42 @@ async fn goods_day_removal_checks_expiry_on_the_shipping_day() -> Result<()> {
     })).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_own_hold_survives_scrap() -> Result<()> {
+    let world = ready().await?;
+    let first = an_order(&world, "9").await?;
+    let second = an_order(&world, "9").await?;
+    for order in [&first, &second] {
+        reserve(&world, &order.row.id).await?;
+    }
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.keeper,
+        "scrap",
+        Moving {
+            sku: "ACID".into(),
+            lot: Some("B".into()),
+            from: "STOCK".into(),
+            to: "SCRAP".into(),
+            qty: d("2"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-02",
+    )
+    .await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    registry
+        .call(
+            &world.ctx,
+            "stock.ship_line",
+            serde_json::json!({
+                "line":first.lines[0].row.id,"lot":"A","from":"STOCK","qty":"5"
+            }),
+        )
+        .await?;
+    super::rules::conserved(&world.handle, "2026-10-02", 0, 0, 0).await
+}
