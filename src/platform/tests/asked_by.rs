@@ -1865,6 +1865,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         people: &'static [&'static str],
         starter: &'static str,
         source: Source,
+        lender: Option<&'static str>,
         limited: bool,
         unavailable: Option<&'static str>,
         roles: &'static [&'static str],
@@ -1874,6 +1875,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         people: &["manager", "owner"],
         starter: "manager",
         source: Source::Receipt,
+        lender: None,
         limited: false,
         unavailable: None,
         roles: &["manager", "owner"],
@@ -1908,6 +1910,14 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             roles: &["manager"],
             choices: &[&["owner"]],
             unavailable: Some("locked_until=d'2099-01-01T00:00:00Z'"),
+            ..receipt
+        },
+        Case {
+            people: &["operator", "owner"],
+            starter: "operator",
+            roles: &["manager"],
+            lender: Some("owner"),
+            choices: &[&["owner"]],
             ..receipt
         },
         receipt,
@@ -1957,6 +1967,21 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         }
         let person = |name: &str| &people.iter().find(|(who, _)| *who == name).unwrap().1;
         let starter = person(case.starter);
+        if let Some(lender) = case.lender {
+            world
+                .handle
+                .conn()
+                .query(
+                    "CREATE approval_delegation SET
+                lender=type::record('app_user',$from), delegate=type::record('app_user',$to),
+                starts_on='2026-01-01', ends_on='2099-01-01', starts_at=d'2026-01-01T00:00:00Z',
+                ends_at=d'2099-01-02T00:00:00Z', reason='Leave'",
+                )
+                .bind(("from", person(lender).actor().to_string()))
+                .bind(("to", starter.actor().to_string()))
+                .await?
+                .check()?;
+        }
         match case.source {
             Source::Receipt => {
                 event::publish(starter.handle(), "things.sent", json!({})).await?;
@@ -1992,6 +2017,25 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             let who = person(choices[0]);
             let inbox = call(&world, who, "approvals.inbox", json!({})).await?;
             let row = &inbox["rows"][0];
+            if let Some(lender) = case.lender {
+                let refused = call(
+                    &world,
+                    starter,
+                    "approvals.decide",
+                    json!({"step":row["id"],"decision":"approved"}),
+                )
+                .await
+                .expect_err("the starter cannot borrow a yes");
+                assert_eq!(refused.code, "approvals.asker_cannot_decide");
+                let raw = world.handle.conn().query("UPDATE type::record('approval_step',$step)
+                    SET decided_by=type::record('app_user',$actor), on_behalf_of=type::record('app_user',$lender),
+                        decision='approved', only_decider=true")
+                    .bind(("step",row["id"].as_str().unwrap().to_owned()))
+                    .bind(("actor",starter.actor().to_string()))
+                    .bind(("lender",person(lender).actor().to_string())).await?.check()
+                    .expect_err("the event must ignore the signature being checked");
+                assert_eq!(AppError::from(raw).code, "approvals.asker_cannot_decide");
+            }
             let exception = choices[0] == case.starter;
             assert_eq!(
                 row["label"].as_str().unwrap().contains("Only you"),

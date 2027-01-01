@@ -505,18 +505,25 @@ pub(crate) async fn lender_for(
     decider: &str,
     step: &str,
 ) -> Result<Option<String>> {
-    let mut response = handle
+    let response = handle
         .conn()
         .query(
             "LET $s = (SELECT * FROM type::record('approval_step', $step))[0];
              LET $choices = fn::step_choices($s.request, $s.id);
              LET $mine = array::filter($choices, |$c| record::id($c.person) = $decider);
+             IF $s.decision = NONE AND $s.request.state = 'pending'
+                AND type::record('app_user', $decider) IN fn::behind($s.request)
+                AND array::len($mine) = 0 {
+                 THROW '{\"code\":\"approvals.asker_cannot_decide\",\"field\":\"decidedBy\",\"params\":{\"role\":\"identity.role.'
+                       + $s.needs_role + '\"}}'
+             };
              RETURN IF $mine[0].lender = NONE THEN NONE ELSE record::id($mine[0].lender) END;",
         )
         .bind(("step", step.to_string()))
         .bind(("decider", decider.to_string()))
         .await
         .map_err(AppError::from)?;
+    let mut response = response.check()?;
     let last = response.num_statements().saturating_sub(1);
     let found: Option<String> = response.take(last).map_err(AppError::from)?;
     Ok(found)

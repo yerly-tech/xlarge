@@ -413,7 +413,8 @@ async fn decide_with_lender(
         IF $current != $step {{
             THROW '{{\"code\":\"approvals.not_the_current_step\",\"field\":\"step\"}}'
         }};
-        LET $only = $r.automated = true AND $r.triggered_by = $decider_id;
+        LET $actor = type::record('app_user', $decider_id);
+        LET $only = $actor IN fn::behind($request) AND $actor IN fn::step_choices($request, $step).person;
         UPDATE type::record('approval_step', $step_id) SET
             only_decider = $only,
             decided_by = type::record('app_user', $decider_id),
