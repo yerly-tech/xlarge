@@ -927,3 +927,33 @@ async fn year_turn_a_typed_month_survives_a_purchase_correction() -> Result<()> 
     assert_eq!(moved.listed.row.first_month.as_deref(), Some("2026-12"));
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_edit_removes_only_obsolete_waits() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .db
+        .set_clock(Clock::fixed("2027-01-05T09:00:00Z").expect("fixed"));
+    let ctx = &ready.manager;
+    ready.handle.conn().query("DEFINE TABLE posting_wait SCHEMALESS; CREATE type::record('fiscal_period','2026-12') SET state='closed'").await?.check()?;
+    for (code, edit) in [
+        ("FIRST", serde_json::json!({"firstMonth":"2027-01"})),
+        ("DATE", serde_json::json!({"acquiredOn":"2026-12-01"})),
+    ] {
+        let input=serde_json::from_value(serde_json::json!({"code":code,"name":"Desk","category":"computers","acquiredOn":"2026-11-01","cost":"120","lifeMonths":12})).expect("asset");
+        let id = register::create(ctx, input).await?.listed.row.id;
+        let run = plan::depreciate(ctx, Depreciating::default()).await?;
+        assert_eq!(run.waiting.len(), 1);
+        let mut change = edit;
+        change["id"] = serde_json::json!(id);
+        register::update(ctx, serde_json::from_value(change).expect("edit")).await?;
+        let waits: Vec<String> = ready
+            .handle
+            .conn()
+            .query("SELECT VALUE document FROM posting_wait")
+            .await?
+            .take(0)?;
+        assert!(waits.is_empty(), "{waits:?}");
+    }
+    Ok(())
+}

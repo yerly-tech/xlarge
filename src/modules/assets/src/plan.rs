@@ -208,6 +208,10 @@ pub fn plan(row: &AssetRow, posted: &[PostedMonth], places: u32) -> Vec<PlanMont
     out
 }
 
+pub(crate) fn due(month: &PlanMonth) -> bool {
+    !month.posted && !month.review && !month.carried && month.amount > Decimal::ZERO
+}
+
 /// What it is worth today by its plan: its cost less the months ended.
 pub fn book_value(row: &AssetRow, posted: &[PostedMonth], places: u32, today: &str) -> Decimal {
     value_at(row, &plan(row, posted, places), today)
@@ -411,14 +415,14 @@ async fn run(ctx: &Ctx, asked: Depreciating, only: Option<&str>) -> Result<Depre
             .into_iter()
             .filter(|one| one.month == month || (catch_up && one.month < month))
         {
-            let month = this.month;
             if this.posted {
                 done.already += 1;
                 continue;
             }
-            if this.review || this.carried || this.amount <= Decimal::ZERO {
+            if !due(&this) {
                 continue;
             }
+            let month = this.month;
             let day = last_day(&month)?;
             let written = handle
                 .guarded(format!(

@@ -51,3 +51,5 @@ the books once per asset and month.
   For existing assets the first automatic run preserves the old schedule
   and saves its month as the cutoff. Earlier gaps on the card need one
   decision per asset, including for retired assets.
+
+Editing a plan removes waits for months no longer due in the same transaction. The ledger check groups newly waiting assets and months by company and recipient. Resolving one month leaves the others in the notice.

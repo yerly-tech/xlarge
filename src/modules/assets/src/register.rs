@@ -300,10 +300,30 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
     let salvage = change.salvage.unwrap_or(was.salvage);
     let life = change.life_months.unwrap_or(was.life_months);
     amounts(cost, salvage, life)?;
+    let revised = AssetRow {
+        acquired_on: acquired_on
+            .clone()
+            .unwrap_or_else(|| was.acquired_on.clone()),
+        first_month: first_month.clone(),
+        cost,
+        salvage,
+        life_months: life,
+        ..was.clone()
+    };
+    let posted = plan::posted_months(handle, &was.id).await?;
+    let mut months = plan::plan(&revised, &posted, plan::places(ctx).await?);
+    plan::classify(ctx, &revised, &mut months).await?;
+    let due: Vec<_> = months
+        .iter()
+        .filter(|m| plan::due(m))
+        .map(|m| format!("fixed_asset:{}:{}", was.id, m.month))
+        .collect();
+    let reconcile = xlarge_platform::books::RECONCILE_WAITS;
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            "LET $changed = (UPDATE type::record('fixed_asset', $id) SET
+            "LET $asset = type::record('fixed_asset', $id);
+             LET $changed = (UPDATE $asset SET
                  name = $name ?? name,
                  note = IF $set_note THEN $note ?? NONE ELSE note END,
                  category = IF ($category ?? NONE) = NONE THEN category ELSE type::record('asset_category', $category) END,
@@ -314,8 +334,10 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
                  life_months = $life ?? life_months,
                  version = version + 1
                  WHERE version = $version{READ_AND} RETURN VALUE id);
-             IF array::len($changed) = 0 {{ THROW '{STALE}' }};"
+             IF array::len($changed) = 0 {{ THROW '{STALE}' }};
+             {reconcile}"
         ))
+        .bind("due",due)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("id", &was.id)
