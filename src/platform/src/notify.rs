@@ -268,14 +268,10 @@ pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notif
     }
 }
 
-/// The notices this person reads: their own, and their role's where the notice
-/// is about no company or about one of this request's. Bind `company::bound`
-/// beside `$user` and `$roles`.
-const THEIRS: &str = "(user = $user OR (role IN $roles \
-     AND (company = NONE OR $xl_open = true OR company IN $xl_companies)))";
-
-/// [`THEIRS`] of those not read yet.
-const THEIRS_UNREAD: &str = "read_at IS NONE AND (user = $user OR (role IN $roles \
+/// Approval reasons belong to the document's company even when addressed
+/// to a single person. Recheck membership after a move between companies.
+const THEIRS: &str = "((user = $user AND !string::starts_with(code, 'approvals.notice.'))
+     OR ((user = $user OR role IN $roles)
      AND (company = NONE OR $xl_open = true OR company IN $xl_companies)))";
 
 /// What one person has not read yet: theirs, and their role's.
@@ -299,7 +295,7 @@ pub async fn unread_page(
             order_by: "id",
             sort_key: crate::page::SortKey::Id,
             newest_first: true,
-            filter: &[THEIRS_UNREAD],
+            filter: &[THEIRS, "read_at IS NONE"],
         },
         page,
         binds,
@@ -369,6 +365,11 @@ pub async fn messages_page(
     user_id: &str,
     page: &crate::page::Page,
 ) -> Result<crate::page::Listing<Sent>> {
+    let mut binds = vec![
+        ("user", serde_json::Value::String(user_id.to_string())),
+        ("roles", serde_json::json!([])),
+    ];
+    crate::company::extend_binds(handle, &mut binds);
     crate::page::read(
         handle,
         crate::page::Source {
@@ -381,11 +382,14 @@ pub async fn messages_page(
             newest_first: true,
             // A message from one person to another is its conversation's
             // line in the Messages tab (spec 077), not a second line beside it.
-            filter: &["user = $user AND sender IS NOT NONE \
-                       AND (link IS NONE OR !string::starts_with(link, 'chat:'))"],
+            filter: &[
+                THEIRS,
+                "user = $user AND sender IS NOT NONE \
+                       AND (link IS NONE OR !string::starts_with(link, 'chat:'))",
+            ],
         },
         page,
-        vec![("user", serde_json::Value::String(user_id.to_string()))],
+        binds,
         |sent: &Sent| crate::page::Cursor::by_id(sent.id.clone()),
     )
     .await
@@ -405,7 +409,7 @@ pub async fn mark_all_read(handle: &Handle, user_id: &str, role: Role) -> Result
     let mut response = handle
         .guarded(format!(
             "UPDATE notification SET read_at = time::now()
-             WHERE {THEIRS_UNREAD}
+             WHERE {THEIRS} AND read_at IS NONE
              RETURN VALUE record::id(id)"
         ))
         .bind("xl_open", open)
@@ -460,7 +464,7 @@ pub async fn unread(handle: &Handle, user_id: &str, role: Role) -> Result<Vec<No
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM notification
-             WHERE {THEIRS_UNREAD}
+             WHERE {THEIRS} AND read_at IS NONE
              ORDER BY created_at DESC LIMIT 100"
         ))
         .bind(("xl_open", open))
@@ -596,12 +600,16 @@ pub async fn watch(
         let ours = value
             .get("role")
             .and_then(|v| v.as_str())
-            .is_some_and(|role| roles.iter().any(|mine| mine == role))
-            && value
-                .get("company")
-                .and_then(|v| v.as_str())
-                .is_none_or(|about| open || companies.iter().any(|mine| mine == about));
-        std::future::ready(mine || ours)
+            .is_some_and(|role| roles.iter().any(|mine| mine == role));
+        let here = value
+            .get("company")
+            .and_then(|v| v.as_str())
+            .is_none_or(|about| open || companies.iter().any(|mine| mine == about));
+        let approval = value
+            .get("code")
+            .and_then(|v| v.as_str())
+            .is_some_and(|code| code.starts_with("approvals.notice."));
+        std::future::ready((mine && !approval) || ((mine || ours) && here))
     }))
 }
 

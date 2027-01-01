@@ -2701,6 +2701,17 @@ async fn my_requests_include_triggers_and_recent_outcomes() -> Result<()> {
     let page = mine().await?;
     assert_eq!(page["rows"][0]["request"], direct["request"]);
     assert_eq!(page["rows"][1]["state"], "withdrawn");
+    let one = call(&world, &who, "approvals.mine", json!({"limit":1})).await?;
+    assert_eq!(one["rows"][0], page["rows"][0]);
+    let next = call(
+        &world,
+        &who,
+        "approvals.mine",
+        json!({"limit":1,"cursor":one["nextCursor"]}),
+    )
+    .await?;
+    assert_eq!(next["rows"][0], page["rows"][1]);
+    assert!(next["nextCursor"].is_null());
     let closed = call(
         &world,
         &who,
@@ -2766,6 +2777,31 @@ async fn refusal_reaches_the_asker_with_its_reason() -> Result<()> {
         assert_eq!(row["reason"], "Wrong quantity");
         assert_eq!(row["state"], "rejected");
     }
+    query(&world, "CREATE company:south SET name = 'South'").await?;
+    identity::add_company_member(&world.handle, "south", who.actor()).await?;
+    let moved = world.as_("operator").await?;
+    assert_eq!(moved.companies(), ["south"]);
+    assert_eq!(
+        call(&world, &moved, "approvals.mine", json!({})).await?["rows"],
+        json!([])
+    );
+    assert!(
+        call(
+            &world,
+            &moved,
+            "approvals.request",
+            json!({"id":asked["request"]})
+        )
+        .await
+        .is_err()
+    );
+    let bell =
+        xlarge_platform::notify::unread(moved.handle(), moved.actor(), Role::Operator).await?;
+    assert!(
+        !bell
+            .iter()
+            .any(|note| note.code == "approvals.notice.refused")
+    );
     Ok(())
 }
 
