@@ -40,7 +40,7 @@ pairs = [
   { article = "uom.add", query = "gram, metre gibi ölçüler tanımlamak" },
   { article = "documents.contracts", query = "anlaşmaların bitme zamanlarını izlemek" },
   { article = "departments.manage", query = "şirkette yeni şube oluşturmak" },
-  { article = "approvals.decide", query = "patronun iznine takılan işi kabul etmek" },
+  { article = "approvals.decide", query = "patronun iznine takılan işe yeşil ışık yakmak" },
   { article = "lab_results.enter", query = "ölçtüğüm rakamları sisteme yazmak" },
   { article = "quality.nonconformity", query = "kusurlu üretimi haber vermek" },
 ]
