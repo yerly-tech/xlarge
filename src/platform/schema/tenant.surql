@@ -1259,7 +1259,8 @@ DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $actio
     LET $needs = $roles.map(|$role| fn::role_rank($role));
     LET $later = array::slice($needs, 1);
     LET $people = (SELECT id, fn::role_rank(role) AS rank, email FROM app_user
-        WHERE state IN ['active', 'invited'] AND role != 'staff'
+        WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now())
+          AND role != 'staff'
           AND (modules = NONE OR string::split($action, '.')[0] IN modules)
           AND id != $direct AND id NOT IN $held AND fn::in_company(id, $company)
         ORDER BY email);

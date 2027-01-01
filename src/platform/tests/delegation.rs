@@ -60,7 +60,7 @@ async fn ready() -> Result<(Db, Handle)> {
                 email: email.into(),
                 name: email.into(),
                 role,
-                password: None,
+                password: (role == Role::Owner).then(|| "a long enough password".into()),
             },
         )
         .await?;

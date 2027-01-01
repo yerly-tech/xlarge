@@ -1866,6 +1866,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         starter: &'static str,
         source: Source,
         limited: bool,
+        unavailable: Option<&'static str>,
         roles: &'static [&'static str],
         choices: &'static [&'static [&'static str]],
     }
@@ -1874,6 +1875,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         starter: "manager",
         source: Source::Receipt,
         limited: false,
+        unavailable: None,
         roles: &["manager", "owner"],
         choices: &[&["manager"], &["owner"]],
     };
@@ -1892,6 +1894,20 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             roles: &["operator"],
             choices: &[&["owner"]],
             limited: true,
+            ..receipt
+        },
+        Case {
+            starter: "owner",
+            roles: &["manager"],
+            choices: &[&["owner"]],
+            unavailable: Some("state='invited', password_hash=NONE"),
+            ..receipt
+        },
+        Case {
+            starter: "owner",
+            roles: &["manager"],
+            choices: &[&["owner"]],
+            unavailable: Some("locked_until=d'2099-01-01T00:00:00Z'"),
             ..receipt
         },
         receipt,
@@ -1921,8 +1937,22 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             )
             .await?;
         }
+        if let Some(change) = case.unavailable {
+            query(
+                &world,
+                &format!(
+                    "UPDATE app_user SET {change}, version += 1 WHERE email='manager@example.com'"
+                ),
+            )
+            .await?;
+            let user = identity::get_user(&world.handle, "manager@example.com").await?;
+            assert_eq!(approval::waiting_for(&world.handle, &user.id).await?, 0);
+        }
         let mut people = Vec::new();
         for name in case.people {
+            if *name == "manager" && case.unavailable.is_some() {
+                continue;
+            }
             people.push((*name, world.as_(name).await?));
         }
         let person = |name: &str| &people.iter().find(|(who, _)| *who == name).unwrap().1;
@@ -1948,6 +1978,10 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             }
         }
         for choices in case.choices {
+            if case.unavailable.is_some() {
+                let user = identity::get_user(&world.handle, "manager@example.com").await?;
+                assert_eq!(approval::waiting_for(&world.handle, &user.id).await?, 0);
+            }
             let mut allowed = Vec::new();
             for (name, ctx) in &people {
                 if approval::waiting_for(ctx.handle(), ctx.actor()).await? == 1 {

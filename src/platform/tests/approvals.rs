@@ -62,7 +62,7 @@ async fn ready() -> Result<(Db, Handle)> {
                 email: email.into(),
                 name: email.into(),
                 role,
-                password: None,
+                password: Some("a long enough password".into()),
             },
         )
         .await?;
@@ -856,7 +856,7 @@ async fn three_steps_can_be_required_to_be_three_different_people() -> Result<()
             email: "fourth@example.com".into(),
             name: "Fourth".into(),
             role: Role::Manager,
-            password: None,
+            password: Some("a long enough password".into()),
         },
     )
     .await?;
