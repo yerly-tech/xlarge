@@ -219,8 +219,7 @@ pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> R
     }
     let mut prepared =
         if decision == "approved" && gated_write(&asked.subject) != Some(&asked.action) {
-            ctx.also_asked_by(asked.askers.iter().cloned())
-                .with_approval_chain(asked.approval_chain.clone())
+            ctx.continuing(asked.askers.clone(), asked.approval_chain.clone())
                 .with_missing_history(asked.unknown_origin)
         } else {
             ctx.clone()

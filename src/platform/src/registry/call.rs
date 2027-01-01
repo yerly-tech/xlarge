@@ -482,7 +482,7 @@ impl Registry {
         let Some(found) = crate::proposal::approved(ctx.handle(), &id).await? else {
             return Ok(approved);
         };
-        let ctx = &ctx.also_asked_by(found.askers());
+        let ctx = &ctx.continuing(found.askers(), found.participants.clone());
         let ran = Box::pin(self.call_once(ctx, &found.action, found.input, None)).await;
         let how = match &ran {
             Ok(did) if did.approval.is_some() => "waiting".to_string(),
@@ -540,8 +540,7 @@ impl Registry {
             return Ok(decided);
         };
         let ctx = &ctx
-            .also_asked_by(write.asked_by)
-            .with_approval_chain(write.approval_chain)
+            .continuing(write.asked_by, write.approval_chain)
             .with_missing_history(write.unknown_origin);
         let run = Box::pin(self.call_once(ctx, &write.action, write.input, Some(&write.company)));
         // Asked from an assistant's card: held to what that card showed, now

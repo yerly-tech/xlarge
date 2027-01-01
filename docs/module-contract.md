@@ -1097,7 +1097,12 @@ approval must stand aside, including through lent authority. Keep these
 accounts separate from setup authors through events and retries.
 A rule or script author may decide another person's trigger. Without an
 external trigger the rule author or script setup account stands behind it.
-A direct asker always needs somebody else. An initiator or earlier
+A fresh direct asker always needs somebody else. Proposals and import
+jobs carry the same approval participants as an approved write. In a
+company of two, if an operator asks and the owner approves, a second
+request for a manager can still be approved by that owner. The owner is
+running the approved write and nobody else qualifies. This exception
+does not let one person sign two steps of the same request. An initiator or earlier
 participant may take a step only if no independent choice leaves enough
 people for every remaining role. Each person can sign once. A loan
 uses both the delegate and the lender. Refuse a request before queuing

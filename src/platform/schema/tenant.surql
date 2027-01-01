@@ -1257,16 +1257,21 @@ DEFINE FUNCTION OVERWRITE fn::missing_rank($people: array, $needs: array, $spent
 -- Each choice consumes a person and, when needed, the authority lent
 -- to them. Keep the direct requester out even when no choice remains.
 DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $action: string,
-    $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array, $refuse: bool) -> object {
+    $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array, $refuse: bool, $continuing: bool) -> object {
     LET $needs = $roles.map(|$role| fn::role_rank($role));
     LET $later = array::slice($needs, 1);
-    LET $people = (SELECT id, fn::role_rank(role) AS rank, email FROM app_user
+    LET $eligible = (SELECT id, fn::role_rank(role) AS rank, email FROM app_user
         WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now())
           AND role != 'staff'
           AND (modules = NONE OR string::split($action, '.')[0] IN modules)
           AND (id NOT IN $held OR ($refuse AND id IN $behind)) AND fn::in_company(id, $company)
-          AND ($refuse OR id != $direct)
+          AND ($refuse OR $continuing OR id != $direct)
         ORDER BY email);
+    -- A signer running an approved write is the next request's nominal
+    -- asker. Prefer anyone else, even the first asker, before that signer.
+    LET $without = array::filter($eligible, |$p| $p.id != $direct);
+    LET $people = IF $refuse OR ($continuing AND fn::missing_rank($without, $needs, []) > 0)
+        THEN $eligible ELSE $without END;
     -- A refusal ends the whole request. Any one outstanding role suffices.
     LET $missing = IF $refuse THEN 0 ELSE fn::missing_rank($people, $needs, []) END;
     IF $missing > 0 {
@@ -1276,7 +1281,7 @@ DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $actio
     LET $pool = IF $refuse OR fn::missing_rank($others, $needs, []) != 0 THEN $people ELSE $others END;
     LET $rank = IF $refuse THEN math::min($needs) ELSE $needs[0] END;
     LET $own = array::filter($pool, |$p| $p.rank >= $rank OR ($refuse AND $p.id IN $behind));
-    LET $lower = array::filter($pool, |$p| $p.id NOT IN $own.id);
+    LET $lower = array::filter($pool, |$p| $p.rank < $rank AND ($refuse = false OR $p.id NOT IN $behind));
     LET $loans = (SELECT delegate AS person, lender, created_at FROM approval_delegation
         WHERE delegate IN $lower.id AND lender IN $own.id AND lender NOT IN $behind
           AND ended_at = NONE AND starts_at <= time::now() AND ends_at > time::now()
@@ -1320,13 +1325,14 @@ DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: 
     IF $open[0].id != $step { RETURN { choices: [] } };
     LET $direct = IF $r.automated = true OR $r.on_delivery = true THEN NONE ELSE $r.requested_by END;
     RETURN fn::approval_choices($r.company ?? company:the, $r.action, $open.needs_role,
-        fn::held_steps($r, $step), $direct, fn::behind($r), $refuse);
+        fn::held_steps($r, $step), $direct, fn::behind($r), $refuse,
+        $direct != NONE AND record::id($direct) IN ($r.approval_chain ?? []));
 };
 
 DEFINE FUNCTION OVERWRITE fn::approval_card($r: record<approval_request>, $step: record<approval_step>, $viewer: record<app_user>) -> object {
     LET $yes = fn::step_choices($r, $step, false);
     LET $names = IF $viewer IN fn::behind($r)
-        AND ($r.automated = true OR $r.requested_by != $viewer)
+        AND ($r.automated = true OR $r.requested_by != $viewer OR record::id($viewer) IN ($r.approval_chain ?? []))
         THEN array::filter($yes.choices.person, |$one| $one != $viewer).map(|$one| fn::named($one))
         ELSE NONE END;
     RETURN { allowed: $viewer IN $yes.choices.person, missing: $yes.missing, alternatives: $names };
@@ -1522,6 +1528,7 @@ DEFINE FIELD OVERWRITE on_delivery ON import_job TYPE option<bool> READONLY;
 -- Version 120 adds missing legacy links without unlocking the original list.
 DEFINE FIELD OVERWRITE recovered_askers ON import_job TYPE option<array<record<app_user>>>
     ASSERT $before = NONE OR $value = $before;
+DEFINE FIELD OVERWRITE approval_chain ON import_job TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE asked_before ON import_job TYPE option<array<record<app_user>>> READONLY;
 -- Version 109: the companies the start resolved, the ones whose people see
 -- and handle the job: a person sees it when they may read every one. Empty for
@@ -3484,6 +3491,7 @@ DEFINE FIELD OVERWRITE reason ON proposal TYPE string READONLY
 DEFINE FIELD OVERWRITE proposed_by ON proposal TYPE record<app_user> READONLY
     ASSERT record::exists($value);
 -- Who asked for the work the agent was carrying out (version 119).
+DEFINE FIELD OVERWRITE approval_chain ON proposal TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE asked_before ON proposal TYPE option<array<record<app_user>>> READONLY;
 DEFINE FIELD OVERWRITE lending ON proposal TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE connector ON proposal TYPE option<string> READONLY;

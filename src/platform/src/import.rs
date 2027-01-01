@@ -182,7 +182,7 @@ pub(crate) async fn prepare_load(
 ) -> Result<crate::context::Ctx> {
     let job = job::stored(ctx.handle(), id).await?;
     Ok(ctx
-        .also_asked_by(job.asked_by)
+        .continuing(job.asked_by, job.participants)
         .with_missing_history(job.unknown_origin == Some(true)))
 }
 

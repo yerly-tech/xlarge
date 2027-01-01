@@ -158,7 +158,7 @@ const WAITING: &str = "decision = NONE
           OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
               AND (string::starts_with(request.subject, 'action:') = false
                    OR record::id(request.company ?? type::record('company', 'the')) = $here)))
-     AND (request.automated = true OR request.on_delivery = true OR record::id(request.requested_by) != $person)
+     AND (request.automated = true OR request.on_delivery = true OR record::id(request.requested_by) != $person OR $person IN (request.approval_chain ?? []))
      AND type::record('app_user', $person) IN fn::step_choices(request, id, true).choices.person";
 
 /// How many requests this person asked for that nobody has decided yet.

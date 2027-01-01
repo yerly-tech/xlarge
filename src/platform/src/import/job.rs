@@ -520,7 +520,8 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
                  started_by = type::record('app_user', $by),
                  claim = $claim, companies = $companies, ignored = $ignored,
                  ancestry_after = -1, partial = $partial, language = $language, on_delivery = $on_delivery, unknown_origin = $unknown_origin,
-                 asked_before = IF array::len($asked_before) = 0 THEN NONE
+                 approval_chain = $participants,
+                asked_before = IF array::len($asked_before) = 0 THEN NONE
                      ELSE $asked_before.map(|$one| type::record('app_user', $one)) END;
              FOR $row IN $rows {
                  CREATE type::record('import_row', [$id, $row.n]) SET
@@ -539,6 +540,7 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .bind("encoding", sheet.encoding)
         .bind("sheet", chosen_sheet.clone())
         .bind("by", &ctx.principal().user)
+        .bind("participants", ctx.handle().conn().approval_chain.as_ref())
         .bind("asked_before", ctx.askers())
         .bind("on_delivery", ctx.on_delivery()).bind("unknown_origin",ctx.handle().conn().unknown_origin)
         .bind("claim", &claim)
@@ -693,6 +695,7 @@ pub(super) struct Stored {
     /// Who had a hand in starting it, the first to ask first and whoever it
     /// was started as last: they asked for every row of it.
     pub(super) asked_by: Vec<String>,
+    pub(super) participants: Vec<String>,
     pub(super) unknown_origin: Option<bool>,
 }
 
@@ -703,6 +706,7 @@ pub(super) async fn stored(handle: &Handle, id: &str) -> Result<Stored> {
         .query(format!(
             "SELECT action, IF file = NONE THEN NONE ELSE record::id(file) END AS file,
                     sheet, mapping, cancelled, partial ?? false AS partial, language, unknown_origin,
+                    array::union(approval_chain ?? [], IF on_delivery = true THEN [] ELSE [record::id(started_by)] END) AS participants,
                     array::distinct(array::concat(asked_before ?? recovered_askers ?? [], IF on_delivery = true THEN [] ELSE [started_by] END))
                         .map(|$one| record::id($one)) AS asked_by,
                     IF rejected = NONE THEN NONE ELSE record::id(rejected) END AS rejected

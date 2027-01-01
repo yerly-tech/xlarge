@@ -623,6 +623,13 @@ impl Ctx {
         self
     }
 
+    /// A proposal, an import job and an approved write all resume earlier
+    /// work. Keep setup credits separate from the people who must stand aside.
+    pub(crate) fn continuing(&self, askers: Vec<String>, mut participants: Vec<String>) -> Self {
+        participants.extend(self.handle.conn().approval_chain.iter().cloned());
+        self.also_asked_by(askers).with_approval_chain(participants)
+    }
+
     /// Preserve known accounts even when an older setup has no requester list.
     pub fn with_missing_history(mut self, missing: bool) -> Self {
         if missing {

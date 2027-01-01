@@ -1685,8 +1685,12 @@ async fn accepting_an_agent_proposal_starts_the_gated_request() -> Result<()> {
         approval::waiting_for(second.handle(), second.actor()).await?,
         0
     );
-    yes_as(&world, &manager).await?;
-    assert_eq!(made(&world, "agent").await?, ["manager", "second"]);
+    assert_eq!(
+        yes_as(&world, &manager).await.unwrap_err().code,
+        "approvals.asker_cannot_decide"
+    );
+    yes(&world, "third").await?;
+    assert_eq!(made(&world, "agent").await?, ["third", "manager", "second"]);
     Ok(())
 }
 
@@ -2237,5 +2241,47 @@ async fn direct_asker_can_withdraw_from_the_request_card() -> Result<()> {
         approval::pending_asked_by(operator.handle(), operator.actor()).await?,
         0
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_can_finish_a_second_approval_in_a_company_of_two() -> Result<()> {
+    let world = gated(&["things.adjust"]).await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled',version+=1 WHERE role='manager'",
+    )
+    .await?;
+    let operator = world.as_("operator").await?;
+    approval::ask_in(
+        &operator,
+        Asking {
+            subject: "action:things.adjust",
+            action: "things.adjust",
+            transition: None,
+            about: None,
+            amount: None,
+            input: thing("twice"),
+        },
+        None,
+    )
+    .await?;
+    assert_eq!(yes(&world, "owner").await?["ran"], "waiting");
+    assert_eq!(yes(&world, "owner").await?["onlyDecider"], true);
+    assert_eq!(made(&world, "twice").await?, ["owner", "operator"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_starter_cannot_sign_an_import_row() -> Result<()> {
+    let world = gated(&["imports.start", "things.create"]).await?;
+    let job = started(&world, "manager", &["one"], Some("second")).await?;
+    world.commit(&world.as_("second").await?, &job).await?;
+    assert_eq!(
+        yes(&world, "manager").await.unwrap_err().code,
+        "approvals.asker_cannot_decide"
+    );
+    yes(&world, "third").await?;
+    assert_eq!(made(&world, "one").await?, ["third", "manager", "second"]);
     Ok(())
 }

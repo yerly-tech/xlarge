@@ -221,7 +221,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 126 counts only active, unlocked approval accounts.
 /// 127 carries earlier requesters and signers separately from setup authors.
 /// 128 separates refusal from reserving future approvals.
-pub const SCHEMA_VERSION: u32 = 128;
+/// 129 keeps approval participants through proposals and imports.
+pub const SCHEMA_VERSION: u32 = 129;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;
