@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 use xlarge_module_products::model::{NewAttribute, NewVariant, ProductAttributes};
 use xlarge_module_products::{actions as products, variants as product_variants};
 use xlarge_module_purchase::model::{
-    NewLine, NewOrder, NewReturn, NewSupplierInvoice, NewSupplierPrice, Receiving,
+    LineChange, NewLine, NewOrder, NewReturn, NewSupplierInvoice, NewSupplierPrice, Receiving,
 };
 use xlarge_module_purchase::{orders, prices, returns, supplier_invoices};
 use xlarge_platform::error::{AppError, Result};
@@ -465,5 +465,39 @@ async fn precise_unit_price_on_a_purchase() -> Result<()> {
         assert_eq!(added.line.unit_price, d(price));
         assert_eq!(added.line.net, d(net));
     }
+    Ok(())
+}
+
+/// A changed quantity is priced from the supplier's list again, and the
+/// variant's extra stays on top of it.
+#[tokio::test]
+async fn a_changed_quantity_keeps_the_variants_extra() -> Result<()> {
+    let world = rules::ready().await?;
+    let acid = acid_with_size(&world).await?;
+    let order = orders::create(
+        &world.buyer,
+        NewOrder {
+            partner: world.supplier.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    let change = |line: &xlarge_module_purchase::model::OrderLine| LineChange {
+        id: line.id.clone(),
+        version: line.version,
+        qty: Some(d("2")),
+        unit_price: None,
+        discount: None,
+        expected_on: None,
+    };
+    let sized = orders::add_line(&world.buyer, line_on(&order.row.id, Some(&acid.medium))).await?;
+    assert_eq!(sized.line.unit_price, d("115"));
+    let changed = orders::update_line(&world.buyer, change(&sized.line)).await?;
+    assert_eq!(changed.line.unit_price, d("115"), "the extra was dropped");
+    // The product itself has no extra, and gets none.
+    let plain = orders::add_line(&world.buyer, line_on(&order.row.id, None)).await?;
+    let changed = orders::update_line(&world.buyer, change(&plain.line)).await?;
+    assert_eq!(changed.line.unit_price, d("100"));
     Ok(())
 }

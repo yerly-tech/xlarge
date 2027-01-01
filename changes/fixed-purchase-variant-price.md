@@ -1,0 +1,1 @@
+- Changing the quantity of a purchase order's line keeps the variant's extra price on top of the supplier's price.

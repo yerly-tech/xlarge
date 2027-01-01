@@ -219,7 +219,7 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<LineView> {
     let unit_price = if blankets::drawn(handle, &before.line.id).await? {
         before.line.unit_price
     } else {
-        crate::prices::for_line(
+        match crate::prices::for_line(
             handle,
             &product.id,
             &order.partner,
@@ -228,7 +228,17 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<LineView> {
             &ctx.today().to_string(),
         )
         .await?
-        .unwrap_or(typed)
+        {
+            // The variant's extra is on top of the supplier's price, as when
+            // the line was added.
+            Some(price) => {
+                let variant =
+                    variant_of(handle, &product.id, before.line.variant.as_deref()).await?;
+                let extra = Decimal::new(variant.price_extra, 2);
+                price + money(extra, places_of(handle, &order.currency).await?)
+            }
+            None => typed,
+        }
     };
     handle
         .guarded(format!(

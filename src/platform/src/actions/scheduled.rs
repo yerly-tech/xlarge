@@ -132,7 +132,8 @@ pub(super) fn definitions() -> Vec<ActionDef> {
                             .on_field("key")
                     })?;
                     guard_asking_for_a_job(&ctx, &job)?;
-                    let job = jobs::run_now(ctx.handle(), &args.key).await?;
+                    let job =
+                        jobs::request_run(ctx.handle(), &args.key, ctx.set_going_by()).await?;
                     out(&job)
                 })
             },

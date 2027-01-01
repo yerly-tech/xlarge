@@ -742,7 +742,7 @@ const EXCEPTIONS: &[Exception] = &[
         file: "payment/src/approvals.rs",
         item: "definitions",
         reason: "the effect runs inside the approver's transaction, which binds only \
-                 $input, $about, $asker, $request_id and $decider. The ask went \
+                 $input, $about, $asker, $asked_by, $request_id and $decider. The ask went \
                  through settings::save, which checks the company with write_company \
                  and the IBAN against that company's live accounts. Binding $xl_open \
                  here would break the approver. The update keeps the company",
@@ -760,7 +760,7 @@ const EXCEPTIONS: &[Exception] = &[
         file: "stock/src/approvals.rs",
         item: "definitions",
         reason: "the effect runs inside the approver's transaction, which binds only \
-                 $input, $about, $asker, $request_id and $decider. The ask went \
+                 $input, $about, $asker, $asked_by, $request_id and $decider. The ask went \
                  through ask_to_adjust, which checks the shelf's company with \
                  write_company. Binding $xl_open here would break the approver. \
                  The statement stores the shelf warehouse's company",

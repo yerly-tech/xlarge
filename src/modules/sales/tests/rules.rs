@@ -1621,3 +1621,43 @@ fn partner_choices_match_the_form() {
         assert_eq!(args["kind"].as_str(), Some("customer"));
     }
 }
+
+/// An order made from an accepted quote comes to what the customer accepted,
+/// the loyalty discount included.
+#[tokio::test]
+async fn an_order_from_a_quote_keeps_its_loyalty_discount() -> Result<()> {
+    let world = ready().await?;
+    let quote = actions::create(&world.ctx, new_quote(&world.customer)).await?;
+    let quote = add(
+        &world,
+        NewLine {
+            description: Some("Visit".into()),
+            unit_price: Some(d("100")),
+            vat_code: Some("KDV20".into()),
+            ..line(&quote)
+        },
+    )
+    .await?;
+    let statement = xlarge_module_sales::published::loyalty_discount_statement("quote")
+        .expect("a quote takes a loyalty discount");
+    world
+        .handle
+        .conn()
+        .query(statement)
+        .bind(("document", quote.row.id.clone()))
+        .bind(("amount", 1200))
+        .await?
+        .check()?;
+    let quote = actions::get(&world.handle, &quote.row.id).await?;
+    let sent = actions::send(&world.ctx, at(&quote)).await?;
+    let accepted = actions::accept(&world.ctx, at(&sent)).await?;
+    assert_eq!(accepted.gross, d("108.00"));
+    let order = xlarge_module_sales::orders::from_quote(
+        &world.ctx,
+        serde_json::from_value(serde_json::json!({ "id": accepted.row.id })).expect("an id"),
+    )
+    .await?;
+    assert_eq!(order.row.loyalty_discount, 1200);
+    assert_eq!((order.net, order.gross), (accepted.net, accepted.gross));
+    Ok(())
+}

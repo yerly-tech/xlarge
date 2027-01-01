@@ -2,7 +2,7 @@ use crate::error::AppError;
 use crate::registry::{ActionDef, ActionKind};
 
 use super::job::{Asking, ById, Continuing, Starting, job, start};
-use super::load::{cancel, list, problems, step};
+use super::load::{cancel, list, prepared_step, problems};
 use super::{BUILD, Build, Target, build, registry};
 
 // ─────────────────────────────── the doors ───────────────────────────────
@@ -65,7 +65,7 @@ pub fn definitions(given: Build) -> Vec<ActionDef> {
                     // raises looks like a person's.
                     let depth = crate::event::script_depth();
                     let running = tokio::spawn(async move {
-                        crate::event::as_script_depth(depth, step(&ctx, continuing)).await
+                        crate::event::as_script_depth(depth, prepared_step(&ctx, continuing)).await
                     });
                     let job = running
                         .await

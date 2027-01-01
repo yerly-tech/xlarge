@@ -21,12 +21,16 @@ pub struct Waiting {
     pub amount: Option<Decimal>,
     pub action: String,
     pub requested_by: String,
+    // For the deciding call alone. Never part of a waiting card or audit before-image.
+    #[serde(skip)]
+    pub(crate) askers: Vec<String>,
     /// The company the request belongs to.
     pub company: String,
 }
 
 /// What one step is waiting on, with the request's own details beside it.
 pub async fn waiting_on(handle: &Handle, step: &str) -> Result<Waiting> {
+    let (every, mine, here) = companies_here(handle);
     let mut response = handle
         .conn()
         .query(
@@ -34,9 +38,19 @@ pub async fn waiting_on(handle: &Handle, step: &str) -> Result<Waiting> {
                     request.subject AS subject, request.about AS about,
                     request.amount AS amount, request.action AS action,
                     record::id(request.requested_by) AS requested_by,
+                    IF $every OR (record::id(request.company ?? company:the) IN $mine
+                        AND (string::starts_with(request.subject, 'action:') = false
+                             OR record::id(request.company ?? company:the) = $here))
+                    THEN array::concat(request.asked_before ?? request.recovered_askers ?? [],
+                        IF request.on_delivery = true THEN [] ELSE [request.requested_by] END)
+                        .map(|$one| record::id($one))
+                    ELSE [] END AS askers,
                     record::id(request.company ?? type::record('company', 'the')) AS company
              FROM type::record('approval_step', $step)",
         )
+        .bind(("every", every))
+        .bind(("mine", mine))
+        .bind(("here", here))
         .bind(("step", step.to_string()))
         .await
         .map_err(AppError::from)?;

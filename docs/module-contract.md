@@ -1064,6 +1064,40 @@ Whoever counts what was done (a job, an import, a runner) uses `dispatch` and
 counts `approval` as waiting. A call made in a context of its own
 (`Ctx::for_one_call`, or a task of its own) is not the caller's to wait for.
 
+**Who asked for a write.** An approved write runs as the person who gave the
+last yes. `ctx.asked_by()` returns the other accounts involved, once each,
+first asker first. For a direct write it is empty. To keep checking separate
+from entering, record the actor as well as the accounts that asked.
+
+```rust
+let me = &ctx.principal().user;
+let entered = [vec![me.clone()], ctx.asked_by()].concat(); // none of these may check it
+```
+
+The registry resolves the list before guards run. The handler, hooks, audit
+entry and recovery of an unfinished write use that list. A decision that runs
+a module effect passes it as `$asked_by`, an array of `app_user` records.
+`$asker` is still the direct requester. If A asks, B's agent proposes the
+decision and C approves, the effect gets A and B. A gated action executed
+after the decision has its own call and entry. Nested writes inherit the
+accounts, including those behind proposals, import starts and loads.
+
+A rule runs as its author and carries the accounts behind its setup and
+the triggering write. A workspace script carries its version's writers,
+approval and subscription accounts plus the trigger. An event stores the
+raising write's accounts, including its human actor, outside the payload.
+A subscriber sees this origin even if one of those people drains the queue.
+Draining events or passing over waiting rules adds nobody. Pressing
+`jobs.run_now` adds the caller to that run. A timer adds nobody.
+
+Script, portal, guest and machine identities remain audit actors. Modules
+get no separate indication of a non-account asker. Only platform records
+supply these lists. The workspace-wide audit reader has the same access
+as before. Deleted accounts retain their ids and display as deleted.
+
+At upgrade, waiting requests and imports keep their direct asker and recover earlier accounts only from surviving links within the company. Old events have no origin.
+Rules and script subscriptions created before the upgrade have no record of who requested them.
+
 Use `approval::outcomes(ctx.handle(), &ids)` to read the requests your
 module raised. One query follows further approvals, with a budget of 200
 distinct ids including follow-ups. Only the requested ids appear in the map.
@@ -1526,7 +1560,7 @@ leaves the claim. Taking it back does the same thing twice.
     row does, or says why the order the two writes land in cannot matter.
 
     **An approval effect** uses only what the platform hands it — `$input`,
-    `$about`, `$asker`, `$request_id`, `$decider`, `$today` — and its own `LET`s, and is
+    `$about`, `$asker`, `$asked_by`, `$request_id`, `$decider`, `$today` — and its own `LET`s, and is
     bound to the one subject whose policy decides it. A request asks only for
     its own module's work: its subject and action start with the same key.
 

@@ -1,5 +1,81 @@
 use super::*;
 
+#[tokio::test]
+async fn edited_draft_keeps_script_authors() {
+    check_script_authors(false).await;
+}
+
+#[tokio::test]
+async fn new_version_keeps_script_authors() {
+    check_script_authors(true).await;
+}
+
+async fn check_script_authors(approve_first: bool) {
+    use serde_json::json;
+    use xlarge_platform::audit;
+
+    let fixture = ready().await;
+    let writer = fixture.owner().await;
+    let editor = fixture.joins_as("editor@example.com", Role::Owner).await;
+    let text = r#"call("products.create", #{ sku: "EDIT", name: "Original", unit: "KG" })"#;
+    let made = call(
+        &fixture,
+        &writer,
+        "scripts.create",
+        json!({"name":"Create product", "text":text, "grants":"products.create"}),
+    )
+    .await;
+    if approve_first {
+        call(
+            &fixture,
+            &writer,
+            "scripts.approve",
+            json!({"id":made["id"], "digest":made["digest"]}),
+        )
+        .await;
+    }
+    let edited = call(
+        &fixture,
+        &editor,
+        "scripts.edit",
+        json!({"id":made["id"], "text":text.replace("Original", "Edited"), "version":made["version"]}),
+    )
+    .await;
+    call(
+        &fixture,
+        &editor,
+        "scripts.approve",
+        json!({"id":made["id"], "digest":edited["digest"]}),
+    )
+    .await;
+    let run = call(
+        &fixture,
+        &editor,
+        "scripts.run",
+        json!({"id":made["id"], "input":{}}),
+    )
+    .await;
+    assert_eq!(run["ended"], "ok", "{run}");
+    assert_eq!(run["answer"]["name"], "Edited");
+    let account = async |token: &str| {
+        Ctx::open(&fixture.db, &fixture.files, "acme", token)
+            .await
+            .unwrap()
+    };
+    let a = account(&writer).await;
+    let b = account(&editor).await;
+    let write = audit::all(a.handle())
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.kind == "script" && entry.action == "products.create")
+        .unwrap();
+    assert_eq!(
+        write.asked_by,
+        Some(vec![a.actor().to_owned(), b.actor().to_owned()])
+    );
+}
+
 /// An approved script reads a product and writes a note; a third action is
 /// refused. A draft does not run; a changed approved script keeps the old
 /// text until the new one is approved. Someone who is not the owner cannot

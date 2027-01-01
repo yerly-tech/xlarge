@@ -708,3 +708,75 @@ async fn an_added_line_is_held_to_the_draft_it_was_written_for() -> Result<()> {
     }
     Ok(())
 }
+
+/// The line that takes a paid advance off stays as long as the draft does: the
+/// invoice does not ask for the advance again. The draft thrown away frees the
+/// advance, and the next one takes it off.
+#[tokio::test]
+async fn an_advance_s_line_is_not_taken_off_the_final_invoice() -> Result<()> {
+    let world = rules::ready().await?;
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("A visit".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("100")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let found = orders::get(&world.ctx, &order.row.id).await?;
+    orders::confirm(
+        &world.ctx,
+        At {
+            id: found.row.id.clone(),
+            version: found.row.version,
+        },
+    )
+    .await?;
+    down::issue_down_payment(&world.ctx, &order.row.id, "half", 6000).await?;
+    let draft = invoices::from_order(&world.ctx, &order.row.id).await?;
+    assert_eq!(draft.gross, d("60"));
+    let refused = invoices::remove_line(&world.ctx, &draft.lines[1].row.id)
+        .await
+        .expect_err("the advance would be asked for twice");
+    assert_eq!(refused.code, "invoice.advance_line_stays");
+    assert_eq!(
+        invoices::get(&world.handle, &draft.row.id).await?.gross,
+        d("60")
+    );
+    // Another line comes and goes as before.
+    let after = invoices::remove_line(&world.ctx, &draft.lines[0].row.id).await?;
+    assert_eq!(after.lines.len(), 1);
+    invoices::delete_draft(
+        &world.ctx,
+        xlarge_module_invoice::model::At {
+            id: after.row.id.clone(),
+            version: after.row.version,
+        },
+    )
+    .await?;
+    let again = invoices::from_order(&world.ctx, &order.row.id).await?;
+    assert_eq!(
+        again.gross,
+        d("60"),
+        "the advance is taken off the new draft"
+    );
+    Ok(())
+}
