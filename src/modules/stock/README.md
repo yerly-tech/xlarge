@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 62 |
+| Schema version | 64 |
 
 ## What it holds
 
@@ -283,7 +283,9 @@ receipt was headed. A product rule wins over a category rule. A shelf that
 cannot take the quantity is skipped, and with nowhere that fits the goods
 stay where the route sent them (spec 181). A shelf restricted to one product
 checks every line of a package, including when it starts empty. A shelf that
-must be empty takes a whole delivery at once. Both rules count goods already
+must be empty takes all lines of one write together. Production checks all
+outputs after issuing components. Unbuild checks returned parts after taking
+the finished goods off the shelf. Both rules count goods already
 on their way to the shelf. Putaway skips shelves that would refuse the
 goods and counts space assigned to earlier lines of the same picking.
 A mixed shelf spreads arrivals across 128 guard keys. All lines in one

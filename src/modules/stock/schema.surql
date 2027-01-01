@@ -1,3 +1,4 @@
+-- stock, schema version 64: approval refusals use complete translatable codes.
 -- stock, schema version 60: changing the shelf rule also claims the shelf.
 -- stock, schema version 59: restricted shelves have a separate guard.
 -- stock, schema version 58: arrivals on a restricted shelf share its version.
@@ -506,23 +507,26 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
                     LET $sent = SELECT VALUE id FROM stock_transfer
                         WHERE to_location = $shelf AND state = 'sent'
                           AND (company ?? company:the) = $place_company;
+                    LET $shelf_details = ',"field":"to","params":{"place":"'
+                            + fn::json_text($shelf.code) + '","sku":"' + fn::json_text($after.product.sku)
+                            + '","next":"stock.shelf_approval"}}';
                     IF array::len($sent) > 0 AND ($rule = 'empty' OR array::len(
                         SELECT VALUE id FROM stock_transfer_line
                         WHERE transfer IN $sent AND product != $after.product LIMIT 1
                     ) > 0) {
                         IF $rule = 'empty' {
-                            THROW '{"code":"stock.incoming_needs_empty","field":"to"}'
+                            THROW '{"code":"stock.incoming_needs_empty"' + $shelf_details
                         };
-                        THROW '{"code":"stock.incoming_needs_same","field":"to"}'
+                        THROW '{"code":"stock.incoming_needs_same"' + $shelf_details
                     };
                     IF array::len(SELECT VALUE id FROM stock_on_hand
                         WHERE location = $shelf AND qty > 0dec
                           AND (location.warehouse.company ?? company:the) = $place_company
                           AND ($rule = 'empty' OR product != $after.product) LIMIT 1) > 0 {
                         IF $rule = 'empty' {
-                            THROW '{"code":"stock.shelf_not_empty","field":"to"}'
+                            THROW '{"code":"stock.shelf_not_empty"' + $shelf_details
                         };
-                        THROW '{"code":"stock.shelf_same_product","field":"to"}'
+                        THROW '{"code":"stock.shelf_same_product"' + $shelf_details
                     };
                 };
             };

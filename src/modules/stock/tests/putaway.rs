@@ -767,6 +767,9 @@ async fn two_outputs_can_name_the_finished_batch() -> Result<()> {
     assert_eq!(result.err().expect("refusal").code, "stock.stale");
     assert_eq!(on_hand(&world, "ACID", "STOCK").await?, Decimal::ONE);
     assert_eq!(on_hand(&world, "BASE", "STOCK").await?, Decimal::ZERO);
+    // Both plans saw no batch. The second write must use the first
+    // one's id even for a repeated output with another spelling.
+    let later = build().await?;
     let moves = build().await?;
     moves
         .lay
@@ -798,5 +801,64 @@ async fn two_outputs_can_name_the_finished_batch() -> Result<()> {
             .held
             .contains(&279)
     );
+    routes::receive_in(h, &world.keeper, "ACID", Decimal::ONE, "2026-10-02").await?;
+    later
+        .lay
+        .append_to(later.take.append_to(write()))
+        .run()
+        .await?;
+    assert_eq!(on_hand(&world, "ACID", "STOCK").await?, Decimal::ZERO);
+    let batches =
+        xlarge_module_stock::published::batches_on(h, "BASE", "STOCK", "2026-10-02").await?;
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].qty, d("10"));
+    assert_eq!(
+        xlarge_module_stock::actions::cost(h, "BASE")
+            .await?
+            .on_hand_value,
+        d("20")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_cannot_ignore_a_remaining_unit() -> Result<()> {
+    use xlarge_module_stock::published::{Production, Selling, production_moves};
+    let world = world().await?;
+    let h = &world.handle;
+    routes::receive_in(h, &world.keeper, "ACID", d("2"), "2026-10-02").await?;
+    let category = category_of(&world, "Strict", "10").await?;
+    putaway::set_storage(h, "STOCK", &category).await?;
+    putaway::set_allow_new(h, &category, "empty").await?;
+    let line = |sku: &str| Selling {
+        sku: sku.into(),
+        lot: None,
+        shelf: "STOCK".into(),
+        qty: Decimal::ONE,
+        reference: "ORDER-2".into(),
+    };
+    for kind in [Production::Build { expires_on: None }, Production::Unbuild] {
+        let moves = production_moves(
+            h,
+            &world.keeper,
+            "2026-10-02",
+            "the",
+            vec![line("ACID")],
+            vec![line("BASE")],
+            kind,
+        )
+        .await?;
+        let write = h.guarded("LET $output_values = ['1'];");
+        let error = moves
+            .lay
+            .append_to(moves.take.append_to(write))
+            .run()
+            .await
+            .err()
+            .expect("one unit stays");
+        assert_eq!(error.code, "stock.shelf_not_empty");
+        assert_eq!(on_hand(&world, "ACID", "STOCK").await?, d("2"));
+        assert_eq!(on_hand(&world, "BASE", "STOCK").await?, Decimal::ZERO);
+    }
     Ok(())
 }
