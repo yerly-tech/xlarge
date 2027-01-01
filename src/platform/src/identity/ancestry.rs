@@ -16,6 +16,7 @@ struct Request {
 
 #[derive(SurrealValue)]
 struct Job {
+    ancestry_after: Option<i64>,
     id: String,
     companies: Vec<String>,
     company: Option<String>,
@@ -34,7 +35,7 @@ impl Job {
 
 #[derive(SurrealValue)]
 struct WaitingRow {
-    job: String,
+    n: i64,
     field: String,
 }
 
@@ -69,16 +70,13 @@ pub(super) async fn recover(handle: &Handle) -> Result<()> {
          FROM approval_request WHERE (state = 'pending' AND asked_before = NONE AND recovered_askers = NONE)
             OR (state = 'approved' AND written != NONE AND
                 (ran = 'waiting' OR (ran = 'done' AND subject = 'action:imports.start' AND action = 'imports.start')));
-         SELECT record::id(id) AS id, companies ?? [] AS companies,
+         SELECT record::id(id) AS id, ancestry_after, companies ?? [] AS companies,
             IF file = NONE OR file.company = NONE THEN NONE ELSE record::id(file.company) END AS company,
             array::concat(asked_before ?? recovered_askers ?? [], IF on_delivery = true THEN [] ELSE [started_by] END).map(|$one| record::id($one)) AS people
-         FROM import_job WHERE cancelled = false;
-         SELECT record::id(job) AS job, field FROM import_row
-         WHERE state = 'unknown' AND code = 'imports.waits_approval' AND field != NONE;"
+         FROM import_job WHERE cancelled = false AND (ancestry_after ?? 0) >= 0;"
     ).await?.check()?;
     let requests: Vec<Request> = rows.take(0)?;
     let jobs: Vec<Job> = rows.take(1)?;
-    let waiting: Vec<WaitingRow> = rows.take(2)?;
     let mut parents = BTreeMap::new();
     let mut starts = BTreeMap::new();
     for request in &requests {
@@ -94,7 +92,17 @@ pub(super) async fn recover(handle: &Handle) -> Result<()> {
             }
         }
     }
-    let mut origins = BTreeMap::new();
+    // A replacement can still be linked from the first request in the chain.
+    // Keep only pending targets in memory, never the history of every import.
+    let mut targets = BTreeMap::<&str, Vec<&Request>>::new();
+    for request in requests.iter().filter(|r| r.pending) {
+        for link in ancestors(&parents, &request.id, &request.company)
+            .into_iter()
+            .chain([request])
+        {
+            targets.entry(&link.id).or_default().push(request);
+        }
+    }
     for job in &jobs {
         let mut people = Vec::new();
         if let Some(start) = starts
@@ -112,39 +120,84 @@ pub(super) async fn recover(handle: &Handle) -> Result<()> {
             ).bind("id",&job.id).bind("people",&people).run().await?;
         }
         people.extend_from_slice(&job.people);
-        origins.insert(job.id.as_str(), (job, people));
-    }
-    let mut loads = BTreeMap::new();
-    for row in &waiting {
-        if let Some(origin) = origins.get(row.job.as_str()) {
-            for id in row.field.split_whitespace() {
-                loads.insert(id, origin);
+        if targets.is_empty() {
+            continue;
+        }
+        // The existing (job, state) index skips all ordinary rows. Checkpoint
+        // only after all links on the page are durable. A replay is harmless.
+        let mut after = job.ancestry_after.unwrap_or_default();
+        loop {
+            let page: Vec<WaitingRow> = handle
+                .conn()
+                .query(
+                    "SELECT n, field FROM import_row
+                 WHERE job = type::record('import_job', $job) AND state = 'unknown'
+                   AND code = 'imports.waits_approval' AND field != NONE AND n > $after
+                 ORDER BY n LIMIT 256",
+                )
+                .bind(("job", job.id.clone()))
+                .bind(("after", after))
+                .await?
+                .take(0)?;
+            for row in &page {
+                for id in row.field.split_whitespace() {
+                    for request in targets.get(id).into_iter().flatten() {
+                        if job.includes(&request.company) {
+                            save(handle, request, &parents, Some((id, &people))).await?;
+                        }
+                    }
+                }
             }
+            let next = if page.len() == 256 { page[255].n } else { -1 };
+            handle
+                .guarded(
+                    "UPDATE type::record('import_job', $id) SET ancestry_after = $next
+                 WHERE (ancestry_after ?? 0) = $after AND cancelled = false;",
+                )
+                .bind("id", &job.id)
+                .bind("next", next)
+                .bind("after", after)
+                .run()
+                .await?;
+            if next < 0 {
+                break;
+            }
+            after = next;
         }
     }
-    for request in requests.iter().filter(|row| row.pending) {
-        let path = ancestors(&parents, &request.id, &request.company);
-        let mut people = Vec::new();
-        // An import row keeps the first request even if that request
-        // has been replaced or asked for another approval.
-        for link in path.into_iter().chain([request]) {
-            if let Some((job, origin)) = loads.get(link.id.as_str())
-                && job.includes(&request.company)
-            {
-                people.extend_from_slice(origin);
-            }
-            if !link.pending {
-                people.extend_from_slice(&link.people);
-            }
+    for request in requests.iter().filter(|r| r.pending) {
+        save(handle, request, &parents, None).await?;
+    }
+    Ok(())
+}
+
+async fn save(
+    handle: &Handle,
+    request: &Request,
+    parents: &BTreeMap<&str, &Request>,
+    load: Option<(&str, &[String])>,
+) -> Result<()> {
+    let mut people = Vec::new();
+    for link in ancestors(parents, &request.id, &request.company)
+        .into_iter()
+        .chain([request])
+    {
+        if let Some((id, origin)) = load
+            && link.id == id
+        {
+            people.extend_from_slice(origin);
         }
-        if !people.is_empty() {
-            handle.guarded(
+        if !link.pending {
+            people.extend_from_slice(&link.people);
+        }
+    }
+    if !people.is_empty() {
+        handle.guarded(
                 "UPDATE type::record('approval_request', $id) SET
                     recovered_askers = array::distinct($people).map(|$one| type::record('app_user', $one))
                  WHERE state = 'pending' AND asked_before = NONE AND recovered_askers = NONE
                     AND record::id(company ?? company:the) = $company;"
             ).bind("id",&request.id).bind("company",&request.company).bind("people",people).run().await?;
-        }
     }
     Ok(())
 }

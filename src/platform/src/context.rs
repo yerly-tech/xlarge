@@ -605,6 +605,14 @@ impl Ctx {
         askers
     }
 
+    /// Preserve known accounts even when an older setup has no requester list.
+    pub fn with_missing_history(mut self, missing: bool) -> Self {
+        if missing {
+            self.handle = self.handle.with_unknown_origin(true);
+        }
+        self
+    }
+
     /// The same context for work these people asked for, before whoever had a
     /// hand in it already.
     pub(crate) fn also_asked_by(&self, first: impl IntoIterator<Item = String>) -> Self {
@@ -639,6 +647,7 @@ impl Ctx {
         Self {
             askers: Default::default(),
             delivering: true,
+            handle: self.handle.clone().with_unknown_origin(false),
             ..self.clone()
         }
         .also_asked_by(origin)

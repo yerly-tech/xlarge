@@ -1088,6 +1088,18 @@ A subscriber sees this origin even if one of those people drains the queue.
 Draining events or passing over waiting rules adds nobody. Pressing
 `jobs.run_now` adds the caller to that run. A timer adds nobody.
 
+The waiting card names the known accounts behind the request. They cannot
+approve or reject it, including through lent authority. A direct asker
+always needs somebody else. Where the workspace has only one account that
+can sign in, that person can still decide a machine request. The inbox
+and the decision check use the same rule.
+
+Rules and script subscriptions saved before version 120 have no record
+of who requested their setup. Keep any known author and trigger accounts
+and show the missing history as unknown. An unattended timer with no
+account behind it is an automatic request. Never infer a requester from
+the queue runner, payload or current owner.
+
 Script, portal, guest and machine identities remain audit actors. Modules
 get no separate indication of a non-account asker. Only platform records
 supply these lists. The workspace-wide audit reader has the same access

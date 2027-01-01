@@ -19,6 +19,7 @@ pub struct Conn {
     // Only this call's handle carries its origin. Never set a session variable
     // on the pooled connection shared with other requests.
     pub(super) event_origin: Arc<Vec<String>>,
+    pub(crate) unknown_origin: bool,
 }
 
 /// What one call may not write, and the call, for the refusal.
@@ -33,6 +34,7 @@ impl From<Arc<Surreal<Any>>> for Conn {
             shared,
             closed: None,
             event_origin: Default::default(),
+            unknown_origin: false,
         }
     }
 }
@@ -57,6 +59,7 @@ impl Conn {
             shared,
             closed: self.closed.clone(),
             event_origin: self.event_origin.clone(),
+            unknown_origin: self.unknown_origin,
         }
     }
 
@@ -72,6 +75,7 @@ impl Conn {
             shared: self.shared.clone(),
             closed,
             event_origin: self.event_origin.clone(),
+            unknown_origin: self.unknown_origin,
         }
     }
 
@@ -88,7 +92,9 @@ impl Conn {
             Some(refusal) => self.shared.query(refusal),
             None if text.contains("$event_origin") => {
                 let query = self.shared.query(text);
-                query.bind(("event_origin", self.event_origin.as_ref().clone()))
+                query
+                    .bind(("event_origin", self.event_origin.as_ref().clone()))
+                    .bind(("event_origin_unknown", self.unknown_origin))
             }
             None => self.shared.query(text),
         }

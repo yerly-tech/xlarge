@@ -217,14 +217,23 @@ async fn first_step_by_rule(
 pub(super) async fn who_could_decide(
     handle: &Handle,
     needs: Role,
-    except: &str,
+    direct: Option<&str>,
+    prior: &[String],
     company: &str,
 ) -> Result<Vec<String>> {
     let people = identity::people_of_company(handle, company).await?;
-    Ok(identity::list_users(handle)
-        .await?
+    let users = identity::list_users(handle).await?;
+    // The company-scoped list may show only one of several accounts.
+    let solo = !prior.is_empty()
+        && handle
+            .conn()
+            .query("RETURN fn::sole_account()")
+            .await?
+            .take::<Option<bool>>(0)?
+            == Some(true);
+    Ok(users
         .into_iter()
-        .filter(|user| user.id != except)
+        .filter(|user| Some(user.id.as_str()) != direct && (solo || !prior.contains(&user.id)))
         .filter(|user| people.as_ref().is_none_or(|ids| ids.contains(&user.id)))
         .filter(|user| user.state().is_ok_and(|state| state.may_sign_in()))
         .filter(|user| user.role().is_ok_and(|role| role.stands_for(needs)))

@@ -130,9 +130,15 @@ pub(super) async fn checked(
 
     for (position, needs) in policy.steps.iter().enumerate() {
         let needs: Role = needs.parse()?;
-        if who_could_decide(handle, needs, asker, &company)
-            .await?
-            .is_empty()
+        if who_could_decide(
+            handle,
+            needs,
+            (!ctx.on_delivery()).then_some(asker.as_str()),
+            ctx.askers(),
+            &company,
+        )
+        .await?
+        .is_empty()
         {
             return Err(AppError::forbidden("approvals.nobody_could_decide_this")
                 .with("subject", asking.subject)
@@ -169,6 +175,7 @@ pub(super) async fn checked(
         "steps": steps,
         "asked_before": ctx.askers(),
         "on_delivery": ctx.on_delivery(),
+        "unknown_origin": handle.conn().unknown_origin,
     });
     Ok((id, row))
 }
@@ -250,6 +257,7 @@ pub struct ApprovedWrite {
     /// Everybody who had a hand in asking for it, the first to ask first and
     /// the request's own asker last.
     pub asked_by: Vec<String>,
+    pub(crate) unknown_origin: bool,
 }
 
 /// Everybody who asked for a request, as ids: whoever asked for what it came
@@ -271,7 +279,7 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT subject, action, input, reviewed, {ASKED_BY},
+            "SELECT subject, action, input, reviewed, unknown_origin, {ASKED_BY},
                     record::id(company ?? company:the) AS company
              FROM type::record('approval_request', $request)
              WHERE state = 'approved' AND ran = NONE
@@ -293,6 +301,7 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
             input: row["input"].clone(),
             reviewed: row["reviewed"].as_str().map(str::to_string),
             asked_by: ids_in(&row["asked_by"]),
+            unknown_origin: row["unknown_origin"] == true,
         })
     }))
 }
@@ -357,7 +366,7 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
                  subject = $old.subject, about = $old.about, transition = $old.transition,
                  amount = $old.amount, requested_by = $old.requested_by,
                  company = $old.company, action = $old.action, input = $old.input,
-                 reviewed = $old.reviewed, on_delivery = $old.on_delivery,
+                 reviewed = $old.reviewed, on_delivery = $old.on_delivery, unknown_origin = $old.unknown_origin,
                  asked_before = $people.map(|$one| type::record('app_user', $one));
              FOR $at IN $steps {
                  CREATE type::record('approval_step', $at.id) SET

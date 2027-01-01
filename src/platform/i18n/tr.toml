@@ -125,6 +125,8 @@
 "approvals.not_decided" = "Karar kaydedilirken bizim tarafımızda bir sorun oldu. Hiçbir şey değişmedi."
 "approvals.nothing_to_run" = "Bizim tarafımızda bir sorun: bu talep, ürünün nasıl yapacağını bilmediği bir işi adlandırıyor."
 "approvals.unknown_decision" = "Bizim tarafımızda bir sorun: ne onaylama ne reddetme olan bir karar."
+"approvals.automatic" = "Otomatik istek"
+"approvals.unknown_origin" = "İlk isteği kimin yaptığı bilinmiyor"
 "approvals.asker_cannot_decide" = "Bunu siz talep ettiniz, kararı başka biri verir: {role} ya da daha üst roldeki biri."
 "approvals.a_person_decides" = "Onay bir kişinin kendi oturumunda verdiği karardır. Bir ajan ya da zamanlanmış iş, kimin adına çalışırsa çalışsın, bu kararı veremez."
 "approvals.effect_not_for_this_subject" = "Bu talep, bu işin gerektirdiğinden farklı bir onay türüyle açılmış; onaylamak işi çalıştıramaz. Talebi olduğu şey olarak yeniden açın."

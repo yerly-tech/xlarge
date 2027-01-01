@@ -6,6 +6,11 @@ impl Handle {
         self
     }
 
+    pub(crate) fn with_unknown_origin(mut self, unknown: bool) -> Self {
+        self.conn.unknown_origin = unknown;
+        self
+    }
+
     pub fn database(&self) -> &str {
         &self.database
     }

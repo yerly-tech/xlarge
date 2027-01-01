@@ -128,6 +128,8 @@
 "approvals.not_decided" = "Beim Erfassen der Entscheidung ist bei uns etwas schiefgelaufen. Es wurde nichts geändert."
 "approvals.nothing_to_run" = "Bei uns ist etwas schiefgelaufen: Diese Anfrage nennt eine Arbeit, die kein Teil dieses Produkts ausführen kann."
 "approvals.unknown_decision" = "Bei uns ist etwas schiefgelaufen: eine Entscheidung, die weder Freigabe noch Ablehnung ist."
+"approvals.automatic" = "Automatische Anfrage"
+"approvals.unknown_origin" = "Ursprünglicher Antragsteller unbekannt"
 "approvals.asker_cannot_decide" = "Sie haben dies angefragt, daher entscheidet jemand anderes darüber: eine Person mit der Rolle {role} oder höher."
 "approvals.a_person_decides" = "Eine Freigabe ist die Entscheidung einer Person, getroffen in ihrer eigenen Sitzung. Ein Agent oder eine geplante Aufgabe kann sie nicht treffen, für wen auch immer er handelt."
 "approvals.effect_not_for_this_subject" = "Diese Anfrage wurde unter einer anderen Art von Freigabe gestellt als der, die diese Arbeit braucht, daher kann ihre Freigabe sie nicht ausführen. Stellen Sie sie erneut als das, was sie ist."

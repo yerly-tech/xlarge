@@ -807,6 +807,7 @@ DEFINE FIELD OVERWRITE updated_by ON branding TYPE option<string>;
 -- infrastructure table belongs with the other infrastructure tables, made by the
 -- migration, before anything can write to it.
 DEFINE TABLE OVERWRITE _outbox SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE unknown_origin ON _outbox TYPE option<bool> READONLY;
 
 -- `<module>.<what_happened>`, in the past tense: `stock.received`.
 DEFINE FIELD OVERWRITE name ON _outbox TYPE string ASSERT string::len($value) > 0;
@@ -1077,6 +1078,7 @@ DEFINE EVENT OVERWRITE approval_policy_version_moves ON TABLE approval_policy
 
 -- One thing waiting to be decided.
 DEFINE TABLE OVERWRITE approval_request SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE unknown_origin ON approval_request TYPE option<bool> READONLY;
 
 DEFINE FIELD OVERWRITE subject ON approval_request TYPE string
     ASSERT string::len($value) > 0;
@@ -1092,8 +1094,8 @@ DEFINE FIELD OVERWRITE amount ON approval_request TYPE option<decimal>;
 -- through.
 DEFINE FIELD OVERWRITE requested_by ON approval_request TYPE record<app_user>;
 -- Version 119: who asked for the write this request came out of, the first to
--- ask first, as deep as it goes. NONE where nobody but its own asker had a hand
--- in it, and on every request from before.
+-- ask first, as deep as it goes. Since 122 an empty list is explicit.
+-- NONE is an older request which may need link recovery.
 -- Version 121. A pass retains its authority. Its caller is not an additional asker.
 DEFINE FIELD OVERWRITE on_delivery ON approval_request TYPE option<bool> READONLY;
 -- Version 120 adds missing legacy links without unlocking the original list.
@@ -1235,6 +1237,23 @@ DEFINE FUNCTION OVERWRITE fn::in_company($person: record<app_user>, $company: re
       ELSE { array::len((SELECT VALUE id FROM company)) <= 1 };
 };
 
+DEFINE FUNCTION OVERWRITE fn::sole_account() -> bool {
+    RETURN count(SELECT id FROM app_user WHERE state IN ['active', 'invited'] LIMIT 2) = 1;
+};
+
+-- A queue runner supplies authority, not a request. In a workspace with
+-- just one account a machine request remains decidable. Direct requests
+-- still need a different person.
+DEFINE FUNCTION OVERWRITE fn::excluded_askers($r: record<approval_request>) -> array {
+    LET $direct = IF $r.on_delivery = true THEN [] ELSE [$r.requested_by] END;
+    LET $prior = $r.asked_before ?? $r.recovered_askers ?? [];
+    IF array::len($prior) = 0 { RETURN $direct };
+    IF fn::sole_account() {
+        RETURN $direct
+    };
+    RETURN array::concat($prior, $direct);
+};
+
 -- The rule the previous system kept in one `if`, kept here instead.
 --
 -- An event rather than an `ASSERT`, for two reasons. An `ASSERT` sees only
@@ -1247,7 +1266,8 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
     THEN {
         -- Segregation of duties (docs/invariants.md 128). The asker cannot be
         -- the decider, whatever their role would otherwise allow.
-        IF $after.decided_by = $after.request.requested_by {
+        LET $excluded = fn::excluded_askers($after.request);
+        IF $after.decided_by IN $excluded {
             THROW '{"code":"approvals.asker_cannot_decide","field":"decidedBy","params":{"role":"'
                 + 'identity.role.' + $after.needs_role + '"}}'
         };
@@ -1274,7 +1294,7 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
             IF fn::role_rank($decider.role) >= fn::role_rank($after.needs_role) {
                 THROW '{"code":"approvals.no_lent_authority_needed","field":"onBehalfOf"}'
             };
-            IF $after.on_behalf_of = $after.request.requested_by {
+            IF $after.on_behalf_of IN $excluded {
                 THROW '{"code":"approvals.asker_cannot_decide","field":"onBehalfOf","params":{"role":"'
                     + 'identity.role.' + $after.needs_role + '"}}'
             };
@@ -1380,6 +1400,7 @@ DEFINE TABLE OVERWRITE import_claim SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE at ON import_claim TYPE datetime DEFAULT time::now();
 
 DEFINE TABLE OVERWRITE import_job SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE unknown_origin ON import_job TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE action ON import_job TYPE string READONLY
     ASSERT string::len($value) > 0;
 -- The file, until the job has nothing left to send or is given up; then NONE,
@@ -1408,6 +1429,8 @@ DEFINE FIELD OVERWRITE claim ON import_job TYPE option<string>;
 -- Version 119: who asked for the start, when it waited for a yes and so ran
 -- as somebody else. They asked for every row of the job.
 -- Version 121. A pass retains its authority. Its caller is not an additional asker.
+-- Last legacy row checked. A negative cursor means the job is complete.
+DEFINE FIELD OVERWRITE ancestry_after ON import_job TYPE option<int>;
 DEFINE FIELD OVERWRITE on_delivery ON import_job TYPE option<bool> READONLY;
 -- Version 120 adds missing legacy links without unlocking the original list.
 DEFINE FIELD OVERWRITE recovered_askers ON import_job TYPE option<array<record<app_user>>>
@@ -2972,6 +2995,7 @@ DEFINE INDEX OVERWRITE automation_run_once ON automation_run FIELDS rule, event_
 -- The next pass of `automation.due` runs them. The record is JSON, bounded,
 -- and the row is deleted once that pass has considered it.
 DEFINE TABLE OVERWRITE automation_wait SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE unknown_origin ON automation_wait TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE model ON automation_wait TYPE string
     ASSERT $value = /^[a-z][a-z0-9_]{0,40}$/;
 DEFINE FIELD OVERWRITE record_id ON automation_wait TYPE string

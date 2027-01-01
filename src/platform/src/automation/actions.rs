@@ -107,7 +107,6 @@ pub(super) async fn add_activity(
     registry: &Registry,
     ctx: &Ctx,
     rule: &RuleRow,
-    id: &str,
     action: &ActionRow,
 ) -> Result<()> {
     let summary = action
@@ -133,7 +132,6 @@ pub(super) async fn add_activity(
     )
     .await?;
     let after = serde_json::to_value(&made).map_err(|_| AppError::internal("action.bad_output"))?;
-    let _ = id;
     Box::pin(after_write(
         registry, ctx, "activity", &made.id, None, &after,
     ))

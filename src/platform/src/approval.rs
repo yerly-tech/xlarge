@@ -73,11 +73,9 @@ const WRITE_REQUESTS: &str = "
             company = type::record('company', $ask.company),
             action = $ask.action, input = $ask.input,
             reviewed = $ask.reviewed ?? NONE,
-            on_delivery = $ask.on_delivery ?? NONE,
-            -- Who asked for the write this request came out of. NONE for a
-            -- request nobody else had a hand in.
-            asked_before = IF array::len($ask.asked_before) = 0 THEN NONE
-                           ELSE $ask.asked_before.map(|$one| type::record('app_user', $one)) END;
+            on_delivery = $ask.on_delivery ?? NONE, unknown_origin = $ask.unknown_origin ?? NONE,
+            -- An explicit empty list needs no legacy link recovery.
+            asked_before = $ask.asked_before.map(|$one| type::record('app_user', $one));
         FOR $at IN $ask.steps {
             -- The id is the server's, and sortable (ADR 0007): lexicographic
             -- order is creation order. The inbox pages by it, so what has
@@ -221,6 +219,7 @@ pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> R
     let mut prepared =
         if decision == "approved" && gated_write(&asked.subject) != Some(&asked.action) {
             ctx.also_asked_by(asked.askers.iter().cloned())
+                .with_missing_history(asked.unknown_origin)
         } else {
             ctx.clone()
         };

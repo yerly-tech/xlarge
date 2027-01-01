@@ -575,12 +575,22 @@ async fn an_effect_is_told_everybody_who_asked() -> Result<()> {
         [vec!["second"], vec!["third", "manager", "second"]]
     );
 
-    // The first asker says the last yes: it runs as them, and they are not
-    // somebody else who asked.
+    // The first asker cannot give the last yes, even by step id.
     call(&world, &manager, "things.adjust", json!({ "code": "back" })).await?;
     yes(&world, "second").await?;
-    yes(&world, "manager").await?;
-    assert_eq!(made(&world, "back").await?, ["manager", "second"]);
+    let third = world.as_("third").await?;
+    let inbox = call(&world, &third, "approvals.inbox", json!({})).await?;
+    let denied = call(
+        &world,
+        &manager,
+        "approvals.decide",
+        json!({"step":inbox["rows"][0]["id"],"decision":"approved"}),
+    )
+    .await
+    .expect_err("first asker");
+    assert_eq!(denied.code, "approvals.asker_cannot_decide");
+    yes_as(&world, &third).await?;
+    assert_eq!(made(&world, "back").await?, ["third", "manager", "second"]);
     Ok(())
 }
 
@@ -1184,7 +1194,7 @@ async fn interrupted_upgrade_recovers_request_and_job_parents() -> Result<()> {
     query(&world,"DEFINE FIELD OVERWRITE asked_before ON approval_request TYPE option<array<record<app_user>>>;
         DEFINE FIELD OVERWRITE asked_before ON import_job TYPE option<array<record<app_user>>>;
         UPDATE approval_request SET asked_before = NONE WHERE state = 'pending';
-        UPDATE import_job SET asked_before = NONE;
+        UPDATE import_job SET asked_before = NONE, ancestry_after = NONE;
         REMOVE FIELD asked_before ON approval_request; REMOVE FIELD asked_before ON import_job;
         UPDATE _schema_version:identity SET version = 118, fingerprint = NONE, backfill = NONE;").await?;
     // Stop after definitions, before the data pass.
@@ -1289,6 +1299,7 @@ async fn upgrade_follows_a_replaced_import_row_request() -> Result<()> {
         &world,
         "UPDATE approval_request SET asked_before = NONE WHERE state = 'pending';
         REMOVE FIELD asked_before ON approval_request;
+        UPDATE import_job SET ancestry_after = NONE;
         UPDATE _schema_version:identity SET version = 118, fingerprint = NONE, backfill = NONE;",
     )
     .await?;
@@ -1390,7 +1401,7 @@ async fn a_timer_has_no_requester_and_a_legacy_rule_has_missing_history() -> Res
         "actions":[{"kind":"write","field":"note","value":"set"}]}),
     )
     .await?;
-    query(&world, "DEFINE FIELD OVERWRITE asked_before ON automation_rule TYPE option<array<string>>; UPDATE automation_rule SET asked_before = NONE").await?;
+    query(&world, "DEFINE FIELD OVERWRITE asked_before ON automation_rule TYPE option<array<string>>; UPDATE automation_rule SET asked_before = NONE, version += 1").await?;
     call(
         &world,
         &world.as_("manager").await?,
@@ -1505,5 +1516,47 @@ async fn an_event_published_during_delivery_keeps_the_first_person() -> Result<(
     assert_eq!(inbox["rows"][0]["requestedBy"], manager.principal().email);
     yes(&world, "second").await?;
     assert_eq!(made(&world, "next").await?, ["second", "manager"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stopped_import_upgrade_resumes_after_the_last_complete_page() -> Result<()> {
+    let world = gated(&[]).await?;
+    let job = started(&world, "manager", &["one"], None).await?;
+    let request = adjusts(world.as_("second").await?, thing("last")).await?;
+    // The legacy row still points at the pending request. Interrupt the
+    // last page, after the first 256 rows have been committed.
+    world.handle.conn().query(
+        "DEFINE FIELD OVERWRITE asked_before ON approval_request TYPE option<array<record<app_user>>>;
+         UPDATE approval_request SET asked_before = NONE;
+         UPDATE import_job SET ancestry_after = NONE;
+         UPDATE _schema_version:identity SET upgrade_done = NONE;
+         DEFINE EVENT stop_recovery ON approval_request WHEN $after.recovered_askers != NONE
+             THEN { THROW 'interrupted' };
+         OPTION IMPORT;
+         FOR $n IN 3..260 {
+             CREATE type::record('import_row', [$job, $n]) SET
+                 job = type::record('import_job', $job), n = $n, state = 'unknown',
+                 code = 'imports.waits_approval',
+                 field = IF $n = 259 THEN $request ELSE 'old' END RETURN NONE;
+         }"
+    ).bind(("job",job)).bind(("request",request["request"].clone())).await?.check()?;
+    let _interruption = identity::migrate(&world.handle)
+        .await
+        .expect_err("interrupted");
+    assert_eq!(
+        read(&world, "SELECT VALUE ancestry_after FROM import_job").await?,
+        [json!(258)]
+    );
+    query(&world, "REMOVE EVENT stop_recovery ON approval_request").await?;
+    for _ in 0..2 {
+        identity::migrate(&world.handle).await?;
+    }
+    assert_eq!(
+        read(&world, "SELECT VALUE ancestry_after FROM import_job").await?,
+        [json!(-1)]
+    );
+    yes(&world, "third").await?;
+    assert_eq!(made(&world, "last").await?, ["third", "manager", "second"]);
     Ok(())
 }

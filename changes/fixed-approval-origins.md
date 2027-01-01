@@ -1,0 +1,1 @@
+- Approval cards name the people who set the work in motion, including through rules and subscriptions. These people cannot decide the request or lend their authority for it. A sole user can still decide machine requests. Cards distinguish automatic work from missing setup history. Upgrades recover older import links in batches.

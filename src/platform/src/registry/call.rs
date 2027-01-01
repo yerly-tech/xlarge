@@ -539,7 +539,9 @@ impl Registry {
         let Some(write) = crate::approval::approved_write(ctx.handle(), &request).await? else {
             return Ok(decided);
         };
-        let ctx = &ctx.also_asked_by(write.asked_by);
+        let ctx = &ctx
+            .also_asked_by(write.asked_by)
+            .with_missing_history(write.unknown_origin);
         let run = Box::pin(self.call_once(ctx, &write.action, write.input, Some(&write.company)));
         // Asked from an assistant's card: held to what that card showed, now
         // that somebody has decided on it.

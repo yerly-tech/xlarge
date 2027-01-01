@@ -24,6 +24,8 @@ pub struct Waiting {
     // For the deciding call alone. Never part of a waiting card or audit before-image.
     #[serde(skip)]
     pub(crate) askers: Vec<String>,
+    #[serde(skip)]
+    pub(crate) unknown_origin: bool,
     /// The company the request belongs to.
     pub company: String,
 }
@@ -45,6 +47,7 @@ pub async fn waiting_on(handle: &Handle, step: &str) -> Result<Waiting> {
                         IF request.on_delivery = true THEN [] ELSE [request.requested_by] END)
                         .map(|$one| record::id($one))
                     ELSE [] END AS askers,
+                    request.unknown_origin ?? false AS unknown_origin,
                     record::id(request.company ?? type::record('company', 'the')) AS company
              FROM type::record('approval_step', $step)",
         )
@@ -79,6 +82,12 @@ pub struct Pending {
     pub needs_role: String,
     /// Who asked, so that a person can see at a glance why this is theirs.
     pub requested_by: String,
+    #[serde(skip)]
+    prior: Vec<String>,
+    #[serde(skip)]
+    on_delivery: bool,
+    #[serde(skip)]
+    unknown_origin: bool,
     pub requested_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -92,7 +101,10 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      request.about AS about,
      request.amount AS amount,
      needs_role,
-     fn::named(request.requested_by) AS requested_by,
+     fn::named(request.requested_by) ?? 'identity.state.deleted' AS requested_by,
+     (request.asked_before ?? request.recovered_askers ?? []).map(|$one| fn::named($one) ?? 'identity.state.deleted') AS prior,
+     request.on_delivery ?? false AS on_delivery,
+     request.unknown_origin ?? false AS unknown_origin,
      request.created_at AS requested_at";
 
 /// What `WAITING` compares a request's company with: whether the caller sees
@@ -160,20 +172,20 @@ pub(super) fn of_their_companies(handle: &Handle, asked: &Waiting) -> bool {
 /// keeps it from being per row.
 const WAITING: &str = "decision = NONE
      AND request.state = 'pending'
-     AND request.requested_by != type::record('app_user', $person)
+     AND type::record('app_user', $person) NOT IN fn::excluded_askers(request)
      AND ($every = true
           OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
               AND (string::starts_with(request.subject, 'action:') = false
                    OR record::id(request.company ?? type::record('company', 'the')) = $here)))
      AND (fn::role_rank(needs_role)
               <= fn::role_rank((SELECT * FROM type::record('app_user', $person))[0].role)
-          OR { LET $requested_by = $this.request.requested_by;
+          OR { LET $excluded = fn::excluded_askers($this.request);
                LET $needs_role = $this.needs_role;
                LET $company = $this.request.company ?? type::record('company', 'the');
                (SELECT VALUE id FROM approval_delegation
                 WHERE delegate = type::record('app_user', $person) AND ended_at = NONE
                       AND starts_at <= time::now() AND ends_at > time::now()
-                      AND lender != $requested_by
+                      AND lender NOT IN $excluded
                       AND lender.state NOT IN ['disabled', 'deleted']
                       AND fn::in_company(lender, $company)
                       AND fn::role_rank(lender.role) >= fn::role_rank($needs_role))[0] != NONE })
@@ -330,7 +342,7 @@ pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_js
     let rows: Vec<Pending> = handle.conn().query(format!(
         "SELECT {PENDING_FIELDS}, position FROM approval_step
          WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
-         AND (({WAITING}) OR (request.requested_by = type::record('app_user', $person)
+         AND (({WAITING}) OR (request.on_delivery != true AND request.requested_by = type::record('app_user', $person)
             AND ($every OR record::id(request.company ?? type::record('company', 'the')) IN $mine)
             AND decision = NONE AND request.state = 'pending'))
          ORDER BY position LIMIT 1"
@@ -371,10 +383,30 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
     let mut answer =
         serde_json::to_value(row).map_err(|_| AppError::internal("action.bad_output"))?;
     let words = words(ctx, row).await.unwrap_or_default();
+    let say = |key| crate::i18n::say(ctx.language(), key, &[]);
+    let mut people = Vec::new();
+    let direct = (!row.on_delivery).then_some(&row.requested_by);
+    for name in row.prior.iter().chain(direct) {
+        let name = match name.as_str() {
+            "identity.the_machine" | "identity.a_script" => continue,
+            key if key.starts_with("identity.") && !key.contains('@') => say(key),
+            _ => name.clone(),
+        };
+        if !people.contains(&name) {
+            people.push(name);
+        }
+    }
+    if row.unknown_origin {
+        people.push(say("approvals.unknown_origin"));
+    } else if people.is_empty() {
+        people.push(say("approvals.automatic"));
+    }
+    let requested = people.join(", ");
+    answer["requestedBy"] = requested.clone().into();
     answer["label"] = if words.is_empty() {
-        row.requested_by.clone()
+        requested
     } else {
-        format!("{words} · {}", row.requested_by)
+        format!("{words} · {requested}")
     }
     .into();
     Ok(answer)

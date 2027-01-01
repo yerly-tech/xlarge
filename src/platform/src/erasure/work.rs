@@ -140,7 +140,7 @@ impl Catalog {
     CREATE type::record('_outbox', rand::ulid()) SET
         name = '{DONE}', payload = {{ entry: $entry{marker} }}, at = time::now(),
         attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
-        asked_by = $event_origin, script_depth = $script_depth;
+        asked_by = $event_origin, unknown_origin = $event_origin_unknown, script_depth = $script_depth;
 ",
             erase = self.erase_one()
         )

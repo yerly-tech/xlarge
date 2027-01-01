@@ -15,7 +15,8 @@ Manche Arbeit wartet auf das Ja eines anderen: ein Auftrag über einem Betrag, e
 4. Gehen Sie in Urlaub? Unter **Vertretungen** überträgt **Meine Freigabebefugnis übertragen** Ihre Befugnis für gewählte Tage; **Jetzt beenden** beendet sie früher.
 
 ## Gut zu wissen
-- Wer etwas angefragt hat, kann die eigene Anfrage nie freigeben.
+- Über Ihre eigene Anfrage können Sie nicht entscheiden. Löst Ihre Aktion eine Anfrage aus, steht Ihr Name auf der Karte und jemand anderes entscheidet. Können nur Sie sich im Arbeitsbereich anmelden, dürfen Sie weiterhin über Anfragen des Systems entscheiden.
+- Ein Auftrag, den niemand angestoßen hat, erscheint als „Automatische Anfrage“. Bei Regeln und Skriptabonnements aus der Zeit vor dem Update ist unbekannt, wer sie angefordert hat.
 - Ab welchem Betrag eine Freigabe nötig ist, legt der Inhaber unter **Freigabestufen** fest. Eine Stufe kann auch jede Schreibaktion des Builds als Gegenstand nennen und ihren ersten Schritt aus einer **Regeltabelle** lesen.
 - Jede Freigabe und Ablehnung bleibt mit der entscheidenden Person im Prüfprotokoll.
 - Auch eine Lagerausgabe kann auf ein Ja warten: Geben Sie unter **Freigabestufen** der **Lagerausgabe** eine Stufe ab der Menge, die eines braucht. Darunter und ohne Stufe geht die Ware sofort hinaus.

@@ -159,7 +159,7 @@ struct Saved {
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 struct RuleRow {
     id: String,
-    asked_before: Vec<String>,
+    asked_before: Option<Vec<String>>,
     owner: String,
     model: String,
     trigger: String,

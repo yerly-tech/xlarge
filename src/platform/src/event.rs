@@ -110,6 +110,8 @@ pub struct Event {
     pub script_depth: i64,
     #[serde(skip)]
     asked_by: Option<Vec<String>>,
+    #[serde(skip)]
+    unknown_origin: Option<bool>,
 }
 
 /// What a module runs when something it cares about has happened.
@@ -168,7 +170,7 @@ pub fn statement() -> &'static str {
     "CREATE type::record('_outbox', rand::ulid()) SET
          name = $event_name, payload = $event_payload, at = time::now(),
          attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
-         asked_by = $event_origin, script_depth = $script_depth"
+         asked_by = $event_origin, unknown_origin = $event_origin_unknown, script_depth = $script_depth"
 }
 
 /// Say that something happened.
@@ -185,7 +187,7 @@ pub async fn publish(handle: &Handle, name: &str, payload: serde_json::Value) ->
             "CREATE type::record('_outbox', $id) SET
                  name = $name, payload = $payload, at = time::now(),
                  attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
-                 asked_by = $event_origin, script_depth = $script_depth",
+                 asked_by = $event_origin, unknown_origin = $event_origin_unknown, script_depth = $script_depth",
         )
         .bind(("id", id.clone()))
         .bind(("name", name.to_string()))
@@ -229,7 +231,7 @@ pub async fn pending(handle: &Handle) -> Result<Vec<Event>> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, name, payload, at, attempts, delivered, delivered_at, last_error, asked_by, script_depth ?? 0 AS script_depth
+            "SELECT record::id(id) AS id, name, payload, at, attempts, delivered, delivered_at, last_error, asked_by, unknown_origin, script_depth ?? 0 AS script_depth
              FROM {OUTBOX}
              WHERE delivered_at IS NONE AND attempts < {ATTEMPTS}
                    AND (claimed_until IS NONE OR claimed_until < time::now())
@@ -266,7 +268,7 @@ async fn claim(handle: &Handle, runner: &str) -> Result<Vec<Event>> {
                  SET claimed_by = $runner, claimed_until = time::now() + {LEASE_MINUTES}m
                  WHERE claimed_until IS NONE OR claimed_until < time::now()
                  RETURN record::id(id) AS id, name, payload, at, attempts, delivered,
-                        delivered_at, last_error, asked_by, script_depth ?? 0 AS script_depth"
+                        delivered_at, last_error, asked_by, unknown_origin, script_depth ?? 0 AS script_depth"
         ))
         .bind(("ids", ids))
         .bind(("runner", runner.to_string()))
@@ -394,6 +396,7 @@ pub async fn drain(
             // what the pass that delivers the event waits for.
             let ctx_for_run = ctx
                 .for_delivery(event.asked_by.clone().unwrap_or_default())
+                .with_missing_history(event.unknown_origin.unwrap_or(event.asked_by.is_none()))
                 .for_action(def.name);
             let event_for_run = event.clone();
             let handler = def.handler;
@@ -519,7 +522,7 @@ pub async fn set_aside(handle: &Handle) -> Result<Vec<Event>> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, name, payload, at, attempts, delivered, delivered_at, last_error, asked_by, script_depth ?? 0 AS script_depth
+            "SELECT record::id(id) AS id, name, payload, at, attempts, delivered, delivered_at, last_error, asked_by, unknown_origin, script_depth ?? 0 AS script_depth
              FROM {OUTBOX}
              WHERE delivered_at IS NONE AND attempts >= {ATTEMPTS}
              ORDER BY at ASC"

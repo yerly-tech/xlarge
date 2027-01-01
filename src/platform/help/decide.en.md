@@ -15,7 +15,8 @@ Some work waits for somebody else's yes: an order above an amount, a stocktake d
 4. Going on leave? On **Delegations**, **Lend my approval authority** gives your authority to somebody else for chosen days; **End now** ends it early.
 
 ## Good to know
-- The person who asked can never approve their own request.
+- You cannot decide your own request. If your action triggers an approval, the card names you and someone else decides. If only you can sign in to the workspace, you can still decide requests made by the system.
+- A job that nobody started appears as “Automatic request”. For rules and script subscriptions saved before the upgrade, the original requester is unknown.
 - From which amount a yes is needed is set by the owner on **Approval tiers**. A tier may also name any write of the build as its subject, and take its first step from a **rule table**.
 - Every approval and rejection stays in the audit log with who decided it.
 - Stock given out can wait for a yes too: on **Approval tiers**, give **Stock given out** a tier from the quantity that needs one. Below it, and with no tier, stock goes out at once.
