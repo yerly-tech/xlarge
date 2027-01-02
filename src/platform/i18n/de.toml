@@ -113,7 +113,7 @@
 "field.required" = "Dieses Feld darf nicht leer bleiben."
 "field.not_an_email" = "Das sieht nicht wie eine E-Mail-Adresse aus; sie wird so geschrieben: name@example.com."
 "approvals.nobody_has_said_who_decides" = "Dies braucht eine Freigabe, und niemand hat festgelegt, wer sie erteilt. Wer den Arbeitsbereich verwaltet, richtet das einmalig ein."
-"approvals.nobody_could_decide_this" = "Niemand sonst in diesem Arbeitsbereich hat die Rolle {role}, daher kann niemand dies freigeben. Bitten Sie jemanden, diese Rolle zu erhalten, oder bitten Sie ihn, die Anfrage zu stellen."
+"approvals.nobody_could_decide_this" = "Niemand sonst in diesem Arbeitsbereich hat die Rolle {role}, daher kann niemand dies freigeben. Bitten Sie jemanden, diese Rolle zu erhalten, oder bitten Sie ihn, die Anfrage zu stellen. Eine eingeladene Person zählt erst, nachdem sie sich angemeldet hat."
 "approvals.not_asked" = "Beim Anfordern der Freigabe ist bei uns etwas schiefgelaufen."
 "approvals.not_senior_enough" = "Dieser Schritt verlangt jemanden in einer höheren Position als Ihrer."
 "approvals.not_taken_back" = "Dieser Vorgang wurde nicht zurückgenommen, der Antrag bleibt offen."

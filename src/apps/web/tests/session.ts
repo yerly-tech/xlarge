@@ -188,6 +188,25 @@ export function unique(): string {
   return `${Date.now()}${test.info().workerIndex}`;
 }
 
+/** A second manager who has signed in, so that somebody can decide what this
+ *  walk asks for: one person never decides their own request, and an invited
+ *  person does not count until they have signed in. */
+export async function managerWhoSignedIn(page: Page, token: string, name: string): Promise<void> {
+  const email = `${name.toLowerCase()}-${unique()}@example.com`;
+  const password = "a long enough password for anyone";
+  for (const [bearer, action, context] of [
+    [token, "identity.invite", { email, name, role: "manager" }],
+    [token, "identity.set_password", { email, password }],
+    ["", "auth.sign_in", { email, password }],
+  ] as const) {
+    const answer = await page.request.post("/api/v1/action", {
+      headers: { authorization: `Bearer ${bearer}` },
+      data: { surfaceId: "", action, context },
+    });
+    expect(answer.ok(), `${action}: ${await answer.text()}`).toBeTruthy();
+  }
+}
+
 /** Skip the short tour when it is on screen (spec 153). */
 export async function skipTour(page: Page, text: (code: string) => string): Promise<void> {
   const tour = page.getByRole("dialog", { name: text("shell.tour.title") });

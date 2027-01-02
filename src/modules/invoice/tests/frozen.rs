@@ -377,7 +377,7 @@ async fn an_issued_invoice_keeps_its_amounts_when_the_product_changes() -> Resul
 async fn an_invoice_issued_before_the_new_rules_keeps_its_file() -> Result<()> {
     let world = ready().await?;
     let sold = issue(&world, &draft(&world, &[(None, "2", "10", "KDV20")]).await?).await?;
-    assert_eq!(sold.row.file_rules.as_deref(), Some("2026-12"));
+    assert_eq!(sold.row.file_rules.as_deref(), Some("2027-01"));
     let seller = identity::get(&world.handle).await?;
     let now = ubl::document(&sold, &seller);
     assert!(

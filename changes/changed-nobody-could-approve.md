@@ -1,0 +1,1 @@
+- When a request is refused because nobody else could approve it, the message now says that an invited person counts only after they have signed in.

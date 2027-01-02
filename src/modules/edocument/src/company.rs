@@ -78,7 +78,7 @@ fn country_code(code: &str) -> &str {
 }
 
 /// A number as both sides are compared: capitals and digits, nothing between.
-fn plain(number: &str) -> String {
+pub(crate) fn plain(number: &str) -> String {
     number
         .chars()
         .filter(|c| c.is_alphanumeric())

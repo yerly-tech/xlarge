@@ -168,6 +168,11 @@ const EXCEPTIONS: &[Exception] = &[
     },
     Exception {
         file: "edocument/src/network.rs",
+        item: "kept_by_number",
+        reason: "received_draft asks it in the one company receive_from read off the file, before its insert there; receive_from answers only the asker's companies' rows",
+    },
+    Exception {
+        file: "edocument/src/network.rs",
         item: "follow_draft",
         reason: "confirm read the draft and its supplier invoice in the asker's companies; the document moves with the draft",
     },

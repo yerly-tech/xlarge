@@ -3,8 +3,8 @@ use rust_decimal::Decimal;
 use crate::model::{Identity, Invoice, Line};
 
 use super::shared::{
-    buyer_reference, category, country_code, esc, money, price, price_of, shares, type_code,
-    unit_code, vat_id,
+    buyer_reference, category, country_code, esc, money, price_of, shares, type_code, unit_code,
+    vat_id,
 };
 use super::{
     BILLING_PROFILE, FileExtras, PEPPOL_CUSTOMIZATION, PartyAddress, XRECHNUNG_CUSTOMIZATION,
@@ -101,7 +101,7 @@ pub(super) fn ubl(
     x.push_str(&amount("PayableAmount", payable, currency));
     x.push_str("</cac:LegalMonetaryTotal>");
     for line in &invoice.lines {
-        x.push_str(&ubl_line(line, currency, invoice.row.places));
+        x.push_str(&ubl_line(line, currency, invoice));
     }
     if !invoice.row.rounding.is_zero() {
         x.push_str(&ubl_rounding(invoice.row.rounding, currency));
@@ -179,7 +179,7 @@ fn ubl_tax(invoice: &Invoice, currency: &str) -> String {
     x
 }
 
-fn ubl_line(line: &Line, currency: &str, places: i64) -> String {
+fn ubl_line(line: &Line, currency: &str, invoice: &Invoice) -> String {
     let row = &line.row;
     let mut x = String::from("<cac:InvoiceLine>");
     x.push_str(&format!("<cbc:ID>{}</cbc:ID>", row.position));
@@ -199,7 +199,7 @@ fn ubl_line(line: &Line, currency: &str, places: i64) -> String {
     x.push_str(&format!(
         r#"<cbc:PriceAmount currencyID="{}">{}</cbc:PriceAmount>"#,
         esc(currency),
-        price(price_of(line), places)
+        price_of(line, invoice)
     ));
     x.push_str("</cac:Price></cac:InvoiceLine>");
     x

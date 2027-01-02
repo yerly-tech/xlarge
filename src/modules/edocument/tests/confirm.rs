@@ -446,3 +446,72 @@ async fn incoming_amounts_keep_the_file_currency_through_confirmation() -> Resul
     }
     Ok(())
 }
+
+/// The one supplier's bill of this workspace: its net, its VAT, its currency.
+async fn the_bill(world: &World) -> Result<(Decimal, Decimal, String)> {
+    let bills: Vec<serde_json::Value> = world
+        .handle
+        .conn()
+        .query("SELECT <string> net AS net, <string> vat AS vat, currency FROM purchase_invoice")
+        .await?
+        .take(0)?;
+    assert_eq!(bills.len(), 1);
+    let said = |field: &str| bills[0][field].as_str().expect("said").replace("dec", "");
+    Ok((d(&said("net")), d(&said("vat")), said("currency")))
+}
+
+/// A line with a discount, in our own file, in one whose sender says only what
+/// was taken off and not the rate, and in one that says neither but the line's
+/// amount: the supplier's bill is what is left, and the VAT on that.
+#[tokio::test]
+async fn a_bill_from_a_file_with_a_discount_is_what_is_left() -> Result<()> {
+    let (invoice, seller) = super::incoming::discounted();
+    let own = xlarge_module_invoice::ubl::document(&invoice, &seller);
+    let rate = "<cbc:MultiplierFactorNumeric>0.2</cbc:MultiplierFactorNumeric>";
+    let base = r#"<cbc:BaseAmount currencyID="TRY">1250.00</cbc:BaseAmount>"#;
+    assert!(own.contains(rate) && own.contains(base), "{own}");
+    for xml in [
+        own.clone(),
+        own.replace(rate, ""),
+        own.replace(rate, "").replace(base, ""),
+    ] {
+        let world = ready().await?;
+        let order = an_order(&world).await?;
+        let day = world.buyer.today();
+        let xml = xml.replace("2026-01-15", &day.to_string());
+        let draft = actions::receive(&world.handle, &xml, day.date).await?;
+        let lines = actions::lines(&world.handle, &draft.id).await?;
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].name, "Paper");
+        assert_eq!((lines[0].net_kurus, lines[0].vat_kurus), (100_000, 20_000));
+        actions::confirm(&world.buyer, &draft.id, draft.version, Some(&order.row.id)).await?;
+        assert_eq!(the_bill(&world).await?, (d("1000"), d("200"), "TRY".into()));
+    }
+    Ok(())
+}
+
+/// The same invoice as it comes over Peppol, its discount in the price, and as
+/// another sender writes it, with the amount taken off said on the line.
+#[tokio::test]
+async fn a_bill_over_peppol_with_a_discount_is_what_is_left() -> Result<()> {
+    super::peppol::wired();
+    for sent in [super::peppol::IN_THE_PRICE, super::peppol::ON_THE_LINE] {
+        let world = ready().await?;
+        let order = an_order(&world).await?;
+        let receiver = xlarge_module_edocument::peppol::Participant {
+            scheme: "0088".into(),
+            id: sent.into(),
+        };
+        let rows = xlarge_module_edocument::network::receive_from(&world.handle, &receiver).await?;
+        let draft = rows[0].draft.as_deref().expect("the file became a draft");
+        let lines = actions::lines(&world.handle, draft).await?;
+        assert_eq!(
+            (lines[0].name.as_str(), lines[0].net_kurus),
+            ("Paper", 100_000)
+        );
+        let draft = actions::get(&world.handle, draft).await?;
+        actions::confirm(&world.buyer, &draft.id, draft.version, Some(&order.row.id)).await?;
+        assert_eq!(the_bill(&world).await?, (d("1000"), d("200"), "TRY".into()));
+    }
+    Ok(())
+}

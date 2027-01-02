@@ -1,0 +1,1 @@
+- A received invoice with a DOCTYPE is refused. What a DOCTYPE declares could hold a false invoice that was read in place of the real one, and neither the tax authority nor Peppol sends one. A file with two invoices one after the other is refused too.

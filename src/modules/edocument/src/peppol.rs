@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 use xlarge_platform::egress::{self, Egress};
 use xlarge_platform::error::{AppError, Result};
 
+use crate::check::{decimal, minor};
+use crate::company::plain;
+use crate::xml::{self, Element};
+
 /// A Peppol participant: the scheme and the id a partner's electronic address
 /// holds (spec 191).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,9 +298,11 @@ impl AccessPoint for RestAccessPoint {
                 .map_err(|_| AppError::new("edocument.peppol_bad_answer"))?;
             let mut out = Vec::with_capacity(answer.documents.len());
             for one in answer.documents {
+                // One that does not come out is a file nobody can read, and is
+                // kept as that. It does not stop the others.
                 let payload = base64::engine::general_purpose::STANDARD
                     .decode(one.payload)
-                    .map_err(|_| AppError::new("edocument.peppol_bad_answer"))?;
+                    .unwrap_or_default();
                 out.push(Received {
                     id: one.id,
                     sender: one.sender,
@@ -426,8 +432,32 @@ pub struct Drafted {
     pub currency: String,
     pub net_kurus: i64,
     pub vat_kurus: i64,
-    pub uuid: String,
+    /// Peppol asks for none, and its files normally have none.
+    pub uuid: Option<String>,
     pub lines: Vec<DraftedLine>,
+}
+
+impl Drafted {
+    /// What says that two files are one bill: the file's own UUID, or else its
+    /// seller, its number and its day. A number alone is only its seller's.
+    ///
+    /// The seller is the electronic address the network had the file from and
+    /// the tax number in it, or the name where it gives no number. Not the
+    /// address alone: an office may send for several sellers from its own.
+    pub(crate) fn identity(&self, sender: &Participant) -> String {
+        if let Some(uuid) = &self.uuid {
+            return uuid.clone();
+        }
+        let tax = self.supplier_tax.as_deref().map(plain).unwrap_or_default();
+        let seller = if tax.is_empty() {
+            &self.supplier_name
+        } else {
+            &tax
+        };
+        let [scheme, id] = [&sender.scheme, &sender.id].map(|said| said.trim().to_lowercase());
+        // As a list, so that no part can run into the next.
+        serde_json::json!([scheme, id, seller, self.number, self.day]).to_string()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -440,57 +470,50 @@ pub struct DraftedLine {
 }
 
 /// Read a received Peppol file into the parts a supplier invoice draft keeps.
+///
+/// Each is read where the norm puts it, or, for a file that leaves the group
+/// around it out, directly under what it is said of.
 pub fn draft(xml: &str) -> Result<Drafted> {
-    let supplier = section(
-        xml,
-        "<cac:AccountingSupplierParty>",
-        "</cac:AccountingSupplierParty>",
-    )
-    .ok_or_else(|| AppError::new("edocument.peppol_bad_file"))?;
-    let supplier_name = tag(supplier, "cbc:RegistrationName")
-        .or_else(|| tag(supplier, "cbc:Name"))
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("supplierName"))?;
-    let supplier_tax = tag(supplier, "cbc:CompanyID")
-        .or_else(|| {
-            section(supplier, "<cac:PartyTaxScheme>", "</cac:PartyTaxScheme>")
-                .and_then(|body| tag(body, "cbc:CompanyID"))
-        })
-        .map(|tax| tax.trim().to_string())
-        .filter(|tax| !tax.is_empty());
-    let head = xml
-        .split("<cac:AccountingSupplierParty>")
-        .next()
-        .unwrap_or(xml);
-    let number = tag(head, "cbc:ID")
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("number"))?;
-    let day = tag(head, "cbc:IssueDate")
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("day"))?;
-    let currency = tag(head, "cbc:DocumentCurrencyCode")
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
+    let refused = |field: &str| AppError::new("edocument.peppol_bad_file").on_field(field);
+    let root = xml::invoice(xml, "edocument.peppol_bad_file")?;
+    let supplier = root
+        .first("AccountingSupplierParty")
+        .ok_or_else(|| AppError::new("edocument.peppol_bad_file"))?;
+    let supplier = supplier.first("Party").unwrap_or(supplier);
+    let supplier_name = ["PartyLegalEntity/RegistrationName", "RegistrationName"]
+        .iter()
+        .chain(&["PartyName/Name", "Name"])
+        .find_map(|path| supplier.said(path))
+        .ok_or_else(|| refused("supplierName"))?;
+    // A seller may have a second registration, which is not for VAT.
+    let schemes = supplier.all("PartyTaxScheme");
+    let supplier_tax = schemes
+        .iter()
+        .find(|scheme| scheme.said("TaxScheme/ID").as_deref() == Some("VAT"))
+        .or_else(|| schemes.first())
+        .and_then(|scheme| scheme.said("CompanyID"))
+        .or_else(|| supplier.said("PartyLegalEntity/CompanyID"));
+    let number = root.said("ID").ok_or_else(|| refused("number"))?;
+    let day = root.said("IssueDate").ok_or_else(|| refused("day"))?;
+    let currency = root
+        .said("DocumentCurrencyCode")
         .unwrap_or_else(|| "EUR".into());
-    let uuid = tag(head, "cbc:UUID")
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| number.clone());
-    let before_lines = xml.split("<cac:InvoiceLine").next().unwrap_or(xml);
-    let net_kurus = money(
-        &tag(before_lines, "cbc:TaxExclusiveAmount")
-            .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("net"))?,
-    )?;
-    let vat_kurus = money(
-        &tag(before_lines, "cbc:TaxAmount")
-            .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("vat"))?,
-    )?;
-    let lines = lines(xml);
+    let net = root
+        .said("LegalMonetaryTotal/TaxExclusiveAmount")
+        .or_else(|| root.said("TaxExclusiveAmount"))
+        .ok_or_else(|| refused("net"))?;
+    // The VAT may be said a second time in the seller's own currency (BT-111).
+    let vats = root.all("TaxTotal/TaxAmount");
+    let vat = vats
+        .iter()
+        .find(|vat| vat.attribute("currencyID").as_ref() == Some(&currency))
+        .or_else(|| vats.first())
+        .map(|vat| vat.text())
+        .or_else(|| root.said("TaxAmount"))
+        .ok_or_else(|| refused("vat"))?;
+    let lines = lines(root)?;
     if lines.is_empty() {
-        return Err(AppError::new("edocument.peppol_bad_file").on_field("lines"));
+        return Err(refused("lines"));
     }
     Ok(Drafted {
         supplier_name,
@@ -498,81 +521,46 @@ pub fn draft(xml: &str) -> Result<Drafted> {
         number,
         day,
         currency,
-        net_kurus,
-        vat_kurus,
-        uuid,
+        net_kurus: money(net)?,
+        vat_kurus: money(vat)?,
+        uuid: root.said("UUID"),
         lines,
     })
 }
 
-fn lines(xml: &str) -> Vec<DraftedLine> {
-    let mut rest = xml;
-    let mut out = Vec::new();
-    let mut index = 0i64;
-    while let Some(at) = rest.find("<cac:InvoiceLine") {
-        let from = &rest[at..];
-        let Some(end) = from.find("</cac:InvoiceLine>") else {
-            break;
-        };
-        let body = &from[..end];
-        index += 1;
-        let position = tag(body, "cbc:ID")
-            .and_then(|text| text.trim().parse::<i64>().ok())
-            .unwrap_or(index);
-        let name = tag(body, "cbc:Name")
-            .map(|name| name.trim().to_string())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Peppol invoice".into());
-        let qty = tag(body, "cbc:InvoicedQuantity").unwrap_or_else(|| "1".into());
-        let net = tag(body, "cbc:LineExtensionAmount")
-            .and_then(|text| money(&text).ok())
-            .unwrap_or(0);
-        let vat = tag(body, "cbc:TaxAmount")
-            .and_then(|text| money(&text).ok())
-            .unwrap_or(0);
-        out.push(DraftedLine {
-            position,
-            name,
-            qty: qty.trim().to_string(),
-            net_kurus: net,
-            vat_kurus: vat,
-        });
-        rest = &from[end + "</cac:InvoiceLine>".len()..];
-    }
-    out
-}
-
-fn section<'a>(xml: &'a str, start: &str, end: &str) -> Option<&'a str> {
-    let at = xml.find(start)?;
-    let from = &xml[at + start.len()..];
-    let to = from.find(end)?;
-    Some(&from[..to])
-}
-
-fn tag(xml: &str, name: &str) -> Option<String> {
-    let open = format!("<{name}>");
-    let close = format!("</{name}>");
-    let at = xml.find(&open)?;
-    let from = &xml[at + open.len()..];
-    let to = from.find(&close)?;
-    Some(from[..to].to_string())
+/// The norm gives a line no VAT amount, only its rate; one that is there is read.
+fn lines(root: Element<'_>) -> Result<Vec<DraftedLine>> {
+    (1_i64..)
+        .zip(root.all("InvoiceLine"))
+        .map(|(index, line)| {
+            let qty = line.said("InvoicedQuantity").unwrap_or_else(|| "1".into());
+            if decimal(&qty).is_none() {
+                return Err(AppError::new("edocument.peppol_bad_file").on_field("qty"));
+            }
+            Ok(DraftedLine {
+                position: line
+                    .said("ID")
+                    .and_then(|text| text.parse::<i64>().ok())
+                    .unwrap_or(index),
+                name: line
+                    .said("Item/Name")
+                    .unwrap_or_else(|| "Peppol invoice".into()),
+                qty,
+                net_kurus: line.said("LineExtensionAmount").map_or(Ok(0), money)?,
+                vat_kurus: line
+                    .said("TaxTotal/TaxAmount")
+                    .or_else(|| line.said("TaxAmount"))
+                    .map_or(Ok(0), money)?,
+            })
+        })
+        .collect()
 }
 
 /// Hundredths in every currency, which is all the file can carry: EN 16931's
 /// BR-DEC rules, "The allowed maximum number of decimals for the Invoice line
 /// net amount (BT-131) is 2", and the same for every total and VAT amount.
-fn money(text: &str) -> Result<i64> {
-    use rust_decimal::Decimal;
-    use rust_decimal::RoundingStrategy;
-    use rust_decimal::prelude::ToPrimitive;
-    use std::str::FromStr;
-    let amount = Decimal::from_str(text.trim())
-        .map_err(|_| AppError::new("edocument.peppol_bad_file").on_field("money"))?;
-    let minor = (amount * Decimal::from(100))
-        .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
-    minor
-        .to_i64()
-        .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("money"))
+fn money(text: String) -> Result<i64> {
+    minor(&text, 2).ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("money"))
 }
 
 /// The response message a provider answered, read back into the product's own
@@ -719,6 +707,33 @@ mod tests {
         );
         let all = port.responses("R-1").await?;
         assert_eq!(all[0].status, "acknowledged");
+        Ok(())
+    }
+
+    /// A document whose bytes do not come out is still one of the answer's: it
+    /// is kept as one nobody can read, and the ones behind it arrive.
+    #[tokio::test]
+    async fn a_payload_that_is_no_base64_does_not_stop_the_answer() -> Result<()> {
+        let one = |id: &str, payload: &str| {
+            format!(
+                r#"{{"id":"{id}","sender":{{"scheme":"0088","id":"1"}},"receiver":{{"scheme":"0088","id":"2"}},"documentType":"invoice","payload":"{payload}"}}"#
+            )
+        };
+        let body = format!(
+            r#"{{"documents":[{},{}]}}"#,
+            one("R-1", "***"),
+            one("R-2", "PFh0Lz4=")
+        );
+        let (egress, _) = wire(200, &body, Arc::new(Mutex::new(Vec::new())));
+        let port = RestAccessPoint::at(
+            egress,
+            DEFAULT_BASE,
+            Some("k-1".into()),
+            Some("cert-1".into()),
+        );
+        let got = port.receive(&participant("0088", "2")).await?;
+        let payloads: Vec<&[u8]> = got.iter().map(|one| one.payload.as_slice()).collect();
+        assert_eq!(payloads, [&b""[..], b"<Xt/>"]);
         Ok(())
     }
 

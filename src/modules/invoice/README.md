@@ -132,8 +132,16 @@ name it (spec 020).
   a return names, and the seller's Turkish account for a public body. A draft
   is never refused for it. The invoice keeps the rules it was issued under
   (`file_rules`, schema version 39): one issued before them keeps its file as
-  it was (`ubl/before.rs`), and when that file is not whole the invoice's
-  screen and the file's answer (`state`, `missing`) say so, in words, with what
+  it was (`ubl/before.rs`). A line says its price before tax, with no more
+  places than its amount needs and eight at most, and its discount, a loyalty
+  discount with it, as its own `AllowanceCharge`; the quantity times the price
+  less the discount is the line's amount (`ubl/price.rs`, which names the
+  guides). The totals say the lines before their discounts
+  (`LineExtensionAmount`), the discounts (`AllowanceTotalAmount`) and what is
+  left (`TaxExclusiveAmount`). `file_rules` also says whether the prices were
+  typed with the tax in them, and an invoice issued in December 2026 keeps its
+  lines as they were. When the file of an invoice from before the rules is not
+  whole, the invoice's screen and the file's answer (`state`, `missing`) say so, in words, with what
   it lacks and the screen to put it right on. Sending the file to the tax authority is the
   enterprise sending module's (P5).
 - **A euro invoice's EPC QR** (spec 178, A45). When the invoice is in euro,
@@ -157,7 +165,14 @@ name it (spec 020).
   two decimal places, so an invoice in a currency of three (a dinar) is
   added up again from its lines at two, and what separates that from the
   amount owed is the file's rounding amount (BT-114); one with withheld VAT
-  is refused, because no term of the format holds it. A GLN is the
+  is refused, because no term of the format holds it. A line's price is
+  before tax and after its discount (BT-146), with no more places than its
+  amount needs, so the quantity times the price is the line's amount
+  (`ubl/price.rs`). A line typed without tax and with no discount keeps the
+  typed price at the currency's places where that is enough, and has more of its
+  places where it is not (1000 at 0.0375); one that took what rounding on the
+  whole invoice left over keeps it within the norm's two cents. An invoice
+  issued under the rules before keeps the price its file had (`file_rules`). A GLN is the
   electronic address, scheme 0088, when the partner has one. The tax number
   is the VAT id. XRechnung's buyer reference is the partner's Leitweg-ID
   when one is stored, otherwise the invoice note, otherwise the customer's

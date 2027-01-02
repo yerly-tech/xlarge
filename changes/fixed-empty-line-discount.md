@@ -1,0 +1,1 @@
+- An e-invoice whose line has an empty or a negative discount amount is read. The line's discount is not kept, and such a one refused the whole file.

@@ -89,6 +89,14 @@ async function waitingFrom(page: Page, token: string, asker: string) {
   return rows.filter((row) => row.requestedBy === asker);
 }
 
+/** The two lists of the approvals screen: what waits for this person, and what
+ *  they asked for themselves. Only the second says when a request was resolved. */
+function approvalLists(page: Page, text: (code: string) => string) {
+  const resolved = page.getByRole("columnheader", { name: text("approvals.field.resolved"), exact: true });
+  const lists = page.getByRole("table");
+  return { waiting: lists.filter({ hasNot: resolved }), mine: lists.filter({ has: resolved }) };
+}
+
 /** Fill the first step of the stocktake form: two found on the shelf. */
 async function countTwoMore(page: Page, sku: string) {
   const text = await labels(page);
@@ -167,16 +175,18 @@ test("the person who asked is not offered it to decide, and somebody who can is"
     String(mine.myPending),
   );
 
-  // And their inbox does not hold it.
+  // Their own requests hold it, and what waits for them does not.
   await openEntry(page, text("approvals.nav.waiting"));
   await expect(page.getByRole("heading", { name: text("approvals.title.waiting") })).toBeVisible();
-  await expect(page.getByRole("cell", { name: asker.email })).toHaveCount(0);
+  const { waiting: forThem, mine: theirOwn } = approvalLists(page, text);
+  await expect(theirOwn.getByRole("cell", { name: asker.email })).toBeVisible();
+  await expect(forThem.getByRole("cell", { name: asker.email })).toHaveCount(0);
 
   // The owner's does, saying which role it needs, in words.
   await page.evaluate(() => window.sessionStorage.removeItem("xlarge.session"));
   await signIn(page);
   await openEntry(page, text("approvals.nav.waiting"));
-  const row = page.getByRole("row", { name: new RegExp(asker.email.replace(/[.+]/g, "\\$&")) });
+  const row = approvalLists(page, text).waiting.getByRole("row", { name: new RegExp(asker.email.replace(/[.+]/g, "\\$&")) });
   await expect(row).toBeVisible();
   await expect(row.getByRole("cell", { name: text("identity.role.manager") })).toBeVisible();
   await expect(row.getByRole("cell", { name: text("approvals.subject.stock.adjustment") })).toBeVisible();
@@ -359,8 +369,9 @@ test("a workspace whose timezone this browser cannot read still draws its dates"
   // formatter is asked for the workspace's zone.
   await openEntry(page, text("approvals.nav.waiting"));
   await expect(page.getByRole("heading", { name: text("approvals.title.waiting") })).toBeVisible();
-  await expect(page.getByRole("cell", { name: asker.email })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: text("approvals.field.requested_at") })).toBeVisible();
+  const { waiting } = approvalLists(page, text);
+  await expect(waiting.getByRole("cell", { name: asker.email })).toBeVisible();
+  await expect(waiting.getByRole("columnheader", { name: text("approvals.field.requested_at") })).toBeVisible();
 });
 
 for (const width of [1280, 390]) {

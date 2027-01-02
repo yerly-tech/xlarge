@@ -103,6 +103,7 @@ pub(crate) async fn issue_checked<'a>(
         seller_iban,
         plug,
         plug_account,
+        file_rules,
     } = ready(ctx, &mut found, input.rate, &today, &company).await?;
     let seller_party = serde_json::to_value(&parties.seller)
         .map_err(|_| AppError::internal("invoice.bad_identity"))?;
@@ -226,7 +227,7 @@ pub(crate) async fn issue_checked<'a>(
         .bind("seller_party", seller_party)
         .bind("seller_gln", parties.seller_gln)
         .bind("customer_gln", parties.customer_gln)
-        .bind("file_rules", crate::ubl::RULES)
+        .bind("file_rules", file_rules)
         .bind("figures", figures_of(&found.lines))
         .bind("event_name", ISSUED)
         .bind(
@@ -293,6 +294,7 @@ struct Ready {
     seller_iban: Option<String>,
     plug: Decimal,
     plug_account: Option<String>,
+    file_rules: &'static str,
 }
 
 /// Everything an invoice is refused for, asked before anything is written: the
@@ -427,7 +429,8 @@ async fn ready(
     row.rate_day.clone_from(&rate_day);
     row.rounding = plug;
     row.seller_iban.clone_from(&seller_iban);
-    row.file_rules = Some(crate::ubl::RULES.into());
+    let file_rules = crate::ubl::rules_of(crate::tax_engine::policy(handle).await?);
+    row.file_rules = Some(file_rules.into());
     issued.gross += plug;
     for line in &mut issued.lines {
         line.row.exemption_reason = line
@@ -449,6 +452,7 @@ async fn ready(
         seller_iban,
         plug,
         plug_account,
+        file_rules,
     })
 }
 
