@@ -1,0 +1,1 @@
+- Two suppliers may use the same invoice number. A file received over Peppol normally has no UUID, and its number alone said which bill it was, so the second supplier's bill was tied to the first one's draft and never appeared. Now the supplier, the number and the day say it together, and a file delivered twice is still one draft. Drafts already kept do not change.

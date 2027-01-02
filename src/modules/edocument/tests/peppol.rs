@@ -41,6 +41,16 @@ impl AccessPoint for Fake {
         receiver: &'a Participant,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<Received>>> + Send + 'a>> {
         Box::pin(async move {
+            let waiting: Vec<Received> = WAITING
+                .lock()
+                .expect("waiting")
+                .iter()
+                .filter(|one| one.receiver == *receiver)
+                .cloned()
+                .collect();
+            if !waiting.is_empty() {
+                return Ok(waiting);
+            }
             if receiver.id == TWO_COMPANIES {
                 return Ok(vec![
                     addressed("T-FIRST", crate::company::FIRST_NUMBER, receiver),
@@ -128,6 +138,15 @@ fn discounted(on_the_line: bool) -> String {
     )
 }
 
+/// What waits at the network for a test's own participant.
+static WAITING: Mutex<Vec<Received>> = Mutex::new(Vec::new());
+
+/// Put documents at the network, each for the receiver it names.
+pub(crate) fn waits(documents: Vec<Received>) {
+    wired();
+    WAITING.lock().expect("waiting").extend(documents);
+}
+
 static ANSWERED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Whether the network was told anything about this document.
@@ -161,7 +180,7 @@ fn addressed(id: &str, buyer: &str, receiver: &Participant) -> Received {
     }
 }
 
-async fn ready() -> Result<xlarge_platform::db::Handle> {
+pub(crate) async fn ready() -> Result<xlarge_platform::db::Handle> {
     let db = Db::in_memory().await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     xlarge_platform::identity::migrate(&handle).await?;

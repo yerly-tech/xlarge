@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use xlarge_platform::egress::{self, Egress};
 use xlarge_platform::error::{AppError, Result};
 
+use crate::company::plain;
 use crate::xml::{self, Element};
 
 /// A Peppol participant: the scheme and the id a partner's electronic address
@@ -428,8 +429,32 @@ pub struct Drafted {
     pub currency: String,
     pub net_kurus: i64,
     pub vat_kurus: i64,
-    pub uuid: String,
+    /// Peppol asks for none, and its files normally have none.
+    pub uuid: Option<String>,
     pub lines: Vec<DraftedLine>,
+}
+
+impl Drafted {
+    /// What says that two files are one bill: the file's own UUID, or else its
+    /// seller, its number and its day. A number alone is only its seller's.
+    ///
+    /// The seller is the electronic address the network had the file from and
+    /// the tax number in it, or the name where it gives no number. Not the
+    /// address alone: an office may send for several sellers from its own.
+    pub(crate) fn identity(&self, sender: &Participant) -> String {
+        if let Some(uuid) = &self.uuid {
+            return uuid.clone();
+        }
+        let tax = self.supplier_tax.as_deref().map(plain).unwrap_or_default();
+        let seller = if tax.is_empty() {
+            &self.supplier_name
+        } else {
+            &tax
+        };
+        let [scheme, id] = [&sender.scheme, &sender.id].map(|said| said.trim().to_lowercase());
+        // As a list, so that no part can run into the next.
+        serde_json::json!([scheme, id, seller, self.number, self.day]).to_string()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -470,7 +495,6 @@ pub fn draft(xml: &str) -> Result<Drafted> {
     let currency = root
         .said("DocumentCurrencyCode")
         .unwrap_or_else(|| "EUR".into());
-    let uuid = root.said("UUID").unwrap_or_else(|| number.clone());
     let net = root
         .said("LegalMonetaryTotal/TaxExclusiveAmount")
         .or_else(|| root.said("TaxExclusiveAmount"))
@@ -496,7 +520,7 @@ pub fn draft(xml: &str) -> Result<Drafted> {
         currency,
         net_kurus: money(&net)?,
         vat_kurus: money(&vat)?,
-        uuid,
+        uuid: root.said("UUID"),
         lines,
     })
 }

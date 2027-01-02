@@ -12,3 +12,4 @@ mod peppol;
 mod places;
 mod provider;
 mod rules;
+mod strangers;

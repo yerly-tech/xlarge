@@ -333,7 +333,6 @@ pub async fn receive_from(handle: &Handle, receiver: &Participant) -> Result<Vec
         let company = addressed_to(handle, &one).await?;
         let draft = match received_draft(handle, &one, &company).await {
             Ok(id) => Some(id),
-            Err(err) if err.code == "db.duplicate" => kept_draft(handle, &one, &company).await?,
             Err(_) => None,
         };
         match record(
@@ -432,22 +431,44 @@ async fn find_row(handle: &Handle, document: &str, direction: &str) -> Result<Op
     Ok(row)
 }
 
-/// The draft another copy of the same file already became in the company this
-/// one is addressed to, by id. A copy in another company says nothing here.
-async fn kept_draft(handle: &Handle, received: &Received, company: &str) -> Result<Option<String>> {
-    let Ok(xml) = std::str::from_utf8(&received.payload) else {
-        return Ok(None);
-    };
-    let Ok(drafted) = peppol::draft(xml) else {
-        return Ok(None);
-    };
-    crate::actions::by_uuid(handle, company, &drafted.uuid).await
+/// The draft a file with no UUID became while its number alone stood for it, by
+/// id: that row keeps the number as its UUID. Another seller's is not this one.
+async fn kept_by_number(
+    handle: &Handle,
+    drafted: &peppol::Drafted,
+    company: &str,
+) -> Result<Option<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM edocument_draft
+             WHERE company = type::record('company', $company) AND uuid = $number
+                 AND number = $number AND day = $day
+                 AND supplier_name = $name AND (supplier_tax ?? '') = $tax LIMIT 1",
+        )
+        .bind(("company", company.to_string()))
+        .bind(("number", drafted.number.clone()))
+        .bind(("day", drafted.day.clone()))
+        .bind(("name", drafted.supplier_name.clone()))
+        .bind(("tax", drafted.supplier_tax.clone().unwrap_or_default()))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
 }
 
+/// The draft of this file in the company it is addressed to, by id: a new one,
+/// or the one another copy of it already became there. A copy in another
+/// company says nothing here.
 async fn received_draft(handle: &Handle, received: &Received, company: &str) -> Result<String> {
     let xml = std::str::from_utf8(&received.payload)
         .map_err(|_| AppError::new("edocument.peppol_bad_file"))?;
     let drafted = peppol::draft(xml)?;
+    if drafted.uuid.is_none()
+        && let Some(kept) = kept_by_number(handle, &drafted, company).await?
+    {
+        return Ok(kept);
+    }
+    let uuid = drafted.identity(&received.sender);
     let id = ids::new_id();
     let lines: Vec<serde_json::Value> = drafted
         .lines
@@ -462,7 +483,7 @@ async fn received_draft(handle: &Handle, received: &Received, company: &str) -> 
             })
         })
         .collect();
-    handle
+    let written = handle
         .guarded(
             "CREATE type::record('edocument_draft', $id) SET
                  company = type::record('company', $company),
@@ -489,11 +510,17 @@ async fn received_draft(handle: &Handle, received: &Received, company: &str) -> 
         .bind("currency", drafted.currency)
         .bind("net_kurus", drafted.net_kurus)
         .bind("vat_kurus", drafted.vat_kurus)
-        .bind("uuid", drafted.uuid)
+        .bind("uuid", uuid.clone())
         .bind("lines", lines)
         .run()
-        .await?;
-    Ok(id)
+        .await;
+    match written {
+        Ok(_) => Ok(id),
+        Err(err) if err.code == "db.duplicate" => crate::actions::by_uuid(handle, company, &uuid)
+            .await?
+            .ok_or(err),
+        Err(err) => Err(err),
+    }
 }
 
 /// Send a response message about a document, and keep it.
