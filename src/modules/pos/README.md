@@ -16,7 +16,7 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 | Group | commercial |
 | Depends on | partners, products, tax, currency, sales, stock |
 | Uses where the workspace has it | invoice (the receipt's fiscal identity, and an e-Archive draft from a sale) |
-| Schema version | 19 |
+| Schema version | 23 |
 
 ## The rules the database keeps
 
@@ -35,15 +35,27 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   `soldAt` and the batch carries `tillNow`. The server subtracts their
   difference from receipt time and uses the workspace day and matching
   session. Missing or invalid clocks, future sales, sales over 30 days old,
-  unmatched sessions and closed months use the arrival day with a reason.
+  unmatched sessions and closed months use the arrival day with a reason. A
+  day is closed when its own month is, or any month between it and today: a
+  closed month carried that day's balance. An earlier closed month changes
+  nothing. Goods, sale, receipt, books, count correction and points take the
+  same day.
   Receipts arriving after a count appear separately beside the frozen Z
   figures, including the cash net of change. A manager's decision uses the
   original request time. The 30 days measure time offline, excluding approval.
-  The handover checks the month again. If the month closed after numbering,
-  the sale keeps its number and posts on the day it finishes.
+  The handover checks the months again and writes the ledger's key of each, so
+  a close at the same moment is made again. If one closed after numbering, the
+  sale keeps its number and posts on the day it finishes.
+- The goods of a queued sale have left the shop and its money is in the
+  drawer, so it is recorded also when the shelf has not got them. The shelf
+  goes below zero once, however often the sale is sent. The stock list marks
+  the product and the ledger check tells the owner and the accountant, until
+  the goods are entered. Goods kept by batch or serial number, and a shelf that
+  is not there, are refused as they are with a connection: the sale stays in
+  the till's queue.
 - Cash received after counting reduces the recorded overage first, then
   increases the shortage. Each correction posts separately on the day of
-  the count, or on the processing day if the count month closed. A return
+  the count, or on the processing day if that day is closed. A return
   of a late sale leaves that reconciliation in place. Its cash reduces the
   expected balance of the session open at that till when refunded.
 - A sale numbered with a paid link can finish after its session closes.
@@ -68,7 +80,8 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   every line off the shelf (stock's guard refuses a shelf below nought and tells
   the books the cost), completes the sale and tells the books its revenue, VAT
   and money (`counter.cash`, `counter.card`, `counter.transfer`): all of it or
-  nothing. A line the shelf cannot cover leaves the sale failed with its number.
+  nothing. A line the shelf cannot cover leaves the sale failed with its number,
+  except for a queued sale, which goes through stock's `recorded_sale`.
   A sale whose second write was lost stays `completing`, and is not called
   refused. Only sales numbered with `atomic_handover` can resume. A person
   checks older sales because some goods may already have left the shelf.
@@ -76,6 +89,8 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 - Reversing is one write: the sale marked, every line back on the shelf and the
   books told (`counter.cash_back`, `counter.card_back`,
   `counter.transfer_back`). A line the shelf refuses leaves the sale completed.
+  Goods come back at the average of their moment; those of a queued sale come
+  back at the cost they left at, as a shelf below zero has no average.
   The sale shows when the reversal began and finished. Only older reversals
   without a finish record need a check of the stock moves and books outbox.
   After a minute a manager can finish one in any session, keeping its first

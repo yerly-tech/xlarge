@@ -8,7 +8,9 @@
 //! the books told its revenue, its VAT and its money (`counter.cash`,
 //! `counter.card`). A shortage rolls back the whole handover. An ordinary
 //! sale keeps its number as failed, and a paid link keeps it for another
-//! attempt once the shelf is filled (docs/invariants.md 243, 256).
+//! attempt once the shelf is filled (docs/invariants.md 243, 256). A sale of
+//! the offline queue is recorded all the same: its goods have left the shop,
+//! and the shelf goes below zero until the goods are entered.
 //!
 //! Reversing a sale is one write, whole: the sale marked, its goods back and
 //! the books told, or none of it.
@@ -69,8 +71,7 @@ const SALE_FIELDS: &str = "record::id(id) AS id, code, local_code, record::id(ti
      IF table = NONE THEN NONE ELSE record::id(table) END AS table, \
      IF table = NONE THEN NONE ELSE table.name END AS table_name, \
      reason, created_at, after_count, added_later, booked_at, booked_on, till_at, \
-     IF booked_on != NONE AND completed_on != NONE AND booked_on != completed_on \
-         THEN 'closed' ELSE date_reason END AS date_reason, completed_at, completed_on, reversed_at, \
+     date_reason, completed_at, completed_on, reversed_at, \
      reversal_finish.at AS reversal_finished_at, \
      reversal_finish.by.name ?? fn::named(reversal_finish.by) AS stock_skipped_by, \
      reversal_finish.skipped AS stock_skipped, \

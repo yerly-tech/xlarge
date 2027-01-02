@@ -439,8 +439,9 @@ DEFINE FIELD OVERWRITE created_at ON pos_sale TYPE datetime DEFAULT time::now() 
 DEFINE FIELD OVERWRITE booked_at ON pos_sale TYPE option<datetime> READONLY;
 DEFINE FIELD OVERWRITE booked_on ON pos_sale TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE till_at ON pos_sale TYPE option<datetime> READONLY;
-DEFINE FIELD OVERWRITE date_reason ON pos_sale TYPE option<string> READONLY
-    ASSERT $value = NONE OR $value IN ['missing', 'old', 'future', 'closed', 'session'];
+-- Written with the draft, and again where a month closed before the goods left.
+DEFINE FIELD OVERWRITE date_reason ON pos_sale TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['missing', 'old', 'future', 'closed', 'closed_later', 'session'];
 DEFINE FIELD OVERWRITE added_later ON pos_sale TYPE option<bool>;
 DEFINE FIELD OVERWRITE after_count ON pos_sale TYPE option<bool>;
 DEFINE FIELD OVERWRITE completed_at ON pos_sale TYPE option<datetime>;

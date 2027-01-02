@@ -153,7 +153,11 @@ Granting the module seeds, once ever:
 - **Nothing goes below zero on a shelf.** Only `internal` places are held to
   it: a supplier place counts everything that ever came from it and is rightly
   negative. The refusal says where, how much is there and how much was asked
-  (`stock.would_go_negative`, `stock.lot_would_go_negative`).
+  (`stock.would_go_negative`, `stock.lot_would_go_negative`). The one exception
+  is a till's sale made without a connection (`published::recorded_sale`): the
+  goods are gone, so it is written and the shelf is short until they are
+  entered. The list on hand marks such a product `short`, and the ledger check
+  lists the shelf.
 - **A product kept in batches moves by batch**, never by its total
   (`stock.lot_required`); a batch belongs to its own product
   (`stock.lot_of_another_product`).
@@ -250,7 +254,7 @@ batch's code as typed — off a label or a scanner), a stocktake difference in
 two steps that says who decides before it is sent (`stock.adjust_form`), and
 keeping a product in batches (`stock.batches_form`, found from the palette).
 What is on hand (`stock.on_hand`): per product on hand, held, free and its
-reorder point. It lists every batch by place and flags batches expiring
+reorder point, and a mark where a shelf is below zero. It lists every batch by place and flags batches expiring
 within the product's alert window, which defaults to thirty days.
 A batch's screen (`stock.lot`) with its places, events and moves, and its
 label (`stock.lot_label`, a QR code of its code). The places (`stock.places`,

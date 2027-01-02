@@ -248,14 +248,31 @@ async fn a_queued_sale_completed_without_a_reply_is_answered_with_that_sale() ->
     Ok(())
 }
 
-/// A sale the shelf cannot cover is refused each time, whatever was lost of the
-/// first try, and is rung up once the goods are there.
+/// A shelf named anew behind the till's back, and named back.
+async fn rename_shelf(world: &World, from: &str, to: &str) -> Result<()> {
+    world
+        .handle
+        .guarded("UPDATE stock_location SET code = $to, version += 1 WHERE code = $from")
+        .bind("from", from)
+        .bind("to", to)
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// A sale the shelf refuses is refused each time, whatever was lost of the
+/// first try: goods kept in batches by the handover's own write, a shelf that
+/// is not there before it. It is rung up once the shelf is there again.
 #[tokio::test]
 async fn a_queued_sale_refused_after_a_lost_reply_can_be_sent_again() -> Result<()> {
-    for stops in [false, true] {
-        let world = ready().await?;
+    for (stops, batch) in [(false, false), (true, false), (false, true), (true, true)] {
+        let lot = batch.then(|| "LOT-1".to_string());
+        let world = crate::rules::stocked("TRY", lot).await?;
+        if !batch {
+            rename_shelf(&world, "STOCK", "GONE").await?;
+        }
         for nth in 1.. {
-            let sale = [queued(&format!("c{nth}"), "50")];
+            let sale = [queued(&format!("c{nth}"), "2")];
             let (here, seen) = the(nth);
             let sending = flush(&world.owner, &world.till, &sale);
             if stops {
@@ -265,17 +282,21 @@ async fn a_queued_sale_refused_after_a_lost_reply_can_be_sent_again() -> Result<
             }
             for _ in 0..2 {
                 let refused = flush(&world.owner, &world.till, &sale).await;
-                let code = refused.expect_err("five on the shelf").code;
+                let code = refused.expect_err("the shelf refuses").code;
                 assert!(code.starts_with("stock."), "write {nth}: {code}");
             }
-            assert_eq!(on_the_shelf(&world.handle).await?, d("5"), "write {nth}");
+            let gone = "SELECT id FROM stock_move WHERE reason = 'issue'";
+            assert_eq!(count(&world, gone).await?, 0, "write {nth}");
             assert_eq!(count(&world, "SELECT id FROM pos_offline_key").await?, 0);
             if seen.load(std::sync::atomic::Ordering::SeqCst) < nth {
                 break;
             }
         }
-        stock_up(&world, "100").await?;
-        let sale = [queued("c1", "50")];
+        if batch {
+            continue;
+        }
+        rename_shelf(&world, "GONE", "STOCK").await?;
+        let sale = [queued("c1", "2")];
         assert!(!flush(&world.owner, &world.till, &sale).await?.sales[0].repeated);
         assert!(flush(&world.owner, &world.till, &sale).await?.sales[0].repeated);
         assert_eq!(completed(&world).await?, 1);
@@ -775,30 +796,120 @@ async fn review_a_lot_is_never_guessed_from_the_total() -> Result<()> {
     Ok(())
 }
 
+/// What the stock list says of a product, and what the ledger check finds
+/// below zero.
+async fn shortage(world: &World, sku: &str) -> Result<(String, Vec<String>)> {
+    let state = xlarge_module_stock::levels::levels(&world.handle, None)
+        .await?
+        .into_iter()
+        .find(|level| level.sku == sku)
+        .map_or_else(String::new, |level| level.state);
+    let found = xlarge_module_accounting::check::findings(&world.owner)
+        .await?
+        .into_iter()
+        .filter(|finding| finding.kind == "below_zero")
+        .map(|finding| {
+            assert_eq!(finding.severity, "error");
+            finding.reference
+        })
+        .collect();
+    Ok((state, found))
+}
+
+/// The goods have left the shop and the money is in the drawer: the sale is
+/// recorded, and the shelf is short until somebody enters what came in.
 #[tokio::test]
-async fn review_sold_out_stock_leaves_the_queue_retryable() -> Result<()> {
+async fn late_sale_of_sold_out_goods_is_recorded_once_and_the_shelf_is_short() -> Result<()> {
     let world = ready().await?;
     after_midnight(&world);
     flush(&world.owner, &world.till, &[queued("last", "4")]).await?;
+    assert_eq!(on_the_shelf(&world.handle).await?, Decimal::ZERO);
+    assert_eq!(shortage(&world, "PAPER").await?, (String::new(), vec![]));
     let batch = dated(&world, "retry", "2027-01-07T20:00:00Z");
-    assert_eq!(
-        offline::flush(&world.owner, batch.clone())
-            .await
-            .expect_err("empty")
-            .code,
-        "stock.would_go_negative"
-    );
-    assert_eq!(completed(&world).await?, 1);
-    assert_eq!(on_the_shelf(&world.handle).await?, Decimal::ZERO);
-    stock_up(&world, "2").await?;
-    for _ in 0..2 {
-        offline::flush(&world.owner, batch.clone()).await?;
+    for repeated in [false, true, true] {
+        let sent = offline::flush(&world.owner, batch.clone()).await?;
+        assert_eq!(sent.sales[0].repeated, repeated);
+        assert_eq!(completed(&world).await?, 2);
+        assert_eq!(on_the_shelf(&world.handle).await?, d("-2"));
     }
+    assert_eq!(
+        shortage(&world, "PAPER").await?,
+        ("short".to_string(), vec!["PAPER · STOCK (-2)".to_string()])
+    );
+    xlarge_module_accounting::check::check(&world.owner).await?;
+    assert!(
+        count(
+            &world,
+            "SELECT id FROM notification WHERE code = 'accounting.alert.findings'"
+        )
+        .await?
+            > 0
+    );
+    stock_up(&world, "5").await?;
+    offline::flush(&world.owner, batch).await?;
     assert_eq!(completed(&world).await?, 2);
-    assert_eq!(on_the_shelf(&world.handle).await?, Decimal::ZERO);
+    assert_eq!(on_the_shelf(&world.handle).await?, d("3"));
+    assert_eq!(
+        shortage(&world, "PAPER").await?,
+        ("none".to_string(), vec![])
+    );
     Ok(())
 }
 
+/// What a till cannot name is refused with a connection and without one: a
+/// batch, a serial number, a shelf that is not there. The sale stays in the
+/// queue, and is refused the same way when it is sent again.
+#[tokio::test]
+async fn late_sale_the_till_cannot_name_stays_in_the_queue() -> Result<()> {
+    for what in ["batch", "serial", "shelf"] {
+        let world = ready().await?;
+        ink(&world).await?;
+        clock_at(&world, "2026-12-28T09:00:00Z");
+        match what {
+            "batch" => {
+                xlarge_module_stock::actions::keep_in_batches(
+                    &world.handle,
+                    xlarge_module_stock::model::KeepingInBatches {
+                        sku: "INK".into(),
+                        batches: true,
+                    },
+                )
+                .await?;
+            }
+            "serial" => {
+                xlarge_module_stock::actions::keep_by_serial(
+                    &world.handle,
+                    xlarge_module_stock::model::KeepingBySerial {
+                        sku: "INK".into(),
+                        serials: true,
+                    },
+                )
+                .await?;
+            }
+            _ => {
+                ink_arrives(&world, "2", "20", "2026-12-28").await?;
+            }
+        }
+        if what == "shelf" {
+            rename_shelf(&world, "STOCK", "GONE").await?;
+        }
+        let online = ink_sold_online(&world, "1").await.expect_err(what).code;
+        for _ in 0..2 {
+            let late = ink_sent_late(&world, "1", "2026-12-28T08:00:00Z").await;
+            assert_eq!(late.expect_err(what).code, online, "{what}");
+            assert_eq!(completed(&world).await?, 0, "{what}");
+        }
+        if what == "shelf" {
+            rename_shelf(&world, "GONE", "STOCK").await?;
+            ink_sent_late(&world, "1", "2026-12-28T08:00:00Z").await?;
+            assert_eq!(
+                ink_on(&world, "2026-12-28", "20").await?,
+                (d("1"), d("10"), d("10"))
+            );
+        }
+    }
+    Ok(())
+}
 #[tokio::test]
 async fn second_handover_touches_the_ledger_month_key() -> Result<()> {
     let world = ready().await?;
@@ -1024,7 +1135,8 @@ async fn ink_sent_late(world: &World, qty: &str, sold: &str) -> Result<serde_jso
 }
 
 /// What the stock list shows at the end of `day`, and what the stock account
-/// holds then: `paid` less every cost of goods told to the books by that day.
+/// holds then: `paid` less every cost of goods told to the books by that day,
+/// and what came back of it.
 async fn ink_on(world: &World, day: &str, paid: &str) -> Result<(Decimal, Decimal, Decimal)> {
     let rows = xlarge_module_stock::worth::on_day(
         &world.handle,
@@ -1036,17 +1148,21 @@ async fn ink_on(world: &World, day: &str, paid: &str) -> Result<(Decimal, Decima
         .iter()
         .find(|row| row.sku == "INK")
         .map_or((Decimal::ZERO, Decimal::ZERO), |row| (row.qty, row.value));
-    let costs: Vec<String> = world
+    let mut costs = world
         .handle
         .conn()
         .query(
             "SELECT VALUE payload.amount FROM _outbox WHERE name = 'books.entry_due'
-             AND payload.kind = 'delivery.cost' AND payload.day <= $day",
+             AND payload.kind = 'delivery.cost' AND payload.day <= $day;
+             SELECT VALUE payload.amount FROM _outbox WHERE name = 'books.entry_due'
+             AND payload.kind = 'return.cost' AND payload.day <= $day",
         )
         .bind(("day", day.to_owned()))
-        .await?
-        .take(0)?;
-    let out: Decimal = costs.iter().map(|cost| d(cost)).sum();
+        .await?;
+    let back: Vec<String> = costs.take(1)?;
+    let costs: Vec<String> = costs.take(0)?;
+    let out = costs.iter().map(|cost| d(cost)).sum::<Decimal>()
+        - back.iter().map(|cost| d(cost)).sum::<Decimal>();
     Ok((
         qty.normalize(),
         listed.round_dp(2).normalize(),
@@ -1234,5 +1350,136 @@ async fn late_sale_and_a_month_closing_at_the_same_moment_do_not_both_land() -> 
     let row = &next.sales[0].sale.row;
     assert_eq!(row.completed_on.as_deref(), Some("2027-01-01"));
     assert_eq!(row.date_reason.as_deref(), Some("closed"));
+    Ok(())
+}
+
+/// Sold on 31 January, and February is closed when the sale comes in on
+/// 1 March. January is open, and still no day of it: February carried its
+/// balance. Goods, sale, receipt, books, count and points take 1 March.
+#[tokio::test]
+async fn late_sale_before_a_closed_month_carries_one_day() -> Result<()> {
+    for closes_after_numbering in [false, true] {
+        let world = ready().await?;
+        ink(&world).await?;
+        clock_at(&world, "2027-01-20T09:00:00Z");
+        ink_arrives(&world, "10", "100", "2027-01-20").await?;
+        clock_at(&world, "2027-01-31T18:00:00Z");
+        // The drawer holds the 120 of the sale the server has not seen.
+        counted(&world, "120").await?;
+        clock_at(&world, "2027-03-01T09:00:00Z");
+        let close = "CREATE type::record('fiscal_period', '2027-02') SET state = 'closed'";
+        let told = "SELECT VALUE { kind: payload.kind, day: payload.day } FROM _outbox
+            WHERE name = 'books.entry_due'
+              AND (payload.kind != 'counter.over' OR payload.day != '2027-01-31')";
+        if closes_after_numbering {
+            let sending = ink_sent_late(&world, "1", "2027-01-31T09:00:00Z");
+            db::stopped_after(|body| body.contains("state = 'completing', cash"), sending).await;
+        }
+        world.handle.conn().query(close).await?.check()?;
+        let late = ink_sent_late(&world, "1", "2027-01-31T09:00:00Z").await?;
+        assert_eq!(late["completedOn"], "2027-03-01");
+        assert_eq!(late["dateReason"], "closed_later");
+        let note = late["dateNote"].as_str().expect("a reason");
+        assert!(note.contains("a month after the sale"), "{note}");
+        let id = late["id"].as_str().expect("an id");
+        let moment = xlarge_module_pos::published::offline_moment(&world.owner, id).await?;
+        assert_eq!(
+            moment.expect("points").date_naive().to_string(),
+            "2027-03-01"
+        );
+        let moved = "SELECT id FROM stock_move WHERE reason = 'issue' AND moved_on = '2027-03-01'";
+        assert_eq!(count(&world, moved).await?, 2);
+        let told: Vec<serde_json::Value> = world.handle.conn().query(told).await?.take(0)?;
+        // The receipt of the goods is the test's own and tells nothing.
+        let kinds: Vec<&str> = told.iter().filter_map(|row| row["kind"].as_str()).collect();
+        for kind in ["delivery.cost", "counter.cash", "counter.over"] {
+            assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
+        }
+        for row in &told {
+            assert_eq!(row["day"], "2027-03-01", "{row}");
+        }
+        for (day, qty, value) in [("2027-02-28", "10", "100"), ("2027-03-01", "9", "90")] {
+            assert_eq!(
+                ink_on(&world, day, "100").await?,
+                (d(qty), d(value), d(value)),
+                "{day}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// February is read as open and its close is not written yet when a sale of
+/// 31 January lands. The close must be made again, on a balance with the sale.
+#[tokio::test]
+async fn late_sale_and_a_later_month_closing_at_the_same_moment_do_not_both_land() -> Result<()> {
+    let world = ready().await?;
+    ink(&world).await?;
+    clock_at(&world, "2027-01-20T09:00:00Z");
+    ink_arrives(&world, "10", "100", "2027-01-20").await?;
+    clock_at(&world, "2027-03-01T09:00:00Z");
+    let closing = surrealdb::Surreal::clone(world.handle.conn())
+        .begin()
+        .await?;
+    closing
+        .query("CREATE type::record('fiscal_period', '2027-02') SET state = 'closed'")
+        .await?
+        .check()?;
+    let late = ink_sent_late(&world, "1", "2027-01-31T09:00:00Z").await?;
+    assert_eq!(late["completedOn"], "2027-01-31");
+    assert!(
+        closing.commit().await.is_err(),
+        "the close stood on a balance without the sale"
+    );
+    Ok(())
+}
+
+/// Two for 20 on the shelf and three sold: one short, worth 10 less than
+/// nothing. The three come back at the 30 they left at, before the missing
+/// goods are entered, after them at a dearer price, and to a shelf that never
+/// had any.
+#[tokio::test]
+async fn late_sale_undone_puts_the_goods_back_at_what_they_left_at() -> Result<()> {
+    use xlarge_module_pos::{counter, model::Reversing};
+    for (held, paid, entered, dearer, short, after) in [
+        ("2", "20", "0", "0", ("-1", "-10"), ("2", "20")),
+        ("2", "20", "10", "120", ("-1", "-10"), ("12", "140")),
+        ("0", "0", "0", "0", ("-3", "0"), ("0", "0")),
+        ("0", "0", "10", "120", ("-3", "0"), ("10", "120")),
+    ] {
+        let world = ready().await?;
+        ink(&world).await?;
+        clock_at(&world, "2026-12-28T09:00:00Z");
+        if held != "0" {
+            ink_arrives(&world, held, paid, "2026-12-28").await?;
+        }
+        clock_at(&world, "2027-01-02T09:00:00Z");
+        let late = ink_sent_late(&world, "3", "2026-12-31T09:00:00Z").await?;
+        let (qty, value) = (d(short.0), d(short.1));
+        assert_eq!(
+            ink_on(&world, "2026-12-31", paid).await?,
+            (qty, value, value)
+        );
+        if entered != "0" {
+            ink_arrives(&world, entered, dearer, "2027-01-02").await?;
+        }
+        counter::reverse(
+            &world.owner,
+            Reversing {
+                id: late["id"].as_str().expect("an id").into(),
+                version: late["version"].as_i64().expect("a version"),
+                reason: "Returned".into(),
+            },
+        )
+        .await?;
+        let (qty, value) = (d(after.0), d(after.1));
+        let all = (d(paid) + d(dearer)).to_string();
+        assert_eq!(
+            ink_on(&world, "2027-01-02", &all).await?,
+            (qty, value, value),
+            "{held} held, {entered} entered"
+        );
+        assert_eq!(shortage(&world, "INK").await?.1, Vec::<String>::new());
+    }
     Ok(())
 }

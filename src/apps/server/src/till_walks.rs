@@ -423,3 +423,51 @@ async fn review_approval_keeps_the_arrival_clock() -> Result<()> {
     assert_eq!(rows[0]["code"], "SAT-2026-0001");
     Ok(())
 }
+
+/// Sold on 30 November and sent two days later. The manager answers in
+/// January, when December is closed: neither the day of the sale nor the day
+/// it came in is free, so all of it is written on the day of the answer. The
+/// reason is the sale's own, a month after it closed.
+#[tokio::test]
+async fn a_late_approval_past_a_closed_month_writes_the_sale_on_one_day() -> Result<()> {
+    use xlarge_platform::clock::Clock;
+    let desk = Till::open_at(Some("2026-11-30T08:00:00Z")).await;
+    desk.gated().await;
+    let db = &desk.server.db;
+    db.set_clock(Clock::fixed("2026-12-02T10:00:00Z").expect("arrival"));
+    desk.call(
+        "pos.flush_offline",
+        json!({"till":desk.till,"tillNow":"2026-12-02T10:00:00Z",
+        "sales":[{"key":"wait","localCode":"L-wait","cash":"120","soldAt":"2026-11-30T10:00:00Z",
+        "lines":[{"product":"PAPER","qty":"1"}]}]}),
+    )
+    .await;
+    db.set_clock(Clock::fixed("2027-01-05T10:00:00Z").expect("decision"));
+    let handle = db.tenant(&desk.server.tenant).await?;
+    handle
+        .conn()
+        .query("CREATE type::record('fiscal_period', '2026-12') SET state = 'closed'")
+        .await?
+        .check()?;
+    desk.decide(&desk.inbox().await[0], "approved").await;
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT completed_on, date_reason, code FROM pos_sale WHERE local_code = 'L-wait';
+             SELECT VALUE moved_on FROM stock_move WHERE reason = 'issue';
+             SELECT VALUE payload.day FROM _outbox WHERE payload.reference = 'SAT-2027-0001';",
+        )
+        .await?;
+    let sales: Vec<Value> = found.take(0)?;
+    assert_eq!(
+        sales,
+        [
+            json!({ "completed_on": "2027-01-05", "date_reason": "closed_later", "code": "SAT-2027-0001" })
+        ]
+    );
+    let moved: Vec<String> = found.take(1)?;
+    let booked: Vec<String> = found.take(2)?;
+    assert_eq!((moved.len(), booked.len()), (2, 2));
+    assert!(moved.iter().chain(&booked).all(|day| day == "2027-01-05"));
+    Ok(())
+}

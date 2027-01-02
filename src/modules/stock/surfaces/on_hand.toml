@@ -1,6 +1,6 @@
 # What is on hand (spec 016): per product, how much the internal shelves hold,
 # how much is held for orders, how much is free, and its reorder point, a low
-# one marked; and below, per batch and place, with the batch's last day.
+# one marked, and one below zero on a shelf too; and below, per batch and place, with the batch's last day.
 
 surface = "stock.on_hand"
 title = "stock.title.on_hand"
@@ -69,7 +69,7 @@ format = "decimal"
 field = "state"
 label = "stock.field.level"
 enum_prefix = "stock.level."
-tones = { low = "danger", enough = "success", none = "neutral" }
+tones = { short = "danger", low = "danger", enough = "success", none = "neutral" }
 
 [[components]]
 id = "expiring_card"

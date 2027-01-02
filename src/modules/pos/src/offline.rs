@@ -13,7 +13,6 @@
 
 use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
-use xlarge_platform::books::MONTH_CLOSED;
 use xlarge_platform::clock::LocalDay;
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
@@ -101,6 +100,32 @@ pub(crate) struct Booking {
     pub reason: Option<&'static str>,
 }
 
+/// Why the books no longer take a sale on the day of `at`: its month is
+/// closed, or a later one, whose opening balance that day is part of.
+async fn closed_since(ctx: &Ctx, at: DateTime<Utc>) -> Result<Option<&'static str>> {
+    let day = |at| LocalDay::of(at, ctx.timezone()).date.to_string();
+    let mut asked = ctx
+        .handle()
+        .conn()
+        .query(
+            "RETURN fn::books_closed($day);
+             RETURN fn::books_closed_between($day, $today);",
+        )
+        .bind(("day", day(at)))
+        .bind(("today", day(ctx.now())))
+        .await?
+        .check()?;
+    let own: Option<bool> = asked.take(0)?;
+    let since: Option<bool> = asked.take(1)?;
+    Ok(if own == Some(true) {
+        Some("closed")
+    } else if since == Some(true) {
+        Some("closed_later")
+    } else {
+        None
+    })
+}
+
 impl Transmission {
     fn corrected(
         self,
@@ -118,19 +143,18 @@ impl Transmission {
 
     async fn book(self, ctx: &Ctx, till: &str, sold: Option<DateTime<Utc>>) -> Result<Booking> {
         let mut candidate = self.corrected(sold);
-        if let Ok(at) = candidate {
-            let day = LocalDay::of(at, ctx.timezone()).date.to_string();
-            let closed: Option<bool> = ctx
-                .handle()
-                .conn()
-                .query(format!("RETURN {MONTH_CLOSED}"))
-                .bind(("period_day", day))
-                .await?
-                .take(0)?;
-            if closed == Some(true) {
-                candidate = Err("closed");
-            }
+        if let Ok(at) = candidate
+            && let Some(reason) = closed_since(ctx, at).await?
+        {
+            candidate = Err(reason);
         }
+        // The day it came in, unless that one closed too while the sale
+        // waited for a manager. Then it is today.
+        let arrival = if candidate.is_err() && closed_since(ctx, self.received).await?.is_some() {
+            ctx.now()
+        } else {
+            self.received
+        };
         let handle = ctx.handle();
         let (open, companies) = company::bound(handle);
         // A counted shift still owns sales rung up during its interval. When
@@ -169,7 +193,7 @@ impl Transmission {
                 .ok_or_else(|| AppError::new("pos.no_open_session"))?
                 .id
         };
-        let at = candidate.unwrap_or(self.received);
+        let at = candidate.unwrap_or(arrival);
         Ok(Booking {
             session,
             at,

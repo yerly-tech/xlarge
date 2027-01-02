@@ -216,6 +216,7 @@
 "stock.field.reorder_point" = "Yeniden sipariş noktası"
 "stock.field.level" = "Seviye"
 "stock.level.low" = "Sipariş noktasında ya da altında"
+"stock.level.short" = "Sıfırın altında: mal, girişi yapılmadan satılmış"
 "stock.level.enough" = "Yeterli"
 "stock.level.none" = "Sipariş noktası yok"
 "stock.reorder_point_negative" = "Yeniden sipariş noktası sıfırın altında olamaz."

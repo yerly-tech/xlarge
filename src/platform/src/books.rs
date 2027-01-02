@@ -17,25 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
 
-/// A workspace without accounting has no closed months. A caller binds
-/// the local business date as `$period_day` in its own transaction.
-pub const MONTH_CLOSED: &str = "{
-    LET $month = type::record('fiscal_period', string::slice($period_day, 0, 7));
-    IF record::exists($month) THEN $month.state = 'closed' ELSE false END
-}";
-
-/// Share the ledger's write conflict with a concurrent close or reopening.
-/// Bind the business date as for MONTH_CLOSED. Never create accounting
-/// tables in a workspace that has no ledger.
-pub const GUARD_MONTH: &str = "
-    IF schema::table::exists('fiscal_period_key') {
-        UPSERT type::record('fiscal_period_key', string::slice($period_day, 0, 7))
-            SET at = time::now();
-    };";
-
 /// Coordinate the date of an outbox entry with a concurrent fiscal close.
 /// Periods are workspace-wide. An absent period (also without books) is open.
 /// Bind the requested month as $month and use $month_closed in this transaction.
+/// A write that depends on several months runs it once for each, and asks
+/// `fn::books_closed` or `fn::books_closed_between` about a day.
 pub const CHECK_MONTH: &str = "
     LET $month_closed = IF schema::table::exists('fiscal_period') {
         UPSERT type::record('fiscal_period_key', $month) SET at = time::now();
@@ -398,6 +384,42 @@ pub async fn rebuilt(ctx: &crate::context::Ctx) -> Result<Vec<Rebuilt>> {
            AND ($xl_open = true OR after.company IN $xl_companies)"
     ).bind(("since",since.to_string())).bind(("xl_open",open)).bind(("xl_companies",companies))
         .await?.check()?;
+    Ok(response.take(0)?)
+}
+
+/// A shelf below zero: a till sold goods without a connection that nobody has
+/// entered yet. The ledger check lists it until they are entered.
+#[derive(surrealdb::types::SurrealValue)]
+pub struct Short {
+    pub id: String,
+    pub sku: String,
+    pub place: String,
+    pub qty: Decimal,
+    /// The last day goods moved there, where the shelf says.
+    pub day: Option<String>,
+    pub company: String,
+}
+
+pub async fn short_shelves(ctx: &crate::context::Ctx) -> Result<Vec<Short>> {
+    let (open, companies) = crate::company::bound(ctx.handle());
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(
+            "RETURN IF schema::table::exists('stock_on_hand') {
+                 SELECT key AS id, product.sku AS sku, location.code AS place, qty,
+                        last_day AS day,
+                        record::id(location.warehouse.company ?? company:the) AS company
+                 FROM stock_on_hand
+                 WHERE qty < 0dec AND location.kind = 'internal' AND owner = NONE
+                   AND ($xl_open = true
+                        OR record::id(location.warehouse.company ?? company:the) IN $xl_companies)
+             } ELSE { [] }",
+        )
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .check()?;
     Ok(response.take(0)?)
 }
 

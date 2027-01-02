@@ -347,6 +347,7 @@
 "pos.date.future" = "The till showed {time}. The sale was recorded on {day} because the corrected time was in the future."
 "pos.date.old" = "The till showed {time}. The sale was recorded on {day} because it was more than 30 days old."
 "pos.date.closed" = "The till showed {time}. The sale was recorded on {day} because the month was closed."
+"pos.date.closed_later" = "The till showed {time}. The sale was recorded on {day} because a month after the sale was already closed."
 "pos.date.session" = "The till showed {time}. The sale was recorded on {day} because no session covered that time."
 "pos.date.missing" = "Till time {time}. The sale was recorded on {day} because the clock information was incomplete."
 "pos.text.late_sales" = "Sales added after the count total {amount} {currency}, including {cash} {currency} in cash. The Z report and counted cash are unchanged. Corrected difference: {difference} {currency}."

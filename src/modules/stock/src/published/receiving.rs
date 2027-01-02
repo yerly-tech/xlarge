@@ -487,6 +487,66 @@ pub async fn unsell_moves(
     unwritten(handle, by, "return", moving, on_day).await
 }
 
+/// The goods of a [`recorded_sale`] undone, under the key it was recorded by.
+/// Each line comes back at the cost it left at. The average of today would
+/// not do: on a shelf below zero there is none, and the goods would come back
+/// worth nothing. A line the key does not know comes back at the average, as
+/// [`unsell_moves`] brings it.
+pub async fn recorded_return(
+    handle: &Handle,
+    by: &str,
+    key: &str,
+    lines: Vec<Selling>,
+    on_day: &str,
+) -> Result<SaleMoves> {
+    #[derive(serde::Deserialize, SurrealValue)]
+    struct Left {
+        product: String,
+        qty: Decimal,
+        cost: Decimal,
+    }
+    let reference = lines.first().map(|line| line.reference.trim().to_string());
+    let mut back = unsell_moves(handle, by, lines, on_day).await?;
+    let writer = company::write_company(handle, None)?;
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT record::id(product) AS product, math::abs(qty) AS qty,
+                    math::abs(value) AS cost
+             FROM stock_move_cost
+             WHERE reference = $reference AND reason = 'issue'
+               AND move.counter_sale = type::record('stock_counter_sale', [$writer, $counter_key])
+               {READ_AND}"
+        ))
+        .bind(("reference", reference))
+        .bind(("writer", writer))
+        .bind(("counter_key", key.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let mut left: Vec<Left> = response.take(0).map_err(AppError::from)?;
+    let moves = back
+        .binds
+        .iter_mut()
+        .filter(|(name, _)| *name == "moves")
+        .filter_map(|(_, rows)| rows.as_array_mut())
+        .flatten();
+    for row in moves {
+        let qty = row["qty"].as_str().and_then(|qty| qty.parse().ok());
+        let found = left
+            .iter()
+            .position(|one| row["product_id"] == one.product.as_str() && qty == Some(one.qty));
+        if let Some(at) = found {
+            row["paid_value"] = left.swap_remove(at).cost.to_string().into();
+        }
+    }
+    Ok(back)
+}
+
 /// Several moves of one reason, checked and named, not yet written.
 pub(crate) async fn unwritten(
     handle: &Handle,

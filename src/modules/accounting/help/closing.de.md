@@ -9,7 +9,7 @@ asks = ["Monatsabschluss machen", "Rechnung taucht in der Buchhaltung nicht auf"
 Ausgestellte Rechnungen, Zahlungen und Rückgaben werden jede Nacht gebucht. Nach der Prüfung kann der Inhaber den Monat abschließen.
 
 ## So geht es
-1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Buchungsprüfung**. Hier stehen, Fehler zuerst, Belege, die nicht oder mit anderem Betrag gebucht sind oder auf einen abgeschlossenen Monat warten.
+1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Buchungsprüfung**. Hier stehen, Fehler zuerst, Belege, die nicht oder mit anderem Betrag gebucht sind oder auf einen abgeschlossenen Monat warten. Auch Lagerplätze unter null stehen hier: Dort wurde Ware verkauft, bevor sie erfasst war.
 2. Möchten Sie vor dem Nachtlauf buchen, klicken Sie auf **Jetzt buchen** und bestätigen Sie.
 3. Unter **Buchungsprofile** sehen Sie, auf welche Konten jeder Beleg gebucht wird. Geht eine Zeile auf ein falsches Konto, klicken Sie auf **Konto ändern**, wählen Sie den **Beleg**, geben Sie die Nummer aus der Spalte **Zeile** ein und wählen Sie das richtige **Konto**. Nach Ihrer Bestätigung gehen künftige Buchungen auf dieses Konto.
 4. Zum Abschließen öffnen Sie **Perioden**, tragen den **Monat** ein (etwa 2026-09) und klicken auf **Monat abschließen**. Bestätigen Sie den Abschluss.

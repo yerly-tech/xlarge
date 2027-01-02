@@ -775,7 +775,8 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
         "modules/pos/src/counter/completion.rs",
         "moves",
-        "`published::sale_moves`'s or `published::unsell_moves`'s statement, which is stock's own: the literal \
+        "the statement of stock's `published::sale_moves`, `recorded_sale`, `unsell_moves` or \
+         `recorded_return`, which is stock's own: the literal \
          statements of one move run per row of the bound `$moves`; every value is \
          bound, so a sale and its goods are one write",
     ),

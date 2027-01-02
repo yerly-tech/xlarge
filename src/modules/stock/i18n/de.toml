@@ -224,6 +224,7 @@
 "stock.field.reorder_point" = "Meldebestand"
 "stock.field.level" = "Stand"
 "stock.level.low" = "Auf oder unter Meldebestand"
+"stock.level.short" = "Unter null: verkauft, bevor die Ware erfasst war"
 "stock.level.enough" = "Ausreichend"
 "stock.level.none" = "Kein Meldebestand"
 "stock.reorder_point_negative" = "Ein Meldebestand kann nicht unter null liegen."
