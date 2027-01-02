@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 65 |
+| Schema version | 69 |
 
 ## What it holds
 
@@ -116,7 +116,8 @@ arrive here as a move.
 - **Transfers** (`stock_transfer`, `stock_transfer_line`, spec 017): from one
   shelf to another, `TRF-2026-0001`; a draft gathers lines, sending moves them
   into in transit, receiving moves them onto the second shelf at the cost they
-  left with, even if another receipt moved the average while they waited.
+  left with, even if another receipt moved the average while they waited. Goods
+  that left at nothing, the product having no average, arrive at nothing.
 - **A bill's share of the stock value** (`stock_value_share`): a supplier's
   bill that is not what its receipts were received at moves 153, so it moves
   the stock value by the same amount. Purchase runs stock's statement in the
@@ -126,6 +127,8 @@ arrive here as a move.
   nothing and no share takes the running value below nought; what the shelf
   cannot carry goes from 153 to the cost of goods (`delivery.cost`, or
   `return.cost` for a cheaper bill, document `supplier_invoice:<id>:left`).
+  A landed cost whose goods are all sold, with none on its way, does the same
+  (`stock_landed_cost:<id>:left`).
 
 ## What a workspace starts with
 
@@ -153,7 +156,21 @@ Granting the module seeds, once ever:
 - **Nothing goes below zero on a shelf.** Only `internal` places are held to
   it: a supplier place counts everything that ever came from it and is rightly
   negative. The refusal says where, how much is there and how much was asked
-  (`stock.would_go_negative`, `stock.lot_would_go_negative`).
+  (`stock.would_go_negative`, `stock.lot_would_go_negative`). The one exception
+  is a till's sale made without a connection (`published::recorded_sale`): the
+  goods are gone, so it is written and the shelf is short until they are
+  entered. The list on hand marks such a product `short`, and the ledger check
+  lists the shelf.
+- **A count between a late sale and its arrival is asked for again.** The
+  count had the goods gone and the sale takes them once more. The sale is
+  written as it is and nothing is put back by itself. The list on hand marks
+  the product `recount` and the ledger check lists the sale with its product
+  and shelf, from the closing of that count until a later one of the same goods
+  there is closed (`stock_counter_sale.recount_lines`, read by the platform's
+  `books::recounts`). A sale undone is asked about no more, unless the count
+  had its goods gone: they are on the shelf again and not in the books. A
+  shortage of the first count that is approved after the later one takes the
+  goods once more, so the later one does not answer while it waits.
 - **A product kept in batches moves by batch**, never by its total
   (`stock.lot_required`); a batch belongs to its own product
   (`stock.lot_of_another_product`).
@@ -178,8 +195,26 @@ Granting the module seeds, once ever:
   and a move with no outside end may not carry any
   (`stock.value_belongs_on_a_shelf`, `stock.value_needs_an_outside`). The other
   sign is refused (`stock.value_against_the_quantity`): a receipt of a negative
-  value, or a return of a positive one. Zero is accepted either way. Goods that
-  left for transit at a negative average arrive at the average of their moment.
+  value, or a return of a positive one. Zero is accepted either way. Only a cost
+  the code carries over from another line may have it: a late sale undone, goods
+  made from the last of a shelf, a transfer. Goods that left for transit at a
+  negative average arrive at the average of their moment, unless a late sale
+  once took the product below zero: then they bring the cost they left at.
+- **A shelf below zero has an average where it carries a value**: what it owes
+  by how many it is short. A surplus comes in at it. A cost goes to the books
+  with its sign (ADR 0036).
+- **Goods with a price settle what was sold before they came.** Where a product
+  is below zero, the part of them that covers what is missing was carried at
+  the average and costs its own price. The difference is cost of sales
+  (`delivery.cost`, document `stock_move:<id>:settled`, on the day of the
+  goods, with its sign) and off the stock value, in the same write. What is
+  left is worth its own price, what is still missing keeps its average, and an
+  empty product carries nothing. The line keeps it in
+  `stock_move_cost.settled`. Every way in does it: a receipt, production, a
+  return, a transfer that arrives. Goods on their way are not missing, and a
+  move between two shelves settles nothing. A late sale undone brings back the
+  pieces covered since (`stock_move_cost.covered`) at the price of the goods
+  that covered them, and the rest at what the sale took.
 - **Consignment is counted and not valued.** A line with an owner keeps its
   own balance and stays out of the moving average and out of what a sales
   order may promise (`stock.consignment_is_not_valued`).
@@ -250,7 +285,8 @@ batch's code as typed — off a label or a scanner), a stocktake difference in
 two steps that says who decides before it is sent (`stock.adjust_form`), and
 keeping a product in batches (`stock.batches_form`, found from the palette).
 What is on hand (`stock.on_hand`): per product on hand, held, free and its
-reorder point. It lists every batch by place and flags batches expiring
+reorder point, and a mark where a shelf is below zero or has to be
+counted again. It lists every batch by place and flags batches expiring
 within the product's alert window, which defaults to thirty days.
 A batch's screen (`stock.lot`) with its places, events and moves, and its
 label (`stock.lot_label`, a QR code of its code). The places (`stock.places`,

@@ -413,11 +413,14 @@ pub async fn sale_moves(
 /// A completed till sale, including all its lines, for the caller's transaction.
 /// The caller supplies a stable sale key within the company. A rollback also
 /// releases the key. Ordinary sales and service jobs still use `sale_moves`.
+/// `at` is the moment the goods left: a shelf counted since is asked to be
+/// counted again (`xlarge_platform::books::recounts`).
 pub async fn recorded_sale(
     handle: &Handle,
     by: &str,
     key: &str,
     lines: Vec<Selling>,
+    at: chrono::DateTime<chrono::Utc>,
     sold: chrono::NaiveDate,
     today: chrono::NaiveDate,
 ) -> Result<SaleMoves> {
@@ -432,6 +435,7 @@ pub async fn recorded_sale(
     let mut sale = sale_moves(handle, by, lines, &sold.to_string()).await?;
     sale.binds.push(("counter_key", key.to_owned().into()));
     sale.binds.push(("counter_today", today.to_string().into()));
+    sale.binds.push(("counter_sold_at", at.to_rfc3339().into()));
     sale.statement = crate::actions::counter_statement(&sale.statement);
     Ok(sale)
 }
@@ -485,6 +489,77 @@ pub async fn unsell_moves(
         })
         .collect();
     unwritten(handle, by, "return", moving, on_day).await
+}
+
+/// The goods of a [`recorded_sale`] undone, under the key it was recorded by.
+/// As many of them as were covered since come back at the price of the goods
+/// that covered them, the rest at what the sale took for them, with its sign
+/// (`actions::undone_moves_statement`). The average of today would not do: goods
+/// entered since at another price have moved it. A line the key does not know
+/// comes back at the average, as [`unsell_moves`] brings it.
+pub async fn recorded_return(
+    handle: &Handle,
+    by: &str,
+    key: &str,
+    lines: Vec<Selling>,
+    on_day: &str,
+) -> Result<SaleMoves> {
+    #[derive(serde::Deserialize, SurrealValue)]
+    struct Left {
+        line: String,
+        product: String,
+        qty: Decimal,
+    }
+    let reference = lines.first().map(|line| line.reference.trim().to_string());
+    let mut back = unsell_moves(handle, by, lines, on_day).await?;
+    let writer = company::write_company(handle, None)?;
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT record::id(move) AS line, record::id(product) AS product,
+                    math::abs(qty) AS qty
+             FROM stock_move_cost
+             WHERE reference = $reference AND reason = 'issue'
+               AND move.counter_sale = type::record('stock_counter_sale', [$writer, $counter_key])
+               {READ_AND}"
+        ))
+        .bind(("reference", reference))
+        .bind(("writer", writer))
+        .bind(("counter_key", key.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let mut left: Vec<Left> = response.take(0).map_err(AppError::from)?;
+    let moves = back
+        .binds
+        .iter_mut()
+        .filter(|(name, _)| *name == "moves")
+        .filter_map(|(_, rows)| rows.as_array_mut())
+        .flatten();
+    for row in moves {
+        let Some(qty) = row["qty"]
+            .as_str()
+            .and_then(|qty| qty.parse::<Decimal>().ok())
+        else {
+            continue;
+        };
+        // The line of that many, or one that a part of comes back.
+        let of = |one: &Left| row["product_id"] == one.product.as_str();
+        let found = left
+            .iter()
+            .position(|one| of(one) && one.qty == qty)
+            .or_else(|| left.iter().position(|one| of(one) && one.qty > qty));
+        if let Some(at) = found {
+            left[at].qty -= qty;
+            row["undoes"] = left[at].line.as_str().into();
+        }
+    }
+    back.statement = crate::actions::undone_moves_statement();
+    Ok(back)
 }
 
 /// Several moves of one reason, checked and named, not yet written.

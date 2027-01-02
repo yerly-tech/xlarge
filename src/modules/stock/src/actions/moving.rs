@@ -445,6 +445,7 @@ fn move_body(books: &str) -> String {
                  count_checked = $check_count ?? NONE,
                  qty = type::decimal($qty), reason = $reason,
                  value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
+                 carried = $carried ?? NONE, undone = $undone ?? NONE,
                  reference = $reference ?? NONE,
                  by = type::record('app_user', $by), moved_on = $on_day,
                  unit = type::record('uom', $unit_id),
@@ -457,12 +458,15 @@ fn move_body(books: &str) -> String {
                  counter_sale = $counter_id ?? NONE,
                  qty = -type::decimal($qty), reason = $reason,
                  value = IF $from_is_a_shelf THEN $paid ELSE NONE END,
+                 arrived = IF $from_is_a_shelf AND $to_is_a_shelf THEN $in_id ELSE NONE END,
                  reference = $reference ?? NONE,
                  by = type::record('app_user', $by), moved_on = $on_day,
                  unit = type::record('uom', $unit_id),
                  value_currency = $rate_currency ?? NONE,
                  value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  value_rate_day = $rate_day ?? NONE;
+             -- What goods with a price settled of the sales before them.
+             IF $to_is_a_shelf AND $paid != NONE {{ {settle} }};
              -- `$paid` is what the supplier's return invoice takes off 153.
              -- Where the shelf gave up another amount, the last of it or less
              -- than that being there, the rest goes between 153 and 621, as a
@@ -493,6 +497,9 @@ fn move_body(books: &str) -> String {
              -- Scrap from a shelf into a scrap place is owed to the books at
              -- the shelf line's cost (spec 143). A transfer between shelves,
              -- and a line that cost nothing, post nothing: 153 did not move.
+             -- The cost keeps its sign. What empties a shelf that carries less
+             -- than nothing costs less than nothing, and the same kind posts
+             -- it the other way round.
              LET $books_kind =
                  IF $from_is_a_shelf AND (SELECT VALUE kind FROM $to)[0] = 'customer'
                      THEN $delivery_cost
@@ -509,14 +516,50 @@ fn move_body(books: &str) -> String {
                  LET $books_company = record::id($move_company);
                  LET $books_lines = SELECT record::id(product) AS product,
                          product.sku AS sku, product.name AS name,
-                         <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost
+                         <string> math::abs(qty) AS qty,
+                         <string> (IF $from_is_a_shelf THEN 0dec - value ELSE value END) AS cost
                      FROM stock_move_cost WHERE move = type::record('stock_move', $books_line);
-                 LET $books_amount = math::abs((SELECT VALUE value FROM stock_move_cost
-                     WHERE move = type::record('stock_move', $books_line))[0] ?? 0dec);
-                 IF $books_kind != 'stock.scrap' OR $books_amount > 0dec {{
+                 LET $books_value = (SELECT VALUE value FROM stock_move_cost
+                     WHERE move = type::record('stock_move', $books_line))[0] ?? 0dec;
+                 LET $books_amount = IF $from_is_a_shelf THEN 0dec - $books_value
+                                     ELSE $books_value END;
+                 IF $books_kind != 'stock.scrap' OR $books_amount != 0dec {{
                      {books};
                  }};
-             }};"
+             }};",
+        settle = tell_what_was_settled("$in_id"),
+    )
+}
+
+/// Goods with a price of their own that come onto a product below zero settle
+/// what was sold before they came (`stock_move_cost.settled`, written by the
+/// cost rule in the schema). The books are told here, in the transaction and
+/// on the day of the goods and never on the sale's own document: as cost of
+/// sales, with its sign. `line` is the id of the line that came. Every door
+/// such goods come by runs this once: [`move_body`] and a transfer's arrival.
+pub(crate) fn tell_what_was_settled(line: &str) -> String {
+    format!(
+        "LET $settled_line = {line};
+         LET $settled = (SELECT VALUE settled FROM stock_move_cost
+             WHERE move = type::record('stock_move', $settled_line){READ_AND})[0] ?? 0dec;
+         -- The remainder of a division is no money.
+         IF math::abs($settled) > 0.000001dec {{
+             LET $books_kind = '{kind}';
+             LET $books_amount = $settled;
+             LET $books_document = 'stock_move:' + $settled_line + ':settled';
+             LET $books_day = $on_day;
+             LET $books_company = record::id($move_company);
+             -- No customer's: which of them took the goods is not known.
+             LET $books_partner = NONE;
+             LET $books_lines = SELECT record::id(product) AS product,
+                     product.sku AS sku, product.name AS name,
+                     '0' AS qty, <string> settled AS cost
+                 FROM stock_move_cost
+                 WHERE move = type::record('stock_move', $settled_line){READ_AND};
+             {books};
+         }};",
+        kind = books::kind::DELIVERY_COST,
+        books = books::statement(),
     )
 }
 
@@ -710,9 +753,28 @@ pub(crate) fn counter_statement(moves: &str) -> String {
                  THEN $counter_today ELSE $on_day END;
              LET $books_day = $on_day;
              CREATE type::record('stock_counter_sale', [$writer, $counter_key])
-                 SET company = type::record('company', $writer), pending = true;
+                 SET company = type::record('company', $writer), pending = true,
+                     sold_at = type::datetime($counter_sold_at);
              {moves}
-             UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET pending = false;
+             LET $left_at = type::datetime($counter_sold_at);
+             LET $recount_lines = $moves.filter(|$m| {{
+                 LET $product = type::record('product', $m.product_id);
+                 LET $place = type::record('stock_location', $m.from_id);
+                 LET $size = IF ($m.variant_id ?? '') = '' THEN NONE
+                             ELSE type::record('product_variant', $m.variant_id) END;
+                 LET $batch = IF ($m.lot_id ?? NONE) = NONE THEN NONE
+                              ELSE type::record('stock_lot', $m.lot_id) END;
+                 array::len((SELECT VALUE id FROM stock_count_line
+                     WHERE product = $product AND location = $place
+                       AND variant = $size AND lot = $batch
+                       AND counted != NONE AND counted_at > $left_at
+                       AND record::id(count.company) = $writer
+                       AND count.state != 'cancelled' LIMIT 1)) > 0
+             }}).map(|$m| type::record('stock_move', $m.out_id));
+             UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET
+                 pending = false,
+                 recount = IF array::len($recount_lines) > 0 THEN true ELSE NONE END,
+                 recount_lines = IF array::len($recount_lines) > 0 THEN $recount_lines ELSE NONE END;
          }};"
     )
 }
@@ -725,12 +787,101 @@ pub(crate) fn return_moves_statement() -> String {
 }
 
 fn each_move(reference: &'static str, books_reference: &'static str) -> String {
+    each_move_after("", reference, books_reference)
+}
+
+/// `before` runs ahead of each row's write, and may put another row in `$m`.
+fn each_move_after(before: &str, reference: &'static str, books_reference: &'static str) -> String {
     format!(
         "LET $stock_slot = $stock_slot ?? rand::int(0, 127);
          {checks}
-         FOR $m IN $moves {{ {write} }};",
+         FOR $m IN $moves {{ {before} {write} }};",
         checks = check_shelves("$moves"),
         write = write_move(reference, books_reference, "$m.lot_id")
+    )
+}
+
+/// The goods of a late sale undone. A row that names the line its goods left by
+/// (`undoes`) takes its cost here, in the transaction that writes it, so goods
+/// entered at the same moment are counted or come after it.
+pub(crate) fn undone_moves_statement() -> String {
+    each_move_after(
+        &format!("LET $m = {};", what_comes_back()),
+        "$m.reference",
+        "$m.books_reference",
+    )
+}
+
+/// What a late sale's goods come back at. As many of them as were covered since
+/// return at the price of the goods that covered them, the rest at what the sale
+/// took.
+///
+/// A sale's goods are covered from its own line on, until nothing of the product
+/// is missing. Several sales can wait for the same goods. What one of them took
+/// back is off what is left for the next, which then counts from the earliest of
+/// them, so together they bring back what the goods cost and no more.
+fn what_comes_back() -> String {
+    format!(
+        "IF ($m.undoes ?? NONE) = NONE {{ $m }} ELSE {{
+            LET $line = type::record('stock_move', $m.undoes);
+            LET $sold = (SELECT at, qty, value, on_hand_qty, product, variant,
+                    company ?? type::record('company', 'the') AS company
+                FROM stock_move_cost WHERE move = $line{READ_AND})[0];
+            LET $item = $sold.product;
+            LET $size = $sold.variant;
+            LET $of = $sold.company;
+            LET $sold_at = $sold.at;
+            LET $all_there = (SELECT VALUE at FROM stock_move_cost
+                WHERE product = $item AND variant = $size AND at < $sold_at
+                  AND (company ?? type::record('company', 'the')) = $of AND on_hand_qty >= 0dec{READ_AND}
+                ORDER BY at DESC LIMIT 1)[0];
+            LET $there_again = (SELECT VALUE at FROM stock_move_cost
+                WHERE product = $item AND variant = $size AND at > $sold_at
+                  AND (company ?? type::record('company', 'the')) = $of AND on_hand_qty >= 0dec{READ_AND}
+                ORDER BY at LIMIT 1)[0];
+            -- The sales that waited for the same goods and are undone already.
+            LET $undone_before = (SELECT at, qty, freed, freed_value, undoes, undoes.at AS sold_at
+                FROM stock_move_cost
+                WHERE product = $item AND variant = $size AND undoes != NONE
+                  AND (company ?? type::record('company', 'the')) = $of{READ_AND})
+                .filter(|$u| ($all_there = NONE OR $u.sold_at > $all_there)
+                    AND ($there_again = NONE OR $u.sold_at <= $there_again));
+            LET $from = array::min(array::concat([$sold_at],
+                $undone_before.filter(|$u| $u.at > $sold_at).map(|$u| $u.sold_at)));
+            LET $taken = $undone_before.filter(|$u| $u.at > $from);
+            LET $came = (SELECT covered, IF there > 0dec THEN there_value * covered / there
+                             ELSE value * covered / qty END AS cost
+                FROM stock_move_cost
+                WHERE product = $item AND variant = $size AND covered > 0dec AND at > $from
+                  AND ($there_again = NONE OR at <= $there_again)
+                  AND (company ?? type::record('company', 'the')) = $of{READ_AND});
+            LET $left = <decimal>math::sum($came.covered) - <decimal>math::sum($taken.freed);
+            LET $left_value = <decimal>math::sum($came.cost) - <decimal>math::sum($taken.freed_value);
+            LET $qty = type::decimal($m.qty);
+            -- What the sale took from goods that were there was never missing. Of a sale
+            -- that comes back in parts it is the last to come.
+            LET $back = <decimal>math::sum((SELECT VALUE qty FROM stock_move_cost
+                WHERE product = $item AND undoes = $line{READ_AND}));
+            LET $missed = array::min([0dec - $sold.qty, array::max([0dec - $sold.on_hand_qty, 0dec])]);
+            LET $waited = array::min([$qty, array::max([$missed - $back, 0dec])]);
+            LET $freed = array::min([$waited, array::max([$left, 0dec])]);
+            LET $freed_value = IF $freed = 0dec THEN 0dec
+                               ELSE IF $freed = $left THEN $left_value
+                               ELSE $left_value * $freed / $left END;
+            LET $stood = $qty - $waited;
+            LET $rest = $qty - $freed;
+            LET $rest_value = IF $rest = -$sold.qty THEN 0dec - $sold.value
+                              ELSE $rest * $sold.value / $sold.qty END;
+            object::extend($m, {{
+                paid_value: <string>($freed_value + $rest_value), carried: true,
+                undone: {{
+                    line: $m.undoes, freed: $freed, freed_value: $freed_value,
+                    there: $freed + $stood,
+                    there_value: $freed_value + (IF $stood = $rest THEN $rest_value
+                                                 ELSE $rest_value * $stood / $rest END)
+                }}
+            }})
+        }}"
     )
 }
 
@@ -758,6 +909,8 @@ fn write_move(reference: &str, books_reference: &str, lot: &str) -> String {
              LET $qty = $m.qty;
              LET $unit_id = $m.unit_id;
              LET $paid_value = $m.paid_value;
+             LET $carried = $m.carried ?? NONE;
+             LET $undone = $m.undone ?? NONE;
              LET $reason = $m.reason;
              LET $reference = {reference};
              LET $rate_currency = $m.rate_currency;
@@ -933,6 +1086,7 @@ pub async fn cost(handle: &Handle, sku: &str) -> Result<Cost> {
                  unvalued: <decimal>($held.unvalued ?? 0dec),
                  average: IF $qty = 0dec THEN NONE ELSE $value / $qty END,
                  moving: IF ($held.qty ?? 0dec) > ($held.unvalued ?? 0dec)
+                            OR (($held.qty ?? 0dec) < 0dec AND $held.value < 0dec)
                          THEN $held.value / $held.qty ELSE $last END,
              }};",
         ))

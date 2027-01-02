@@ -27,7 +27,7 @@ async fn ready() -> Result<(Db, Handle, Ctx, Ctx)> {
     at_clock(xlarge_platform::clock::Clock::System).await
 }
 
-async fn december() -> Result<(Db, Handle, Ctx, Ctx)> {
+pub(super) async fn december() -> Result<(Db, Handle, Ctx, Ctx)> {
     at_clock(
         xlarge_platform::clock::Clock::fixed("2026-12-30T09:00:00Z").expect("fixed test clock"),
     )
@@ -802,7 +802,7 @@ async fn concurrent_counts_of_different_lines_both_land() -> Result<()> {
     Ok(())
 }
 
-fn line(id: &str, sku: &str, qty: &str) -> transfers::NewTransferLine {
+pub(super) fn line(id: &str, sku: &str, qty: &str) -> transfers::NewTransferLine {
     transfers::NewTransferLine {
         id: id.into(),
         sku: sku.into(),
@@ -1032,7 +1032,7 @@ async fn running_cost(handle: &Handle, sku: &str) -> Result<Vec<serde_json::Valu
         .map_err(AppError::from)
 }
 
-async fn new_product(handle: &Handle, sku: &str) -> Result<()> {
+pub(super) async fn new_product(handle: &Handle, sku: &str) -> Result<()> {
     xlarge_module_products::actions::create(
         handle,
         xlarge_module_products::model::NewRecord {
@@ -1394,7 +1394,7 @@ async fn shirt_on_stock(handle: &Handle, variant: Option<&str>) -> Result<Decima
 }
 
 /// The manager says yes to every step still waiting.
-async fn approve_everything(handle: &Handle, manager: &Ctx) -> Result<usize> {
+pub(super) async fn approve_everything(handle: &Handle, manager: &Ctx) -> Result<usize> {
     let steps: Vec<String> = handle
         .conn()
         .query("SELECT VALUE record::id(id) FROM approval_step WHERE decision = NONE")

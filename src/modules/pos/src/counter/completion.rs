@@ -1,5 +1,7 @@
+use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
-use xlarge_platform::books;
+use xlarge_platform::books::{self, CHECK_MONTH};
+use xlarge_platform::clock::LocalDay;
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -11,7 +13,7 @@ use super::{SERIES, at_places, currency, document_company, sale, session_row, st
 use crate::model::{Paying, Reversing, Sale};
 
 /// The series, made the first time a sale is completed.
-async fn the_series(handle: &Handle) -> Result<()> {
+async fn the_series(handle: &Handle) -> Result<series::Series> {
     series::ensure(
         handle,
         series::NewSeries {
@@ -23,7 +25,6 @@ async fn the_series(handle: &Handle) -> Result<()> {
         },
     )
     .await
-    .map(|_| ())
 }
 
 /// The books' two statements, for the cash and the card halves of one sale:
@@ -65,7 +66,7 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
         .clone()
         .ok_or_else(|| AppError::new("pos.no_open_session"))?;
     let late = session_row(handle, &session).await?.state != "open";
-    if late && !already_paid {
+    if late && !already_paid && now.row.booked_at.is_none() {
         return Err(AppError::new("pos.session_closed"));
     }
     if now.row.lines.is_empty() {
@@ -95,10 +96,40 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
     ctx.refuse_read_only("stock", "pos.complete")?;
 
     // The number and the money, in the step that leaves the draft.
-    the_series(handle).await?;
-    let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
-    let take = series::taking(SERIES, &period, "code")?;
+    let numbering = the_series(handle).await?;
+    let period = numbering.reset()?.period_of(
+        now.row.booked_at.unwrap_or_else(|| ctx.now()),
+        ctx.timezone(),
+    );
+    let mut take = series::taking(SERIES, &period, "code")?;
+    if now.row.booked_at.is_some() {
+        let current = numbering.reset()?.period_of(ctx.now(), ctx.timezone());
+        if period != current {
+            let fallback = series::taking(SERIES, &current, "fallback")?;
+            let original = series::taking(SERIES, &period, "original")?;
+            take = format!(
+                "LET $code = IF fn::books_closed_between($period_day, $current_day) {{
+                {fallback} $fallback
+            }} ELSE {{ {original} $original }};"
+            );
+        }
+    }
     let _one_at_a_time = series::hold(handle).await;
+    if now.row.booked_at.is_some() {
+        series::resume(handle, SERIES, &period, async {
+            handle
+                .company_read()
+                .conn()
+                .query(format!(
+                    "SELECT VALUE code FROM pos_sale WHERE code != NONE {READ_AND}"
+                ))
+                .bind(("xl_open", open))
+                .bind(("xl_companies", companies.clone()))
+                .await?
+                .check()
+        })
+        .await?;
+    }
     let mut taken = handle
         .guarded(format!(
             "{take}
@@ -117,6 +148,11 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
              }};
              RETURN $code;"
         ))
+        .bind("period_day", &now.row.booked_on)
+        .bind(
+            "current_day",
+            LocalDay::of(ctx.now(), ctx.timezone()).date.to_string(),
+        )
         .bind("by_link", already_paid)
         .bind("id", &paying.id)
         .bind("version", paying.version)
@@ -171,13 +207,31 @@ pub(super) async fn resume_at(ctx: &Ctx, till: &str) -> Result<()> {
     Ok(())
 }
 
+/// The reason a queued sale gives for the day it came in, where its handover
+/// found the sale's own month closed, or a later one.
+fn moved_because(code: &str) -> Option<&'static str> {
+    match code {
+        "pos.date.closed" => Some("closed"),
+        "pos.date.closed_later" => Some("closed_later"),
+        _ => None,
+    }
+}
+
 /// Resume handover using the saved number and tender. Only one caller
 /// can move the sale out of `completing`.
 pub(crate) async fn finish_sale(ctx: &Ctx, now: &Sale) -> Result<Sale> {
     ctx.refuse_read_only("stock", "pos.complete")?;
     let handle = ctx.handle();
     let id = &now.row.id;
-    match hand_over(ctx, now).await {
+    // A close between numbering and handover rolls back the entire
+    // handover. Retry once on the current day, keeping the issued number.
+    let result = match hand_over(ctx, now, None).await {
+        Err(err) if now.row.booked_at.is_some() && moved_because(&err.code).is_some() => {
+            hand_over(ctx, now, moved_because(&err.code)).await
+        }
+        result => result,
+    };
+    match result {
         Ok(()) => {
             crate::display::show(handle, &now.row.till, None).await?;
             sale(ctx, id).await
@@ -215,9 +269,78 @@ pub(crate) async fn finish_sale(ctx: &Ctx, now: &Sale) -> Result<Sale> {
     }
 }
 
+/// The count has already debited cash for an overage, or credited it for
+/// a shortage. Offset exactly the late cash, first reducing the overage
+/// and then increasing the shortage. Each leg has its own retry identity.
+fn cash_postings() -> String {
+    let payment = the_books("$cash_");
+    let entry = the_books("$adjust_");
+    format!(
+        "{payment};
+         IF $supplement {{
+             LET $shift = (SELECT difference, company FROM type::record('pos_session', $rung_in)
+                 WHERE state = 'closed'{READ_AND})[0];
+             IF $shift = NONE OR ($shift.company ?? company:the) != type::record('company', $cash_company) {{
+                 THROW '{{\"code\":\"pos.no_such_session\"}}'
+             }};
+             LET $late = type::record('pos_late_cash', [$cash_company, $rung_in]);
+             LET $before_cash = $late.cash ?? 0dec;
+             LET $received = <decimal>$cash_amount;
+             UPSERT $late SET company = type::record('company', $cash_company),
+                 cash = $before_cash + $received;
+             LET $remaining = $shift.difference - $before_cash;
+             LET $over = IF $remaining <= 0dec THEN 0dec
+                         ELSE IF $remaining < $received THEN $remaining ELSE $received END;
+             LET $adjust_day = IF fn::books_closed_between($count_day, $current)
+                 THEN $current ELSE $count_day END;
+             LET $adjust_company = $cash_company;
+             LET $adjust_reference = $rung_in;
+             IF $over > 0dec {{
+                 LET $adjust_document = $cash_document + ':over';
+                 LET $adjust_kind = 'counter.over';
+                 LET $adjust_amount = 0dec - $over;
+                 {entry};
+             }};
+             IF $received > $over {{
+                 LET $adjust_document = $cash_document + ':short';
+                 LET $adjust_kind = 'counter.short';
+                 LET $adjust_amount = $received - $over;
+                 {entry};
+             }};
+         }};"
+    )
+}
+
+/// Every month from `first` to `last`, as the ledger names them.
+fn months(first: NaiveDate, last: NaiveDate) -> Vec<String> {
+    let named = |day: NaiveDate| day.format("%Y-%m").to_string();
+    let end = named(last);
+    first
+        .with_day(1)
+        .into_iter()
+        .flat_map(|month| (0..).map_while(move |more| month.checked_add_months(Months::new(more))))
+        .map(named)
+        .take_while(|month| *month <= end)
+        .collect()
+}
+
+/// When the goods of a queued sale left the shop. A sale `moved` to another
+/// day than its own, because its month is closed, still left at the till's
+/// moment. A till that gave no time, or one still to come, is taken at the
+/// moment the sale is booked at.
+fn left_at(booked: DateTime<Utc>, till: Option<DateTime<Utc>>, moved: bool) -> DateTime<Utc> {
+    match till {
+        Some(till) if moved => till.min(booked),
+        _ => booked,
+    }
+}
+
 /// One transaction: the sale completed, its goods off the shelf, and the books
-/// told. A line the shelf has not got refuses all of it.
-async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
+/// told. A line the shelf has not got refuses all of it, unless the sale comes
+/// from the offline queue: its goods have left the shop, so the shelf goes
+/// below zero and says so. `moved` is why such a sale takes today, unless it
+/// gave a reason before.
+async fn hand_over(ctx: &Ctx, now: &Sale, moved: Option<&'static str>) -> Result<()> {
     let handle = ctx.handle();
     let id = &now.row.id;
     let code = now
@@ -225,7 +348,20 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
         .code
         .clone()
         .ok_or_else(|| AppError::internal("pos.not_numbered"))?;
-    let today = ctx.today().date.format("%Y-%m-%d").to_string();
+    let instant = ctx.now();
+    let current_day = LocalDay::of(instant, ctx.timezone()).date;
+    let sold_on = match (&now.row.booked_on, moved) {
+        (Some(day), None) => day
+            .parse()
+            .map_err(|_| AppError::internal("pos.bad_sale_day"))?,
+        _ => current_day,
+    };
+    let (current, today) = (current_day.to_string(), sold_on.to_string());
+    let left_at = now
+        .row
+        .booked_at
+        .map(|booked| left_at(booked, now.row.till_at, now.row.date_reason.is_some()));
+    let offline = left_at.is_some();
     let (_, places) = currency(ctx).await?;
     let selling = now
         .row
@@ -243,7 +379,20 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
     // The goods leave in the sale's company, whichever one the person has open.
     let company = document_company(handle, "pos_sale", id, "pos.no_such_sale").await?;
     let handle = &handle.working_in(&company)?;
-    let goods = xlarge_module_stock::published::sale_moves(handle, &by, selling, &today).await?;
+    let goods = if let Some(left_at) = left_at {
+        xlarge_module_stock::published::recorded_sale(
+            handle,
+            &by,
+            id,
+            selling,
+            left_at,
+            sold_on,
+            current_day,
+        )
+        .await?
+    } else {
+        xlarge_module_stock::published::sale_moves(handle, &by, selling, &today).await?
+    };
 
     // The books are told the cash, card and transfer halves, each with its
     // share of the VAT. A tip is part of what was paid and no part of the VAT.
@@ -262,7 +411,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
     };
     let cash_vat = now.vat - card_vat - transfer_vat;
     let (cash_books, card_books, transfer_books) = (
-        the_books("$cash_"),
+        cash_postings(),
         the_books("$card_"),
         the_books("$transfer_"),
     );
@@ -276,16 +425,43 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
         "gross": now.due.to_string(),
         "day": today,
     });
+    // The overage or shortage was posted on the count day. The original
+    // sale can be earlier, particularly when a shift ran past midnight.
+    let count_day = if let (Some(session), Some(_)) = (&now.row.session, now.row.booked_at) {
+        let shift = session_row(handle, session).await?;
+        shift
+            .counted_at
+            .or(shift.closed_at)
+            .map(|at| LocalDay::of(at, ctx.timezone()).date)
+    } else {
+        None
+    };
+    // Every month this write may still choose a day in, or carry a balance
+    // through: closing one of them at this moment must see the sale.
+    let guarded = if offline {
+        months(
+            count_day.map_or(sold_on, |day| day.min(sold_on)),
+            current_day,
+        )
+    } else {
+        Vec::new()
+    };
     let moves = &goods.statement;
     let (open, companies) = company::bound(handle);
     // Write the session whose figures change, so a concurrent close must
-    // read them again. Only the link marked paid with the number can carry a
-    // sale across a close, including when we resume after losing a reply.
+    // read them again. An offline receipt arriving after the count goes
+    // into the supplement. Late pay links keep their next-session rule.
     let mut write = handle
         .guarded(format!(
-            "LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
+            "FOR $month IN $guarded {{ {CHECK_MONTH} }};
+             IF $offline AND $today != $current AND fn::books_closed_between($today, $current) {{
+                 IF fn::books_closed($today) {{ THROW '{{\"code\":\"pos.date.closed\"}}' }};
+                 THROW '{{\"code\":\"pos.date.closed_later\"}}'
+             }};
+             LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
                  WHERE state = 'open'{READ_AND} RETURN VALUE id);
-             IF array::len($own) = 0 {{
+             LET $supplement = array::len($own) = 0 AND $offline;
+             IF array::len($own) = 0 AND $offline = false {{
                  IF array::len(SELECT id FROM pos_pay_link
                      WHERE sale = type::record('pos_sale', $id) AND state = 'paid'
                        AND payment = $paid_by) = 0 {{
@@ -295,7 +471,10 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
                  WHERE till = type::record('pos_till', $till) AND state = 'open'{READ_AND}
              }};
              LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'completed',
-                 completed_at = time::now(), completed_on = $today, version = version + 1
+                 date_reason = date_reason ?? $moved_because ?? NONE,
+                 completed_at = IF $moved_because THEN type::datetime($instant) ELSE booked_at ?? time::now() END, completed_on = $today,
+                 added_later = $offline AND $today < $current,
+                 after_count = $supplement, version = version + 1
              WHERE state = 'completing'{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{
                  THROW '{{\"code\":\"pos.stale\",\"field\":\"version\"}}'
@@ -307,6 +486,12 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
              {outbox};"
         ))
         .bind("id", id)
+        .bind("count_day", count_day.unwrap_or(current_day).to_string())
+        .bind("guarded", guarded)
+        .bind("current", current)
+        .bind("moved_because", moved)
+        .bind("instant", instant)
+        .bind("offline", offline)
         .bind("paid_by", now.paid_by.as_deref().unwrap_or_default())
         .bind("rung_in", now.row.session.clone().unwrap_or_default())
         .bind("till", &now.row.till)
@@ -361,7 +546,9 @@ pub(crate) async fn can_reverse(handle: &Handle, sale: &Sale) -> Result<bool> {
         return Ok(true);
     };
     match session_row(handle, id).await {
-        Ok(session) => Ok(session.state == REVERSIBLE_SESSION),
+        Ok(session) => {
+            Ok(session.state == REVERSIBLE_SESSION || sale.row.after_count == Some(true))
+        }
         Err(error) if error.code == "pos.no_such_session" => Ok(false),
         Err(error) => Err(error),
     }
@@ -490,7 +677,9 @@ pub(crate) async fn reverse_with_stock_choice(
     }
     // A closed session's Z report is final: its sales are not reversed (spec
     // 178, A46). It left out a sale that was marked before it closed.
-    let rung_in = if left.is_some() {
+    // A supplement was also left out. Its refund moves cash today,
+    // without undoing the reconciliation of the original count.
+    let rung_in = if left.is_some() || now.row.after_count == Some(true) {
         None
     } else {
         now.row.session.clone()
@@ -511,7 +700,18 @@ pub(crate) async fn reverse_with_stock_choice(
     let goods = if goods_already_back || owed.goods.is_empty() {
         None
     } else {
-        Some(xlarge_module_stock::published::unsell_moves(handle, &by, owed.goods, &today).await?)
+        Some(if now.row.booked_at.is_some() {
+            xlarge_module_stock::published::recorded_return(
+                handle,
+                &by,
+                &reversing.id,
+                owed.goods,
+                &today,
+            )
+            .await?
+        } else {
+            xlarge_module_stock::published::unsell_moves(handle, &by, owed.goods, &today).await?
+        })
     };
     let card = now.row.card.unwrap_or(Decimal::ZERO);
     let transfer = now.row.transfer.unwrap_or(Decimal::ZERO);
@@ -544,6 +744,12 @@ pub(crate) async fn reverse_with_stock_choice(
                      THROW '{{\"code\":\"pos.session_closed\"}}'
                  }};
              }};
+             IF $refund_from_till AND <decimal>$cash_amount > 0dec {{
+                 UPDATE pos_session SET version += 1,
+                     refunded_cash = (refunded_cash ?? 0dec) + <decimal>$cash_amount
+                 WHERE till = type::record('pos_till', $till) AND state = 'open'
+                     AND (company ?? company:the) = type::record('company', $cash_company){READ_AND};
+             }};
              LET $finished = time::now();
              LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'reversed',
                  reason = $why, reversed_at = reversed_at ?? $finished,
@@ -561,6 +767,8 @@ pub(crate) async fn reverse_with_stock_choice(
              IF $tell AND <decimal>$card_amount > 0dec {{ {card_books}; }};
              IF $tell AND <decimal>$transfer_amount > 0dec {{ {transfer_books}; }};",
         ))
+        .bind("refund_from_till", now.row.after_count == Some(true) && owed.books)
+        .bind("till", &now.row.till)
         .bind("rung_in", rung_in)
         .bind("session_open", REVERSIBLE_SESSION)
         .bind("id", &reversing.id)
@@ -613,4 +821,20 @@ pub(crate) async fn reverse_with_stock_choice(
         return Err(err);
     }
     sale(ctx, &reversing.id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::left_at;
+
+    #[test]
+    fn a_sale_moved_to_today_left_at_the_till_s_own_moment() {
+        let at = |text: &str| text.parse().expect("a moment");
+        let (sold, late) = (at("2026-12-31T20:00:00Z"), at("2027-01-07T20:00:00Z"));
+        assert_eq!(left_at(late, Some(sold), true), sold, "its month is closed");
+        assert_eq!(left_at(sold, Some(late), true), sold, "still to come");
+        assert_eq!(left_at(late, None, true), late, "no time given");
+        // A till whose clock is wrong has been corrected in the booking.
+        assert_eq!(left_at(late, Some(sold), false), late, "on its own day");
+    }
 }

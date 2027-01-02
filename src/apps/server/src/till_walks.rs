@@ -23,6 +23,10 @@ struct Till {
 
 impl Till {
     async fn open() -> Self {
+        Self::open_at(None).await
+    }
+
+    async fn open_at(when: Option<&str>) -> Self {
         let server = ready().await;
         entitlement::grant(&server.db, server.tenant.as_str(), "pos", None, None)
             .await
@@ -45,6 +49,11 @@ impl Till {
         let till = json!({ "name": "Front counter", "shelf": "STOCK" });
         let till = desk.call("pos.add_till", till).await;
         desk.till = till["id"].as_str().expect("an id").to_string();
+        if let Some(at) = when {
+            desk.server
+                .db
+                .set_clock(xlarge_platform::clock::Clock::fixed(at).expect("opening"));
+        }
         let session = json!({ "till": desk.till, "openingCash": "0" });
         desk.call("pos.open_session", session).await;
         desk
@@ -381,4 +390,230 @@ async fn a_cafe_and_its_copy_keep_the_till_grant_during_a_hold() -> Result<()> {
     entitlement::hold_back("pos", false);
     assert!(entitlement::live(&db, "limited").await?.contains("pos"));
     Ok(())
+}
+
+#[tokio::test]
+async fn review_approval_keeps_the_arrival_clock() -> Result<()> {
+    use xlarge_platform::clock::Clock;
+    let desk = Till::open_at(Some("2026-12-31T18:00:00Z")).await;
+    desk.gated().await;
+    let db = &desk.server.db;
+    db.set_clock(Clock::fixed("2026-12-31T22:00:00Z").expect("arrival"));
+    desk.call(
+        "pos.flush_offline",
+        json!({"till":desk.till,"tillNow":"2027-01-07T22:00:00Z",
+        "sales":[{"key":"wait","localCode":"L-wait","cash":"120","soldAt":"2027-01-07T20:00:00Z",
+        "lines":[{"product":"PAPER","qty":"1"}]}]}),
+    )
+    .await;
+    db.set_clock(Clock::fixed("2027-01-02T10:00:00Z").expect("decision"));
+    desk.decide(&desk.inbox().await[0], "approved").await;
+    let rows: Vec<Value> = db
+        .tenant(&desk.server.tenant)
+        .await?
+        .conn()
+        .query(
+            "SELECT completed_on, time::format(completed_at, '%H:%M') AS moment, code
+                FROM pos_sale WHERE local_code = 'L-wait'",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(rows[0]["completed_on"], "2026-12-31");
+    assert_eq!(rows[0]["moment"], "20:00");
+    assert_eq!(rows[0]["code"], "SAT-2026-0001");
+    Ok(())
+}
+
+/// Sold on 30 November and sent two days later. The manager answers in
+/// January, when December is closed: neither the day of the sale nor the day
+/// it came in is free, so all of it is written on the day of the answer. The
+/// reason is the sale's own, a month after it closed.
+#[tokio::test]
+async fn a_late_approval_past_a_closed_month_writes_the_sale_on_one_day() -> Result<()> {
+    use xlarge_platform::clock::Clock;
+    let desk = Till::open_at(Some("2026-11-30T08:00:00Z")).await;
+    desk.gated().await;
+    let db = &desk.server.db;
+    db.set_clock(Clock::fixed("2026-12-02T10:00:00Z").expect("arrival"));
+    desk.call(
+        "pos.flush_offline",
+        json!({"till":desk.till,"tillNow":"2026-12-02T10:00:00Z",
+        "sales":[{"key":"wait","localCode":"L-wait","cash":"120","soldAt":"2026-11-30T10:00:00Z",
+        "lines":[{"product":"PAPER","qty":"1"}]}]}),
+    )
+    .await;
+    db.set_clock(Clock::fixed("2027-01-05T10:00:00Z").expect("decision"));
+    let handle = db.tenant(&desk.server.tenant).await?;
+    handle
+        .conn()
+        .query("CREATE type::record('fiscal_period', '2026-12') SET state = 'closed'")
+        .await?
+        .check()?;
+    desk.decide(&desk.inbox().await[0], "approved").await;
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT completed_on, date_reason, code FROM pos_sale WHERE local_code = 'L-wait';
+             SELECT VALUE moved_on FROM stock_move WHERE reason = 'issue';
+             SELECT VALUE payload.day FROM _outbox WHERE payload.reference = 'SAT-2027-0001';",
+        )
+        .await?;
+    let sales: Vec<Value> = found.take(0)?;
+    assert_eq!(
+        sales,
+        [
+            json!({ "completed_on": "2027-01-05", "date_reason": "closed_later", "code": "SAT-2027-0001" })
+        ]
+    );
+    let moved: Vec<String> = found.take(1)?;
+    let booked: Vec<String> = found.take(2)?;
+    assert_eq!((moved.len(), booked.len()), (2, 2));
+    assert!(moved.iter().chain(&booked).all(|day| day == "2027-01-05"));
+    Ok(())
+}
+
+/// Ink that costs 10 and sells for 20, and the walk of its shelf through the
+/// doors people use: receipt, stocktake, till and ledger.
+struct Ink {
+    desk: Till,
+    /// What the supplier was paid. Goods entered by hand are not told to the
+    /// books, so it is added to what the stock account holds.
+    paid: rust_decimal::Decimal,
+    session: Value,
+}
+
+impl Ink {
+    async fn open(qty: &str, paid: &str) -> Self {
+        let desk = Till::open().await;
+        let ink = json!({ "sku": "INK", "name": "Ink", "unit": "PCS" });
+        let ink = desk.call("products.create", ink).await;
+        let id = format!("product:{}", ink["id"].as_str().expect("an id"));
+        let price = json!({ "id": id, "price": "20", "vat": "KDV0" });
+        desk.call("sales.set_price", price).await;
+        let goods =
+            json!({ "sku": "INK", "from": "SUPPLIER", "to": "STOCK", "qty": qty, "value": paid });
+        desk.call("stock.receive", goods).await;
+        let session = json!({ "id": desk.till });
+        let session = desk.call("pos.current_session", session).await["id"].clone();
+        let paid = paid.parse().expect("an amount");
+        Self {
+            desk,
+            paid,
+            session,
+        }
+    }
+
+    /// Sold without a connection three hours ago, and sent now.
+    async fn late(&self, qty: &str) {
+        let now = chrono::Utc::now();
+        let sold = now - chrono::Duration::hours(3);
+        let sale = json!({ "key": "ink", "localCode": "L-ink", "cash": "60", "soldAt": sold,
+            "lines": [{ "product": "INK", "qty": qty }] });
+        let queue = json!({ "till": self.desk.till, "tillNow": now, "sales": [sale] });
+        self.desk.call("pos.flush_offline", queue).await;
+    }
+
+    async fn sold(&self, qty: &str, cash: &str) {
+        let sale = json!({ "till": self.desk.till });
+        let sale = self.desk.call("pos.open_sale", sale).await;
+        let line =
+            json!({ "id": sale["id"], "version": sale["version"], "product": "INK", "qty": qty });
+        let sale = self.desk.call("pos.add_line", line).await;
+        let paying = json!({ "id": sale["id"], "version": sale["version"], "cash": cash });
+        self.desk.call("pos.complete", paying).await;
+    }
+
+    async fn counted(&self, qty: &str) {
+        let count = json!({ "place": "STOCK" });
+        let count = self.desk.call("stock.open_count", count).await;
+        let line = json!({ "id": count["id"], "sku": "INK", "place": "STOCK", "counted": qty });
+        self.desk.call("stock.count_line", line).await;
+        let closing = json!({ "id": count["id"] });
+        self.desk.call("stock.close_count", closing).await;
+        for step in self.desk.inbox().await {
+            self.desk.decide(&step, "approved").await;
+        }
+    }
+
+    /// The sales the ledger check says were counted after, and what the list on
+    /// hand says of the ink.
+    async fn count_again(&self) -> (Vec<Value>, Value) {
+        let found = self.desk.call("accounting.findings", json!({})).await;
+        let found = found["rows"].as_array().expect("findings").iter();
+        let found = found.filter(|row| row["kind"] == "counted_after");
+        let levels = self.desk.call("stock.levels", json!({})).await;
+        let levels = levels.as_array().expect("levels").clone();
+        let ink = levels.iter().find(|row| row["sku"] == "INK");
+        (found.cloned().collect(), ink.expect("ink")["state"].clone())
+    }
+
+    /// The stock account, the stock list, the cash account and the drawer.
+    async fn stands(&self) -> [String; 4] {
+        self.desk.call("events.drain", json!({})).await;
+        self.desk.call("accounting.post", json!({})).await;
+        let trial = self.desk.call("accounting.trial_balance", json!({})).await;
+        let number = |value: &Value| -> rust_decimal::Decimal {
+            value.as_str().expect("a number").parse().expect("a number")
+        };
+        let account = |code: &str| {
+            let rows = trial["rows"].as_array().expect("rows");
+            let row = rows.iter().find(|row| row["code"] == code);
+            row.map_or(rust_decimal::Decimal::ZERO, |row| number(&row["balance"]))
+        };
+        let cost = self.desk.call("stock.cost", json!({ "sku": "INK" })).await;
+        let worth = self.desk.call("stock.value", json!({})).await;
+        let worth = worth["rows"].as_array().expect("rows").clone();
+        let listed = worth.iter().find(|row| row["sku"] == "INK");
+        let listed = listed.map_or(rust_decimal::Decimal::ZERO, |row| number(&row["value"]));
+        assert_eq!(listed, number(&cost["onHandValue"]));
+        let session = json!({ "id": self.session });
+        let session = self.desk.call("pos.session", session).await;
+        [
+            account("153") + self.paid,
+            listed,
+            account("100"),
+            number(&session["cash"]),
+        ]
+        .map(|amount| amount.normalize().to_string())
+    }
+}
+
+/// One on the shelf and three sold without a connection. The count finds four
+/// and they sell out at the till. Account and list agree all the way.
+#[tokio::test]
+async fn a_short_shelf_is_counted_and_sold_out_at_the_till() {
+    let ink = Ink::open("1", "10").await;
+    assert_eq!(ink.stands().await, ["10", "10", "0", "0"]);
+    ink.late("3").await;
+    assert_eq!(ink.stands().await, ["-20", "-20", "60", "60"]);
+    ink.counted("4").await;
+    assert_eq!(ink.stands().await, ["40", "40", "60", "60"]);
+    ink.sold("4", "80").await;
+    assert_eq!(ink.stands().await, ["0", "0", "140", "140"]);
+}
+
+/// Five on the shelf, three sold without a connection, and the count finds the
+/// two that are left before the sale arrives. The sale is recorded as it is,
+/// so its goods leave twice, and nothing is put back by itself: the ledger
+/// check names the sale, and the list on hand the product, until the shelf is
+/// counted again.
+#[tokio::test]
+async fn a_count_between_a_sale_and_its_arrival_is_asked_for_again() {
+    let ink = Ink::open("5", "50").await;
+    assert_eq!(ink.stands().await, ["50", "50", "0", "0"]);
+    ink.counted("2").await;
+    assert_eq!(ink.stands().await, ["20", "20", "0", "0"]);
+    assert_eq!(ink.count_again().await, (vec![], json!("none")));
+    ink.late("3").await;
+    assert_eq!(ink.stands().await, ["-10", "-10", "60", "60"]);
+    let (found, level) = ink.count_again().await;
+    assert_eq!(level, "recount");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["severity"], "error");
+    let named = found[0]["reference"].as_str().expect("a reference");
+    let sale = named.strip_suffix(" · INK · STOCK").expect(named);
+    assert!(sale.starts_with("SAT-"), "{named}");
+    ink.counted("2").await;
+    assert_eq!(ink.count_again().await, (vec![], json!("none")));
+    assert_eq!(ink.stands().await, ["20", "20", "60", "60"]);
 }

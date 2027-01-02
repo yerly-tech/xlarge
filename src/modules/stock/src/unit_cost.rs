@@ -59,7 +59,8 @@ struct Held {
 /// `places` decimal places, or nothing when the product has no priced cost.
 ///
 /// The same test the schema uses: while more is on hand than went in unpriced,
-/// the unit cost is value divided by quantity. Otherwise it is the last average
+/// or the shelf is below zero and carries a value, the unit cost is value divided
+/// by quantity. Otherwise it is the last average
 /// the product had. A recorded zero is a real cost of nothing.
 pub async fn moving_kurus(handle: &Handle, product: &str, places: u32) -> Result<Option<i64>> {
     moving_kurus_of(handle, product, None, places).await
@@ -115,11 +116,16 @@ pub async fn moving_kurus_of(
     let held: Vec<Held> = response.take(0).map_err(AppError::from)?;
     let last: Vec<Option<Decimal>> = response.take(1).map_err(AppError::from)?;
     let unit = match held.into_iter().next() {
-        Some(row) if row.qty > row.unvalued && !row.qty.is_zero() => Some(
-            row.value
-                .checked_div(row.qty)
-                .ok_or_else(|| AppError::new("formula.overflow"))?,
-        ),
+        Some(row)
+            if (row.qty > row.unvalued && !row.qty.is_zero())
+                || (row.qty < Decimal::ZERO && row.value < Decimal::ZERO) =>
+        {
+            Some(
+                row.value
+                    .checked_div(row.qty)
+                    .ok_or_else(|| AppError::new("formula.overflow"))?,
+            )
+        }
         _ => last.into_iter().next().flatten(),
     };
     unit.map(|cost| xlarge_module_sales::published::kurus_of(cost, places))

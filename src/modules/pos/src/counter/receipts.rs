@@ -71,6 +71,7 @@ pub async fn day(ctx: &Ctx, filter: SaleFilter) -> Result<Day> {
     let rows: Vec<SaleRow> = response.take(0).map_err(AppError::from)?;
     let (currency, places) = currency(ctx).await?;
     let (mut gross, mut card, mut transfer) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
+    let mut late_gross = None;
     for row in &rows {
         let (_, net, vat) = totals_with(
             &row.lines,
@@ -79,10 +80,14 @@ pub async fn day(ctx: &Ctx, filter: SaleFilter) -> Result<Day> {
             places,
         );
         gross += net + vat + row.tip;
+        if row.after_count == Some(true) || row.added_later == Some(true) {
+            *late_gross.get_or_insert(Decimal::ZERO) += net + vat + row.tip;
+        }
         card += row.card.unwrap_or(Decimal::ZERO);
         transfer += row.transfer.unwrap_or(Decimal::ZERO);
     }
     Ok(Day {
+        late_gross: late_gross.map(|amount| at_places(amount, places)),
         day,
         sales: rows.len(),
         gross: at_places(gross, places),

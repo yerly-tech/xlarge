@@ -20,6 +20,8 @@ use crate::error::{AppError, Result};
 /// Coordinate the date of an outbox entry with a concurrent fiscal close.
 /// Periods are workspace-wide. An absent period (also without books) is open.
 /// Bind the requested month as $month and use $month_closed in this transaction.
+/// A write that depends on several months runs it once for each, and asks
+/// `fn::books_closed` or `fn::books_closed_between` about a day.
 pub const CHECK_MONTH: &str = "
     LET $month_closed = IF schema::table::exists('fiscal_period') {
         UPSERT type::record('fiscal_period_key', $month) SET at = time::now();
@@ -383,6 +385,116 @@ pub async fn rebuilt(ctx: &crate::context::Ctx) -> Result<Vec<Rebuilt>> {
     ).bind(("since",since.to_string())).bind(("xl_open",open)).bind(("xl_companies",companies))
         .await?.check()?;
     Ok(response.take(0)?)
+}
+
+/// A shelf below zero: a till sold goods without a connection that nobody has
+/// entered yet. The ledger check lists it until they are entered.
+#[derive(surrealdb::types::SurrealValue)]
+pub struct Short {
+    pub id: String,
+    pub sku: String,
+    pub place: String,
+    pub qty: Decimal,
+    /// The last day goods moved there, where the shelf says.
+    pub day: Option<String>,
+    pub company: String,
+}
+
+pub async fn short_shelves(ctx: &crate::context::Ctx) -> Result<Vec<Short>> {
+    let (open, companies) = crate::company::bound(ctx.handle());
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(
+            "RETURN IF schema::table::exists('stock_on_hand') {
+                 SELECT key AS id, product.sku AS sku, location.code AS place, qty,
+                        last_day AS day,
+                        record::id(location.warehouse.company ?? company:the) AS company
+                 FROM stock_on_hand
+                 WHERE qty < 0dec AND location.kind = 'internal' AND owner = NONE
+                   AND ($xl_open = true
+                        OR record::id(location.warehouse.company ?? company:the) IN $xl_companies)
+             } ELSE { [] }",
+        )
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .check()?;
+    Ok(response.take(0)?)
+}
+
+/// A line of a till's late sale whose shelf was counted after the sale was made
+/// and before it arrived. The count had the goods gone, and the sale took them
+/// again.
+#[derive(Debug, PartialEq, surrealdb::types::SurrealValue)]
+pub struct Recount {
+    pub id: String,
+    /// The sale's code.
+    pub sale: String,
+    pub product: String,
+    pub sku: String,
+    pub place: String,
+    pub day: Option<String>,
+    pub company: String,
+}
+
+/// The late sales whose shelf has to be counted again. One is listed from the
+/// closing of the count it came too late for until a later count of the same
+/// goods there is closed. A sale undone is no longer listed, unless that count
+/// had its goods gone: they are back on the shelf and not in the books. A later
+/// count does not answer while the first one's shortage waits for its approval,
+/// or where that came after it: the approval takes the goods once more. The
+/// ledger check names the sale, the list on hand the product.
+pub async fn recounts(handle: &crate::db::Handle) -> Result<Vec<Recount>> {
+    let (open, companies) = crate::company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN IF schema::table::exists('stock_counter_sale') {
+                 LET $lines = array::flatten((SELECT VALUE recount_lines FROM stock_counter_sale
+                     WHERE recount = true
+                       AND ($xl_open = true OR record::id(company) IN $xl_companies)));
+                 SELECT record::id(id) AS id, reference ?? '' AS sale,
+                        record::id(product) AS product, product.sku AS sku,
+                        location.code AS place, moved_on AS day, record::id(company) AS company
+                 FROM $lines
+                 WHERE {
+                     LET $sale = $this;
+                     LET $counts = (SELECT counted, book, request, counted_at FROM stock_count_line
+                         WHERE product = $sale.product AND location = $sale.location
+                           AND variant = $sale.variant AND lot = $sale.lot
+                           AND counted != NONE AND count.state = 'closed'
+                           AND counted_at > $sale.counter_sale.sold_at);
+                     LET $early = $counts.filter(|$c| $c.counted_at <= $sale.at);
+                     -- What the early counts asked for, unless it was refused.
+                     LET $asked = (SELECT record::id(id) AS id, state, resolved_at
+                         FROM $early.filter(|$c| $c.request != NONE)
+                             .map(|$c| type::record('approval_request', $c.request))
+                         WHERE state != 'rejected');
+                     LET $gone = $early.filter(|$c| $c.counted < $c.book AND $c.request IN $asked.id);
+                     -- A later count answers once nothing they asked for can
+                     -- still come, or came after it.
+                     LET $again = $counts.filter(|$c| $c.counted_at > $sale.at)
+                         .filter(|$c| array::len($asked.filter(|$r| $r.state = 'pending'
+                             OR $r.resolved_at > $c.counted_at)) = 0);
+                     LET $left = math::sum((SELECT VALUE qty FROM stock_move
+                         WHERE product = $sale.product AND location = $sale.location
+                           AND reference = $sale.reference)) < 0dec;
+                     array::len($early) > 0 AND array::len($again) = 0
+                         AND ($left OR array::len($gone) > 0)
+                 }
+             } ELSE { [] }",
+        )
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let mut found: Vec<Recount> = response.take(0).map_err(AppError::from)?;
+    found.sort_by(|a, b| (&a.sale, &a.sku, &a.place).cmp(&(&b.sale, &b.sku, &b.place)));
+    found.dedup_by(|a, b| a.sale == b.sale && a.product == b.product && a.place == b.place);
+    Ok(found)
 }
 
 /// How long before and after its moment a document's entry is looked for.

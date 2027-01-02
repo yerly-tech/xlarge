@@ -54,6 +54,7 @@ const WRITE_REQUESTS: &str = "
         LET $request = type::record('approval_request', $ask.id);
         CREATE type::record('approval_request', $ask.id) SET
             subject = $ask.subject,
+            created_at = type::datetime($ask.received),
             -- `?? NONE`, because a Rust `None` crosses the driver as NULL and an
             -- `option<string>` column takes NONE and refuses NULL. Two words for
             -- absence, and the column only knows one of them.
@@ -508,7 +509,7 @@ async fn decide_with_lender(
         LET $books_partner = NONE;
         LET $books_lines = [];
         {effect}
-        IF $books_kind != NONE AND $books_amount > 0dec {{
+        IF $books_kind != NONE AND $books_amount != 0dec {{
             {books};
         }};
         RETURN {{ only: $only, outcome: 'approved', left: 0 }};

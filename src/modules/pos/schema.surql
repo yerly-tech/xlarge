@@ -103,8 +103,14 @@ DEFINE FIELD OVERWRITE state ON pos_session TYPE string DEFAULT 'open'
     ASSERT $value IN ['open', 'closed'];
 DEFINE FIELD OVERWRITE closed_by ON pos_session TYPE option<record<app_user>>
     ASSERT $value = NONE OR record::exists($value);
+-- Business clock for offline receipts. closed_at remains the database
+-- ordering point used by deferred pay links.
+DEFINE FIELD OVERWRITE counted_at ON pos_session TYPE option<datetime>;
 DEFINE FIELD OVERWRITE closed_at ON pos_session TYPE option<datetime>;
 DEFINE FIELD OVERWRITE counted_cash ON pos_session TYPE option<decimal>
+    ASSERT $value = NONE OR $value >= 0dec;
+-- Cash paid from this drawer on returns of another session's late sales.
+DEFINE FIELD OVERWRITE refunded_cash ON pos_session TYPE option<decimal>
     ASSERT $value = NONE OR $value >= 0dec;
 DEFINE FIELD OVERWRITE expected_cash ON pos_session TYPE option<decimal>;
 -- Positive is over, negative short.
@@ -130,6 +136,12 @@ DEFINE EVENT OVERWRITE pos_session_closed_is_final ON TABLE pos_session
 DEFINE EVENT OVERWRITE pos_session_is_kept ON TABLE pos_session
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"pos.kept"}' };
+
+-- A single writer per counted session, even when several queues arrive
+-- together. Its cash is separate from the signed count and the Z report.
+DEFINE TABLE OVERWRITE pos_late_cash SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE company ON pos_late_cash TYPE record<company> READONLY;
+DEFINE FIELD OVERWRITE cash ON pos_late_cash TYPE decimal ASSERT $value >= 0dec;
 
 -- The Z report: totals by payment method and by VAT rate, the number of
 -- receipts, the first and last receipt number. Written by the close, never
@@ -423,6 +435,15 @@ DEFINE FIELD OVERWRITE by ON pos_sale TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE cashier ON pos_sale TYPE option<record<app_user>> READONLY
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE created_at ON pos_sale TYPE datetime DEFAULT time::now() READONLY;
+-- The offline decision survives a stop after numbering. Older rows have none.
+DEFINE FIELD OVERWRITE booked_at ON pos_sale TYPE option<datetime> READONLY;
+DEFINE FIELD OVERWRITE booked_on ON pos_sale TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE till_at ON pos_sale TYPE option<datetime> READONLY;
+-- Written with the draft, and again where a month closed before the goods left.
+DEFINE FIELD OVERWRITE date_reason ON pos_sale TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['missing', 'old', 'future', 'closed', 'closed_later', 'session'];
+DEFINE FIELD OVERWRITE added_later ON pos_sale TYPE option<bool>;
+DEFINE FIELD OVERWRITE after_count ON pos_sale TYPE option<bool>;
 DEFINE FIELD OVERWRITE completed_at ON pos_sale TYPE option<datetime>;
 DEFINE FIELD OVERWRITE completed_on ON pos_sale TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');

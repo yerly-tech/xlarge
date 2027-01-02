@@ -8,7 +8,10 @@
 //! add up to the document to the minor currency units.
 //!
 //! The books are owed one entry for the document, posted inside the same
-//! transaction that moves the value.
+//! transaction that moves the value. Where none of a product is left, or less
+//! than none, and none is on its way, the goods it was paid for are sold: its
+//! share goes on to the cost of sales in the same transaction, and no value
+//! stays on goods that are gone.
 
 use std::collections::BTreeMap;
 
@@ -174,9 +177,9 @@ pub async fn add(handle: &Handle, by: &str, today: &str, input: NewLanded) -> Re
             .query(format!(
                 "SELECT record::id(company ?? type::record('company', 'the')) AS company,
                         record::id(product) AS product, qty,
-                        math::abs(value ?? 0dec) AS value, reason, location.kind AS kind,
+                        value ?? 0dec AS value, reason, location.kind AS kind,
                         {{ LET $m = $this.id;
-                          (SELECT VALUE math::abs(value) FROM stock_move_cost
+                          (SELECT VALUE value FROM stock_move_cost
                            WHERE move = $m LIMIT 1)[0] }} AS move_value,
                         {{ LET $p = $this.product;
                           (SELECT VALUE weight_kg FROM stock_item
@@ -305,20 +308,15 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
     let places =
         xlarge_platform::money::base_places(ctx, xlarge_module_sales::published::places_of).await?;
     let shares = allocate(now.amount, &weights)?;
-    // One added value per product, in minor currency units, and the lines as they will read.
-    let mut per_product: BTreeMap<String, i64> = BTreeMap::new();
-    let mut lines = Vec::new();
-    for (line, share) in now.lines.iter().zip(shares.iter()) {
-        *per_product.entry(line.product.clone()).or_default() += share;
-        lines.push(serde_json::json!({ "id": line.id, "amount": share }));
-    }
-    let products: Vec<serde_json::Value> = per_product
+    // The lines as they will read, and what each adds to its goods' value.
+    let lines: Vec<serde_json::Value> = now
+        .lines
         .iter()
-        .map(|(product, kurus)| {
+        .zip(shares.iter())
+        .map(|(line, share)| {
             serde_json::json!({
-                "product": product,
-                "company": now.company.clone(),
-                "delta": Decimal::new(*kurus, places).to_string(),
+                "id": line.id, "amount": share, "product": line.product,
+                "delta": Decimal::new(*share, places).to_string(),
             })
         })
         .collect();
@@ -328,16 +326,31 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            "FOR $line IN $lines {{
+            "LET $of = type::record('company', $books_company);
+             FOR $line IN $lines {{
+                 LET $product = type::record('product', $line.product);
+                 -- The goods' own row: a size has one of its own.
+                 LET $variant = (SELECT VALUE move.variant
+                     FROM type::record('stock_landed_cost_line', $line.id))[0];
+                 LET $cost_key = record::id($variant ?? $product)
+                     + (IF $books_company = 'the' THEN '' ELSE ':' + $books_company END);
+                 LET $held = (SELECT VALUE qty FROM type::record('stock_cost', $cost_key)
+                     WHERE {READ_IN})[0] ?? 0dec;
+                 LET $waiting = IF $held > 0dec THEN 0dec ELSE
+                     <decimal>math::sum((SELECT VALUE qty FROM stock_move
+                         WHERE product = $product AND variant = $variant AND owner = NONE
+                           AND location.kind = 'transit'
+                           AND (company ?? type::record('company', 'the')) = $of)) END;
+                 -- None left, or less, and none on its way: the goods it was
+                 -- paid for are sold, so it goes on to cost of sales.
+                 LET $gone = $held <= 0dec AND $held + $waiting <= 0dec;
                  UPDATE type::record('stock_landed_cost_line', $line.id)
-                     SET amount = <int>$line.amount;
-             }};
-             FOR $row IN $products {{
-                 UPDATE stock_cost SET value = value + type::decimal($row.delta)
-                 WHERE id = type::record('stock_cost',
-                       IF $row.company = 'the' THEN $row.product
-                       ELSE $row.product + ':' + $row.company END)
-                   AND {READ_IN};
+                     SET amount = <int>$line.amount,
+                         left_already = IF $gone THEN <int>$line.amount ELSE 0 END;
+                 IF !$gone {{
+                     UPDATE type::record('stock_cost', $cost_key)
+                         SET value = value + type::decimal($line.delta) WHERE {READ_IN};
+                 }};
              }};
              UPDATE type::record('stock_landed_cost', $id) SET
                  state = 'posted', day = $books_day, places = $places,
@@ -346,18 +359,30 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
              LET $books_document = 'stock_landed_cost:' + $id;
              LET $books_reference = $code;
              LET $books_amount = type::decimal($amount);
-             {books};",
+             {books};
+             LET $minor = [1dec,10dec,100dec,1000dec,10000dec][$places];
+             LET $books_lines = SELECT record::id(product) AS product,
+                     product.sku AS sku, product.name AS name, '0' AS qty,
+                     <string> (<decimal>left_already / $minor) AS cost
+                 FROM stock_landed_cost_line
+                 WHERE landed = type::record('stock_landed_cost', $id) AND left_already > 0;
+             IF array::len($books_lines) > 0 {{
+                 LET $books_document = 'stock_landed_cost:' + $id + ':left';
+                 LET $books_kind = $sold_kind;
+                 LET $books_amount = math::sum($books_lines.map(|$line| type::decimal($line.cost)));
+                 {books};
+             }};",
         ))
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("id", input.id.clone())
         .bind("lines", lines)
-        .bind("products", products)
         .bind("code", now.code.clone())
         .bind("places", i64::from(places))
         .bind("amount", total.to_string())
         .bind("books_day", books_day)
         .bind("books_kind", books::kind::RECEIPT_STOCK)
+        .bind("sold_kind", books::kind::DELIVERY_COST)
         .bind("books_reference", now.code.clone())
         .bind("books_company", now.company.clone())
         .bind("books_partner", Option::<String>::None)

@@ -186,6 +186,7 @@ pub(super) async fn checked(
         "input": asking.input,
         "reviewed": crate::review::seen(asking.action),
         "steps": steps,
+        "received": ctx.received_at(),
         "asked_before": ctx.askers(),
         "approval_chain": handle.conn().approval_chain.as_ref(),
         "trigger": trigger, "automated": automated,
@@ -262,6 +263,7 @@ pub(crate) async fn write_destination(
 /// A write to run once its request is approved.
 #[derive(Debug, Clone)]
 pub struct ApprovedWrite {
+    pub received_at: chrono::DateTime<chrono::Utc>,
     /// The company that was asked to approve the write.
     pub company: String,
     pub action: String,
@@ -297,6 +299,7 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
         .query(format!(
             "SELECT subject, action, input, reviewed, unknown_origin, {ASKED_BY}, fn::approval_chain(id) AS participants,
                     fn::prior_signers(id).map(|$p| record::id($p)) AS signers,
+                    time::format(created_at, '%+') AS received,
                     record::id(company ?? company:the) AS company
              FROM type::record('approval_request', $request)
              WHERE state = 'approved' AND ran = NONE
@@ -312,7 +315,9 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
         let subject = row["subject"].as_str()?;
         let action = row["action"].as_str()?;
         let company = row["company"].as_str()?;
+        let received_at = row["received"].as_str()?.parse().ok()?;
         (gated_write(subject) == Some(action)).then(|| ApprovedWrite {
+            received_at,
             company: company.to_owned(),
             action: action.to_string(),
             input: row["input"].clone(),

@@ -113,11 +113,14 @@ pub fn definitions() -> Vec<EffectDef> {
             LET $books_reference = $input.reference ?? $input.sku ?? '';
             LET $books_partner = NONE;
             LET $books_company = record::id($move_company);
-            LET $books_amount = math::abs(
-                (SELECT VALUE value FROM stock_move_cost WHERE move = $line)[0] ?? 0dec);
+            -- What was found is worth this, and what is missing cost it, with the
+            -- sign the shelf line has.
+            LET $books_value = (SELECT VALUE value FROM stock_move_cost WHERE move = $line)[0] ?? 0dec;
+            LET $books_amount = IF $to_kind = 'internal' THEN $books_value ELSE 0dec - $books_value END;
             LET $books_lines = SELECT record::id(product) AS product,
                     product.sku AS sku, product.name AS name,
-                    <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost
+                    <string> math::abs(qty) AS qty,
+                    <string> (IF $to_kind = 'internal' THEN value ELSE 0dec - value END) AS cost
                 FROM stock_move_cost WHERE move = $line;
         ",
             stopped: "",
@@ -150,17 +153,20 @@ pub fn definitions() -> Vec<EffectDef> {
             };
             LET $move_company = (IF $from_kind = 'internal' THEN $from_company ELSE $to_company END)
                 ?? type::record('company', 'the');
-            CREATE stock_move SET
+            LET $came = (CREATE stock_move SET
                 product = type::record('product', $input.product),
                 lot = $lot,
                 location = $to_loc, company = $move_company,
                 qty = $qty, reason = 'issue',
                 reference = $request_id, by = $asker, moved_on = $today,
-                unit = $unit;
+                unit = $unit RETURN VALUE record::id(id))[0];
+            -- Between two shelves the goods take back what they brought.
             CREATE stock_move SET
                 product = type::record('product', $input.product),
                 lot = $lot,
                 location = $from_loc, company = $move_company,
+                arrived = IF $from_kind = 'internal' AND $to_kind = 'internal'
+                    THEN $came ELSE NONE END,
                 qty = -$qty, reason = 'issue',
                 reference = $request_id, by = $asker, moved_on = $today,
                 unit = $unit;

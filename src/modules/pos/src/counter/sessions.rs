@@ -57,7 +57,7 @@ struct Figures {
 }
 
 /// What a set of completed sales comes to, by payment method and by VAT rate.
-fn figures(rows: &[SaleRow], places: u32) -> Figures {
+fn figures(rows: &[SaleRow], places: u32, refunded_cash: Option<Decimal>) -> Figures {
     let (mut net, mut vat, mut cash, mut card, mut transfer, mut tips) = (
         Decimal::ZERO,
         Decimal::ZERO,
@@ -99,6 +99,9 @@ fn figures(rows: &[SaleRow], places: u32) -> Figures {
             codes.push(code);
         }
     }
+    // A reversal in the same session already removed its sale from rows.
+    // Only refunds of closed-session supplements are paid out separately.
+    cash -= refunded_cash.unwrap_or_default();
     codes.sort();
     let mut methods = vec![ZMethod {
         method: "cash".into(),
@@ -181,6 +184,34 @@ async fn z_of(handle: &Handle, session: &str) -> Result<Option<ZRow>> {
     Ok(rows.into_iter().next())
 }
 
+/// Supplements are computed from completed receipts, never added to the
+/// signed figures or carried into another drawer.
+async fn supplement(
+    handle: &Handle,
+    session: &str,
+    places: u32,
+) -> Result<(Option<Decimal>, Option<Decimal>)> {
+    let (open, companies) = company::bound(handle);
+    let rows: Vec<SaleRow> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT {SALE_FIELDS} FROM pos_sale
+             WHERE till_session = type::record('pos_session', $session_id)
+               AND state IN ['completed', 'reversed'] AND after_count = true {READ_AND}"
+        ))
+        .bind(("session_id", session.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    if rows.is_empty() {
+        return Ok((None, None));
+    }
+    let totals = figures(&rows, places, None);
+    Ok((Some(totals.gross), Some(totals.cash)))
+}
+
 /// A session, with what it has taken so far, or the figures its Z report kept.
 pub async fn session(ctx: &Ctx, id: &str) -> Result<Session> {
     let row = session_row(ctx.handle(), id).await?;
@@ -193,7 +224,11 @@ pub async fn session(ctx: &Ctx, id: &str) -> Result<Session> {
                 .map_or(Decimal::ZERO, |method| method.amount)
         };
         let open = row.state == "open";
+        let (late_gross, late_cash) = supplement(ctx.handle(), id, places).await?;
         return Ok(Session {
+            corrected_difference: late_cash.map(|cash| z.difference - cash),
+            late_gross,
+            late_cash,
             open,
             row: SessionRow {
                 receipts: Some(z.receipts),
@@ -211,9 +246,12 @@ pub async fn session(ctx: &Ctx, id: &str) -> Result<Session> {
         });
     }
     let rows = completed_of(ctx.handle(), id).await?;
-    let figures = figures(&rows, places);
+    let figures = figures(&rows, places, row.refunded_cash);
     let open = row.state == "open";
     Ok(Session {
+        late_gross: None,
+        late_cash: None,
+        corrected_difference: None,
         open,
         row: SessionRow {
             receipts: Some(figures.receipts),
@@ -412,7 +450,7 @@ pub async fn open_session(ctx: &Ctx, input: NewSession) -> Result<Session> {
             "CREATE type::record('pos_session', $id) SET
                  till = type::record('pos_till', $till),
                  company = type::record('company', $company),
-                 opened_by = type::record('app_user', $by),
+                 opened_at = type::datetime($opened), opened_by = type::record('app_user', $by),
                  cashier = type::record('app_user', $by),
                  opening_cash = <decimal>$opening;",
         )
@@ -421,6 +459,7 @@ pub async fn open_session(ctx: &Ctx, input: NewSession) -> Result<Session> {
         .bind("company", &company)
         .bind("by", ctx.principal().user.clone())
         .bind("opening", opening.to_string())
+        .bind("opened", ctx.now())
         .run()
         .await;
     if let Err(err) = created {
@@ -462,7 +501,7 @@ async fn close_as_it_is(ctx: &Ctx, closing: &Closing) -> Result<ZReport> {
     }
     let (currency, places) = currency(ctx).await?;
     let rows = completed_of(handle, &closing.id).await?;
-    let figures = figures(&rows, places);
+    let figures = figures(&rows, places, now.refunded_cash);
     let expected = at_places(now.opening_cash + figures.cash, places);
     let difference = at_places(closing.counted_cash - expected, places);
     let today = ctx.today().date.format("%Y-%m-%d").to_string();
@@ -480,7 +519,7 @@ async fn close_as_it_is(ctx: &Ctx, closing: &Closing) -> Result<ZReport> {
     handle
         .guarded(format!(
             "LET $closed = (UPDATE type::record('pos_session', $id) SET
-                 state = 'closed', closed_at = time::now(),
+                 state = 'closed', closed_at = time::now(), counted_at = type::datetime($counted_at),
                  closed_by = type::record('app_user', $by),
                  counted_cash = <decimal>$counted,
                  expected_cash = <decimal>$expected,
@@ -514,6 +553,7 @@ async fn close_as_it_is(ctx: &Ctx, closing: &Closing) -> Result<ZReport> {
              IF <decimal>$difference != 0dec {{ {books}; }};"
         ))
         .bind("id", closing.id.clone())
+        .bind("counted_at", ctx.now())
         .bind("till", now.till.clone())
         .bind("by", ctx.principal().user.clone())
         .bind("version", now.version)
@@ -563,7 +603,15 @@ pub async fn z_report(ctx: &Ctx, session: &str) -> Result<ZReport> {
     let z = z_of(ctx.handle(), session)
         .await?
         .ok_or_else(|| AppError::new("pos.not_closed").on_field("id"))?;
-    Ok(ZReport { session: row, z })
+    let (_, places) = currency(ctx).await?;
+    let (late_gross, late_cash) = supplement(ctx.handle(), session, places).await?;
+    Ok(ZReport {
+        corrected_difference: late_cash.map(|cash| z.difference - cash),
+        session: row,
+        z,
+        late_gross,
+        late_cash,
+    })
 }
 
 /// The open session of a till, as a screen reads it, or none.

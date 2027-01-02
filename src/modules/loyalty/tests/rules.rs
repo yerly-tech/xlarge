@@ -1009,3 +1009,123 @@ async fn a_code_and_a_card_cannot_share_a_text() -> Result<()> {
     assert_eq!(taken, 7);
     Ok(())
 }
+
+#[tokio::test]
+async fn offline_points_keep_the_sale_time_once() -> Result<()> {
+    let world = ready().await?;
+    let made = actions::add_program(&world.handle, program("points")).await?;
+    let card = actions::issue_card(
+        &world.handle,
+        NewCard {
+            code: "POINTS-1".into(),
+            program: made.id,
+            partner: Some(world.customer.clone()),
+            kind: Some("points".into()),
+            points: None,
+            balance_kurus: None,
+        },
+        Some(&world.user),
+    )
+    .await?;
+    let ctx = &world.owner;
+    let till = xlarge_module_pos::counter::tills(&world.handle, Page::default())
+        .await?
+        .rows
+        .remove(0);
+    ctx.db()
+        .set_clock(Clock::fixed("2026-10-14T09:00:00Z").expect("arrival"));
+    let queue = serde_json::from_value(json!({
+        "till":till.id, "tillNow":"2026-10-14T10:00:00Z",
+        "sales":[{"key":"one","localCode":"L-1","partner":world.customer,
+            "soldAt":"2026-10-13T11:00:00Z","cash":"120","lines":[{"product":"PAPER","qty":"1"}]}]
+    }))
+    .expect("queue");
+    let sale = xlarge_module_pos::offline::flush(ctx, queue)
+        .await?
+        .sales
+        .remove(0);
+    for _ in 0..2 {
+        let earned = actions::earn(
+            ctx,
+            Earn {
+                card: card.code.clone(),
+                document_kind: "sale".into(),
+                document: sale.sale.row.id.clone(),
+            },
+        )
+        .await?;
+        assert_eq!(earned.points, 120);
+    }
+    let history = actions::history(
+        &world.handle,
+        Page::default(),
+        xlarge_module_loyalty::model::Filter {
+            card: Some(card.id),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let earned = history
+        .rows
+        .iter()
+        .find(|row| row.kind == "earn")
+        .expect("points entry");
+    assert_eq!(earned.at.to_rfc3339(), "2026-10-13T10:00:00+00:00");
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_offline_tender_does_not_spend_a_gift_card() -> Result<()> {
+    let world = ready().await?;
+    let made = actions::add_program(&world.handle, program("gift_card")).await?;
+    let card = actions::issue_card(
+        &world.handle,
+        NewCard {
+            code: "GIFT-1".into(),
+            program: made.id,
+            partner: Some(world.customer.clone()),
+            kind: Some("gift_card".into()),
+            points: None,
+            balance_kurus: Some(50000),
+        },
+        Some(&world.user),
+    )
+    .await?;
+    let ctx = &world.owner;
+    let till = xlarge_module_pos::counter::tills(&world.handle, Page::default())
+        .await?
+        .rows
+        .remove(0);
+    ctx.db()
+        .set_clock(Clock::fixed("2026-10-14T09:00:00Z").expect("arrival"));
+    let queue: xlarge_module_pos::model::OfflineQueue = serde_json::from_value(json!({
+        "till":till.id,"tillNow":"2026-10-14T10:00:00Z",
+        "sales":[{"key":"gift","localCode":"L-1","partner":world.customer,
+        "soldAt":"2026-10-13T11:00:00Z","card":"120","lines":[{"product":"PAPER","qty":"1"}]}]
+    }))
+    .expect("queue");
+    for _ in 0..2 {
+        let sale = xlarge_module_pos::offline::flush(ctx, queue.clone())
+            .await?
+            .sales
+            .remove(0);
+        assert!(
+            actions::apply(
+                ctx,
+                Apply {
+                    code: card.code.clone(),
+                    document_kind: "sale".into(),
+                    document: sale.sale.row.id,
+                    amount_kurus: Some(1000)
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            actions::card(&world.handle, &card.id).await?.balance_kurus,
+            50000
+        );
+    }
+    Ok(())
+}

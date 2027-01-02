@@ -32,8 +32,9 @@ pub struct Level {
     pub reorder_point: Option<Decimal>,
     /// At or below its reorder point.
     pub low: bool,
-    /// `low`, `enough`, or `none` when it has no reorder point: a word a
-    /// screen can show.
+    /// `recount` where a shelf was counted before a late sale arrived, `short`
+    /// where one is below zero, else `low`, `enough`, or `none`
+    /// when it has no reorder point: a word a screen can show.
     pub state: String,
     /// The version of what stock keeps for it, for a change on its card.
     pub version: i64,
@@ -70,6 +71,9 @@ struct Shelved {
     // which products to ask the moves about, and nothing else.
     company: Option<String>,
     qty: Decimal,
+    // What its emptiest shelf holds: below zero where a till sold goods
+    // nobody has entered yet.
+    lowest: Decimal,
 }
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
@@ -162,7 +166,7 @@ fn level_queries(one: bool, full: bool) -> String {
     let mut queries = format!(
         "LET $one = IF $product = NONE THEN NONE ELSE type::record('product', $product) END;
          SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
-                {of} AS company, math::sum(qty) AS qty
+                {of} AS company, math::sum(qty) AS qty, math::min(qty) AS lowest
              FROM stock_on_hand
              WHERE {filter} AND {places}
              GROUP BY product, sku, name, company {timeout};
@@ -199,6 +203,12 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
     let travelling = there.iter().filter(|row| row.company.is_none());
     let travelling = travelling.map(|row| row.product.clone()).collect();
     let travelling = on_their_way(handle, travelling).await?;
+    let recount: std::collections::BTreeSet<String> = if full {
+        let lines = xlarge_platform::books::recounts(handle).await?;
+        lines.into_iter().map(|line| line.product).collect()
+    } else {
+        std::collections::BTreeSet::new()
+    };
     let mut levels: BTreeMap<String, Level> = BTreeMap::new();
     let mut entry = |product: &str, sku: &str, name: &str| -> String {
         levels.entry(product.to_string()).or_insert_with(|| Level {
@@ -228,11 +238,15 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
         product.to_string()
     };
     let mut on_hand: BTreeMap<String, BTreeMap<String, Decimal>> = BTreeMap::new();
+    let mut short = std::collections::BTreeSet::new();
     let mut holds = BTreeMap::new();
     let mut points = BTreeMap::new();
     for row in there {
         if let Some(company) = row.company {
             let key = entry(&row.product, &row.sku, &row.name);
+            if row.lowest < Decimal::ZERO {
+                short.insert(key.clone());
+            }
             on_hand.entry(key).or_default().insert(company, row.qty);
         }
     }
@@ -276,6 +290,8 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
                 .reorder_point
                 .is_some_and(|point| level.on_hand <= point);
             level.state = match (level.reorder_point, level.low) {
+                _ if recount.contains(&level.id) => "recount",
+                _ if short.contains(&level.id) => "short",
                 (None, _) => "none",
                 (Some(_), true) => "low",
                 (Some(_), false) => "enough",
@@ -286,6 +302,8 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
         .filter(|level| {
             product.is_some()
                 || !level.on_hand.is_zero()
+                || short.contains(&level.id)
+                || recount.contains(&level.id)
                 || !level.held.is_zero()
                 || !level.in_transit.is_zero()
                 || level.reorder_point.is_some()

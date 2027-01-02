@@ -33,3 +33,9 @@ Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz,
 - Fiş ekran dilinizde basılır.
 - Tezgâh kiosku masası olmayan menüdür. Misafir burada ya da paket seçer, ödeme bağıyla ya da kasada öder ve bir sipariş numarası alır. Sipariş personeli bekler. Ekran doksan saniye dokunulmazsa başa döner.
 - Bir satışın ödeme bağı açıkken ya da iptal edilmeden süresi dolmuşken satış bekletilir: satır eklenmez ya da çıkarılmaz, indirim ya da bahşiş verilmez, hesap bölünmez. Misafir bağın gösterdiği tutarı ödüyor. Ödeme bağlıysa **Ödeme geldi** ile süresi dolmuş bağı da kontrol edebilirsiniz. Bağ iptal edilince satış yeniden değiştirilebilir.
+
+- Bağlantı yokken yapılan satışlarda kasanın saat farkı düzeltilir ve çalışma alanının saat dilimi esas alınır. Saat bilgisi eksikse, satış zamanı gelecekteyse, satışın üzerinden 30 günden fazla geçmişse, o saatte kasa açık değilse, satışın yapıldığı ay ya da sonraki bir ay kapanmışsa satış sisteme ulaştığı güne kaydedilir. Nedenini satış ekranında görebilirsiniz. Sayımdan sonra gelen satışlar kasa oturumunda ayrıca gösterilir.
+
+- Onay beklemek satış tarihini değiştirmez. Satışa numara verildikten sonra ay kapanırsa satış aynı numarayla işlemin tamamlandığı güne kaydedilir. Kasa oturumunda ilk kasa farkını ve düzeltilmiş tutarı yan yana görebilirsiniz. Sonradan eklenen satışlar günlük hasılata dahildir.
+
+- Bağlantı yokken yapılan satış, rafta yeterli mal görünmese de kaydedilir, çünkü mal dükkândan çıkmıştır. Raftaki miktar sıfırın altına iner. Bunu **Stok durumu** ve **Defter denetimi** ekranlarında görürsünüz. Gelen malın girişini yapınca düzelir. Parti ya da seri numarasıyla takip edilen ürünler kasanın sırasında bekler.

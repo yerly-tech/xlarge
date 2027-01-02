@@ -531,3 +531,192 @@ async fn currency_places_historical_kwd_posting_keeps_two_places() -> Result<()>
     assert_eq!(acid.value, d("115.00"));
     Ok(())
 }
+
+/// Ten of the one sold and five of the other there: the share of the sold ones
+/// goes on to cost of sales under the document's own number, and no value stays
+/// on goods that are gone.
+#[tokio::test]
+async fn a_share_of_goods_that_are_sold_goes_on_to_cost_of_sales() -> Result<()> {
+    let world = ready().await?;
+    let acid = receipt(&world, "ACID", "10", "1000").await?;
+    let base = receipt(&world, "BASE", "5", "500").await?;
+    world
+        .handle
+        .guarded(
+            "CREATE stock_move SET product = (SELECT VALUE id FROM product WHERE sku = 'ACID')[0],
+                 location = (SELECT VALUE id FROM stock_location WHERE code = 'STOCK')[0],
+                 qty = -10dec, reason = 'issue', moved_on = '2026-10-02',
+                 by = type::record('app_user', $by)",
+        )
+        .bind("by", &world.keeper)
+        .run()
+        .await?;
+    let input = NewLanded {
+        code: "NAV-1".into(),
+        kind: "freight".into(),
+        method: "qty".into(),
+        amount: 3_000,
+        moves: vec![acid, base],
+        note: None,
+    };
+    let made = landed::add(&world.handle, &world.keeper, "2026-10-02", input).await?;
+    let at = At {
+        id: made.id.clone(),
+        version: made.version,
+    };
+    landed::post(&world.ctx, at).await?;
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE value FROM stock_cost ORDER BY value;
+             SELECT VALUE payload FROM _outbox ORDER BY payload.document;",
+        )
+        .await?;
+    let running: Vec<Decimal> = response.take(0)?;
+    assert_eq!(running, [d("0"), d("510")]);
+    let told: Vec<serde_json::Value> = response.take(1)?;
+    assert_eq!(told.len(), 2, "{told:?}");
+    let amount = |at: usize| d(told[at]["amount"].as_str().expect("an amount"));
+    let whole = format!("stock_landed_cost:{}", made.id);
+    assert_eq!(told[0]["document"], whole);
+    assert_eq!(
+        (amount(0), told[0]["kind"].as_str()),
+        (d("30"), Some("receipt.stock"))
+    );
+    assert_eq!(told[1]["document"], format!("{whole}:left"));
+    assert_eq!(
+        (amount(1), told[1]["kind"].as_str()),
+        (d("20"), Some("delivery.cost"))
+    );
+    assert_eq!(told[1]["lines"].as_array().map(Vec::len), Some(1));
+    assert_eq!(told[1]["lines"][0]["sku"], "ACID");
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 10, 2).expect("a day");
+    let worth =
+        xlarge_module_stock::worth::on_day(&world.handle, day, world.ctx.timezone()).await?;
+    assert_eq!(worth.len(), 1, "no value on no goods: {worth:?}");
+    assert_eq!((worth[0].value, worth[0].fifo), (d("510"), d("510")));
+    Ok(())
+}
+
+/// A size has a value of its own, and its freight goes onto that one.
+#[tokio::test]
+async fn the_freight_of_a_size_is_carried_by_that_size() -> Result<()> {
+    let world = ready().await?;
+    let moves = async |qty: &str, value: Option<&str>| -> Result<Vec<String>> {
+        world
+            .handle
+            .guarded(
+                "LET $size = (SELECT VALUE id FROM product_variant WHERE product.sku = 'ACID')[0];
+                 CREATE stock_move SET product = $size.product, variant = $size,
+                     location = (SELECT VALUE id FROM stock_location WHERE code = 'STOCK')[0],
+                     qty = type::decimal($qty), reason = IF ($value ?? NONE) = NONE THEN 'issue' ELSE 'receipt' END,
+                     value = IF ($value ?? NONE) = NONE THEN NONE ELSE type::decimal($value) END,
+                     moved_on = '2026-10-02', by = type::record('app_user', $by);
+                 RETURN (SELECT VALUE record::id(id) FROM stock_move WHERE qty > 0dec);",
+            )
+            .bind("qty", qty)
+            .bind("value", value)
+            .bind("by", &world.keeper)
+            .run()
+            .await?
+            .answer()
+    };
+    let input = NewLanded {
+        code: "NAV-1".into(),
+        kind: "freight".into(),
+        method: "qty".into(),
+        amount: 3_000,
+        moves: moves("10", Some("1000")).await?,
+        note: None,
+    };
+    let made = landed::add(&world.handle, &world.keeper, "2026-10-02", input).await?;
+    let at = At {
+        id: made.id,
+        version: made.version,
+    };
+    landed::post(&world.ctx, at).await?;
+    let worth = async || {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 10, 2).expect("a day");
+        xlarge_module_stock::worth::on_day(&world.handle, day, world.ctx.timezone()).await
+    };
+    assert_eq!(worth().await?[0].value, d("1030"));
+    moves("-10", None).await?;
+    assert!(worth().await?.is_empty(), "sold out with its freight");
+    Ok(())
+}
+
+/// The version before put the freight of a size on the product and said nothing
+/// of what had left already. Ten of a size for 100 with a freight of 6, sold out
+/// at 100 after the upgrade: the 6 stays in the account, and in the list.
+#[tokio::test]
+async fn freight_posted_on_a_size_before_the_upgrade_stays_where_it_was_put() -> Result<()> {
+    let world = ready().await?;
+    let mut entered = world
+        .handle
+        .guarded(
+            "LET $size = (SELECT VALUE id FROM product_variant WHERE product.sku = 'ACID')[0];
+             RETURN (CREATE stock_move SET product = $size.product, variant = $size,
+                 location = (SELECT VALUE id FROM stock_location WHERE code = 'STOCK')[0],
+                 qty = 10dec, reason = 'receipt', value = 100dec,
+                 moved_on = '2026-10-02', by = type::record('app_user', $by)
+                 RETURN VALUE record::id(id));",
+        )
+        .bind("by", &world.keeper)
+        .run()
+        .await?;
+    let input = NewLanded {
+        code: "NAV-1".into(),
+        kind: "freight".into(),
+        method: "qty".into(),
+        amount: 600,
+        moves: entered.answer()?,
+        note: None,
+    };
+    let made = landed::add(&world.handle, &world.keeper, "2026-10-02", input).await?;
+    // As the version before posted it.
+    world
+        .handle
+        .guarded(
+            "UPDATE stock_landed_cost_line SET amount = 600
+                 WHERE landed = type::record('stock_landed_cost', $id);
+             LET $item = (SELECT VALUE id FROM product WHERE sku = 'ACID')[0];
+             UPSERT type::record('stock_cost', record::id($item)) SET product = $item,
+                 company = type::record('company', 'the'), qty = qty ?? 0dec,
+                 value = (value ?? 0dec) + 6dec;
+             UPDATE type::record('stock_landed_cost', $id) SET state = 'posted',
+                 day = '2026-10-02', places = 2, posted_at = time::now(), version += 1;",
+        )
+        .bind("id", made.id)
+        .run()
+        .await?;
+    // The account took the 100 and the 6, and gives up what the sale cost.
+    let stands = async || -> Result<(Decimal, Decimal)> {
+        let sold: Vec<Decimal> = world
+            .handle
+            .conn()
+            .query("SELECT VALUE value FROM stock_move_cost WHERE reason = 'issue'")
+            .await?
+            .take(0)?;
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 10, 2).expect("a day");
+        let rows =
+            xlarge_module_stock::worth::on_day(&world.handle, day, world.ctx.timezone()).await?;
+        let list = rows.iter().map(|row| row.value).sum();
+        Ok((d("106") + sold.iter().sum::<Decimal>(), list))
+    };
+    assert_eq!(stands().await?, (d("106"), d("106")), "upgraded");
+    world
+        .handle
+        .guarded(
+            "LET $size = (SELECT VALUE id FROM product_variant WHERE product.sku = 'ACID')[0];
+             CREATE stock_move SET product = $size.product, variant = $size,
+                 location = (SELECT VALUE id FROM stock_location WHERE code = 'STOCK')[0],
+                 qty = -10dec, reason = 'issue', moved_on = '2026-10-02',
+                 by = type::record('app_user', $by);",
+        )
+        .bind("by", &world.keeper)
+        .run()
+        .await?;
+    assert_eq!(stands().await?, (d("6"), d("6")), "sold out");
+    Ok(())
+}

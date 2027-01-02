@@ -775,7 +775,8 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
         "modules/pos/src/counter/completion.rs",
         "moves",
-        "`published::sale_moves`'s or `published::unsell_moves`'s statement, which is stock's own: the literal \
+        "the statement of stock's `published::sale_moves`, `recorded_sale`, `unsell_moves` or \
+         `recorded_return`, which is stock's own: the literal \
          statements of one move run per row of the bound `$moves`; every value is \
          bound, so a sale and its goods are one write",
     ),
@@ -1153,6 +1154,14 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "loads",
         "`shelf_loads()` uses only literal statements and the fixed company predicate. \
          The caller binds company ids and destinations.",
+    ),
+    (
+        "modules/stock/src/transfers.rs",
+        "settle",
+        "`actions::tell_what_was_settled(\"$came\")`: the literal statements that \
+         tell the books what arriving goods settled, around the platform's \
+         literal books statement and the fixed company predicate. Its one \
+         argument is the name of a `LET` of this body",
     ),
     (
         "modules/stock/src/transfers.rs",

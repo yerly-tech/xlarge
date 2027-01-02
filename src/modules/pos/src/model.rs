@@ -155,6 +155,16 @@ pub struct SaleRow {
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub completed_on: Option<String>,
+    #[serde(skip)]
+    pub(crate) booked_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(skip)]
+    pub(crate) booked_on: Option<String>,
+    pub till_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub date_reason: Option<String>,
+    #[serde(skip)]
+    pub(crate) after_count: Option<bool>,
+    #[serde(skip)]
+    pub(crate) added_later: Option<bool>,
     pub reversed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub reversal_finished_at: Option<chrono::DateTime<chrono::Utc>>,
     pub goods_already_back: Option<bool>,
@@ -201,6 +211,7 @@ fn is_false(value: &bool) -> bool {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sale {
+    pub date_note: Option<String>,
     #[serde(flatten)]
     pub row: SaleRow,
     #[serde(rename = "items")]
@@ -281,6 +292,8 @@ pub struct QueuedLine {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedSale {
+    #[serde(default, deserialize_with = "till_time")]
+    pub sold_at: Option<chrono::DateTime<chrono::Utc>>,
     pub key: String,
     pub local_code: String,
     #[serde(default)]
@@ -294,10 +307,21 @@ pub struct QueuedSale {
     pub transfer: Option<Decimal>,
 }
 
+// Bad or absent clock data must never reject the rest of a paid sale.
+fn till_time<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<Option<chrono::DateTime<chrono::Utc>>, D::Error> {
+    Ok(serde_json::Value::deserialize(de)?
+        .as_str()
+        .and_then(|s| s.parse().ok()))
+}
+
 /// The queue a till sends when the line is back.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfflineQueue {
+    #[serde(default, deserialize_with = "till_time")]
+    pub till_now: Option<chrono::DateTime<chrono::Utc>>,
     pub till: String,
     pub sales: Vec<QueuedSale>,
 }
@@ -522,6 +546,7 @@ pub struct Cashier {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Day {
+    pub late_gross: Option<Decimal>,
     pub day: String,
     pub sales: usize,
     pub gross: Decimal,
@@ -553,6 +578,10 @@ pub struct SessionRow {
     pub closed_by_name: Option<String>,
     pub opened_at: chrono::DateTime<chrono::Utc>,
     pub closed_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(skip)]
+    pub(crate) counted_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(skip)]
+    pub(crate) refunded_cash: Option<Decimal>,
     pub counted_cash: Option<Decimal>,
     pub expected_cash: Option<Decimal>,
     /// The counted cash less the expected cash: positive is over, negative
@@ -569,6 +598,9 @@ pub struct SessionRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    pub late_gross: Option<Decimal>,
+    pub late_cash: Option<Decimal>,
+    pub corrected_difference: Option<Decimal>,
     #[serde(flatten)]
     pub row: SessionRow,
     /// True while the session can still take a sale. A closed session is
@@ -653,6 +685,9 @@ pub struct ZRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZReport {
+    pub late_gross: Option<Decimal>,
+    pub late_cash: Option<Decimal>,
+    pub corrected_difference: Option<Decimal>,
     pub session: SessionRow,
     pub z: ZRow,
 }

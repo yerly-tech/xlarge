@@ -257,8 +257,8 @@ schema_sha256 = "47a99b0df1975c8b29a44905b01ebd17177bc121c9320c12d50b174f32f4685
 
 [[module]]
 key = "pos"
-schema_version = 18
-schema_sha256 = "a83ac30f8a6a0081f0de582f5c88068700cee05190c32473041c49addc94986a"
+schema_version = 23
+schema_sha256 = "9182c6c1a237168e239fb477242f76783e4ae2b343fa2739df5a6635035d3917"
 extends_sha256 = "4f2a863a2d5a8c2468a4136f8c0e43112ef01595082264cf709a2bc01c1b690d"
 
 [[module]]
@@ -341,8 +341,8 @@ extends_sha256 = "ab853a71be9e56053ac1631ff6772bdeec05f960c0417fee2d68787a09babb
 
 [[module]]
 key = "stock"
-schema_version = 65
-schema_sha256 = "c94870f21473f6eb3128d6b493a97151152faaee7a8673f40de0090a58224708"
+schema_version = 69
+schema_sha256 = "4758ca0c50dabd7d1495b1a21ed2c04105ffb1810eccc329ad6b31da38c09f24"
 extends_sha256 = "3b793f05b2cd1996ffcbfccc057918de6ab1c489d76283e48e6e7d18e169fd5d"
 
 [[module]]

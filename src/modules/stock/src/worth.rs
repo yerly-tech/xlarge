@@ -26,8 +26,8 @@ pub struct Worth {
     pub name: String,
     /// On every shelf of this company.
     pub qty: Decimal,
-    /// The moving average on that day; none for stock nothing was ever paid
-    /// for.
+    /// The moving average on that day, also of a shelf below zero that
+    /// carries a value; none for stock nothing was ever paid for.
     pub average: Option<Decimal>,
     /// At the moving average: what the books say.
     pub value: Decimal,
@@ -79,6 +79,12 @@ struct Change {
     qty: Decimal,
     value: Decimal,
     unvalued: Option<Decimal>,
+    /// What the goods settled of the sales before them: off the value.
+    settled: Option<Decimal>,
+    /// A late sale undone: how many it puts on the shelf, and at what. The
+    /// rest of it was still missing. NONE on every other line.
+    there: Option<Decimal>,
+    there_value: Option<Decimal>,
     /// The line left nothing on the shelf, worth nothing. None of a charge.
     emptied: Option<bool>,
 }
@@ -106,8 +112,23 @@ impl Pool {
     /// division. Its rows stay as they are, and the line that emptied the
     /// shelf takes the rest here. Goods still on their way keep theirs.
     fn apply(&mut self, change: &Change) -> (Decimal, Decimal, Decimal) {
-        let (fifo, unvalued) = self.move_units(change.qty, change.value, change.unvalued);
-        let mut value = change.value;
+        // Of a late sale undone, what was still missing is missing no more.
+        // The rest is there, at a price of its own.
+        let there = change.there.unwrap_or(change.qty);
+        let there_value = change.there_value.unwrap_or(change.value);
+        let missing = change.qty - there;
+        let (mut fifo, mut unvalued) = (Decimal::ZERO, Decimal::ZERO);
+        if !missing.is_zero() {
+            (fifo, unvalued) =
+                self.move_units(missing, change.value - there_value, change.unvalued);
+        }
+        if missing.is_zero() || !there.is_zero() {
+            let more = self.move_units(there, there_value, change.unvalued);
+            fifo += more.0;
+            unvalued += more.1;
+        }
+        // The layers have already dropped what the sales before took.
+        let mut value = change.value - change.settled.unwrap_or_default();
         self.worth += value;
         if change.emptied == Some(true) && self.units.is_zero() && self.shortage.is_zero() {
             value -= std::mem::take(&mut self.worth);
@@ -137,7 +158,11 @@ impl Pool {
             if left.is_zero() {
                 return (Decimal::ZERO, unvalued);
             }
-            let remaining = value - value * (covered / qty);
+            let remaining = if covered.is_zero() {
+                value
+            } else {
+                value * left / qty
+            };
             self.layers.push_back((left, remaining));
             self.units += left;
             return (remaining, unvalued);
@@ -208,7 +233,8 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                     qty: sum.qty,
                     value: sum.value,
                     fifo: sum.fifo,
-                    average: (sum.qty > Decimal::ZERO && sum.qty > sum.unvalued)
+                    average: ((sum.qty > Decimal::ZERO && sum.qty > sum.unvalued)
+                        || (sum.qty < Decimal::ZERO && sum.value < Decimal::ZERO))
                         .then(|| sum.value / sum.qty),
                     unvalued: sum.unvalued,
                 })
@@ -226,6 +252,23 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
     .map_err(|_| AppError::internal("stock.value_task_failed"))
 }
 
+/// Goods between two shelves change nothing here, on their way too. What they
+/// settled as they arrived does, and is all that is read of them.
+const COUNTS: &str = "reason NOT IN
+    (IF settled = NONE THEN ['transit', 'transfer'] ELSE [] END)";
+const MOVED: &str = "
+    IF reason IN ['transit', 'transfer'] THEN 0dec ELSE qty END AS qty,
+    IF reason IN ['transit', 'transfer'] THEN 0dec ELSE value END AS value,
+    IF reason IN ['transit', 'transfer'] THEN NONE ELSE unvalued END AS unvalued,
+    settled, there, there_value, on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied";
+/// What a line of a landed cost put on the stock value: on the goods' own size.
+/// The version before put it on the product, and wrote no `left_already`.
+const LANDED: &str = "
+    IF move.variant = NONE OR left_already = NONE THEN NONE
+        ELSE record::id(move.variant) END AS variant,
+    <decimal>(amount - (left_already ?? 0))
+        / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value";
+
 // Imports can expose unversioned rows before the upgrade checkpoint.
 // A single batch read still answers from immutable changes in that case.
 async fn unversioned(
@@ -239,9 +282,8 @@ async fn unversioned(
         "SELECT record::id(product) AS product,
                 record::id(company ?? type::record('company', 'the')) AS company,
                 IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
-                moved_on AS day, qty, value, unvalued,
-                on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied
-         FROM stock_move_cost WHERE reason NOT IN ['transit', 'transfer']
+                moved_on AS day, {MOVED}
+         FROM stock_move_cost WHERE {COUNTS}
             {READ_AND} ORDER BY at, id {timeout};
          SELECT record::id(product) AS product,
                 record::id(company ?? type::record('company', 'the')) AS company,
@@ -252,7 +294,7 @@ async fn unversioned(
                 record::id(landed.company ?? type::record('company', 'the')) AS company,
                 time::format(landed.posted_at ?? landed.at, '%+') AS at,
                 landed.day AS day, 0dec AS qty,
-                <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value
+                {LANDED}
          FROM stock_landed_cost_line WHERE landed.state = 'posted'
             AND ($xl_open = true OR record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
             {timeout};"

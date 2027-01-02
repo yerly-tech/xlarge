@@ -2,7 +2,7 @@ key = "pos"
 name = "Point of sale"
 group = "commercial"
 edition = "community"
-schema_version = 18
+schema_version = 23
 # A till sells a shelf's goods at their list price and VAT rate, to a partner
 # where one is named, in the workspace's currency.
 depends_on = ["partners", "products", "tax", "currency", "sales", "stock"]
@@ -128,8 +128,8 @@ quantities = [
   # quick keys' order (spec 196).
   "pos_till.discount_limit", "pos_till.discount_percent", "pos_quick_key.position",
   # The session's counted and expected cash, its difference, its receipts.
-  "pos_session.opening_cash", "pos_session.counted_cash", "pos_session.expected_cash",
-  "pos_session.difference", "pos_session.receipts",
+  "pos_session.opening_cash", "pos_session.counted_cash", "pos_session.refunded_cash", "pos_session.expected_cash",
+  "pos_late_cash.cash", "pos_session.difference", "pos_session.receipts",
   # The Z report's figures, kept once (spec 178, A46).
   "pos_z.opening_cash", "pos_z.expected_cash", "pos_z.counted_cash",
   "pos_z.difference", "pos_z.net", "pos_z.vat", "pos_z.gross", "pos_z.receipts",

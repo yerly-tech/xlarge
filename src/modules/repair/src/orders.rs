@@ -779,8 +779,8 @@ pub async fn repair(ctx: &Ctx, at: At) -> Result<Order> {
             "UPDATE type::record('repair_order', $id) SET state = 'repaired',
                  parts_cost = $charged_amount + $free_amount, repaired_at = time::now(), repaired_on = $day,
                  version = version + 1 WHERE (company ?? company:the) = type::record('company', $company);
-             IF <decimal>$charged_amount > 0dec {{ {charged_books}; }};
-             IF <decimal>$free_amount > 0dec {{ {free_books}; }};"
+             IF <decimal>$charged_amount != 0dec {{ {charged_books}; }};
+             IF <decimal>$free_amount != 0dec {{ {free_books}; }};"
         ))
         .bind("day", &day)
         .bind(

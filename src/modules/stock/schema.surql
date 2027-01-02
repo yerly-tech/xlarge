@@ -192,6 +192,14 @@ DEFINE EVENT OVERWRITE stock_lot_version_moves ON TABLE stock_lot
 DEFINE TABLE OVERWRITE stock_counter_sale SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE company ON stock_counter_sale TYPE record<company> READONLY;
 DEFINE FIELD OVERWRITE pending ON stock_counter_sale TYPE bool;
+-- The moment the goods left the shop, and the lines of them whose shelf was
+-- counted after it and before the sale arrived: the count had them gone, and
+-- the sale takes them again. Nothing is put back by itself. The shelf is asked
+-- to be counted once more, and `books::recounts` in the platform reads these.
+DEFINE FIELD OVERWRITE sold_at ON stock_counter_sale TYPE option<datetime>;
+DEFINE FIELD OVERWRITE recount ON stock_counter_sale TYPE option<bool>;
+DEFINE FIELD OVERWRITE recount_lines ON stock_counter_sale TYPE option<array<record<stock_move>>>;
+DEFINE INDEX OVERWRITE stock_counter_sale_recount ON stock_counter_sale FIELDS recount;
 
 DEFINE TABLE OVERWRITE stock_move SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
 DEFINE FIELD OVERWRITE counter_sale ON stock_move TYPE option<record<stock_counter_sale>> READONLY;
@@ -253,6 +261,14 @@ DEFINE FIELD OVERWRITE reference ON stock_move TYPE option<string>;
 -- An event sees the statement's input, not the caller's LET bindings.
 -- Pass the write's slot through $input without storing it on the ledger.
 DEFINE FIELD OVERWRITE guard_slot ON stock_move TYPE option<int> VALUE NONE;
+-- The same way, for what only the code that writes the move knows. The value
+-- is a cost another line left at, whatever its sign, and no person's figure.
+DEFINE FIELD OVERWRITE carried ON stock_move TYPE option<bool> VALUE NONE;
+-- A late sale undone says the line its goods left by and what they come back
+-- at. Kept on its cost line.
+DEFINE FIELD OVERWRITE undone ON stock_move TYPE option<object> FLEXIBLE VALUE NONE;
+-- The line these goods arrived by, where both ends of the move are shelves.
+DEFINE FIELD OVERWRITE arrived ON stock_move TYPE option<string> VALUE NONE;
 -- Only a past receipt or shipment carries the operator's answer.
 DEFINE FIELD OVERWRITE count_checked ON stock_move TYPE option<bool> READONLY;
 
@@ -411,7 +427,9 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- A receipt of a negative value, or a return that paid in, left the
         -- shelf at an average no purchase ever had. The signs are compared,
         -- never multiplied: a product of two large decimals can overflow.
-        IF $after.value != NONE
+        -- A cost carried over from another line keeps the sign it left with:
+        -- a shelf filled cheaper than it was sold at ends below nought.
+        IF $after.value != NONE AND $input.carried != true
             AND (($after.value < 0dec AND $after.qty > 0dec)
                  OR ($after.value > 0dec AND $after.qty < 0dec)) {
             THROW '{"code":"stock.value_against_the_quantity","field":"value"}'
@@ -799,6 +817,23 @@ DEFINE FIELD OVERWRITE reference ON stock_move_cost TYPE option<string> READONLY
 -- carried one, its quantity at the average of the moment where it did not.
 DEFINE FIELD OVERWRITE qty ON stock_move_cost TYPE decimal READONLY;
 DEFINE FIELD OVERWRITE value ON stock_move_cost TYPE decimal READONLY;
+-- What these goods settled of the cost of what was sold before they came. It
+-- is off the shelf's value and in cost of sales, with its sign: what the
+-- product is worth moved by `value` less this. NONE on every other line.
+DEFINE FIELD OVERWRITE settled ON stock_move_cost TYPE option<decimal> READONLY;
+-- How many missing pieces these goods covered, also where they cost what the
+-- sale had taken and nothing was settled. NONE where they covered none.
+DEFINE FIELD OVERWRITE covered ON stock_move_cost TYPE option<decimal> READONLY;
+-- A late sale undone names the line its goods left by, and keeps how many of
+-- its pieces had been covered since and what those come back at (`freed`): the
+-- next sale undone counts them no more. `there` is how many it puts on the
+-- shelf: those, and what it had sold from goods that were there. The rest of it
+-- was still missing.
+DEFINE FIELD OVERWRITE undoes ON stock_move_cost TYPE option<record<stock_move>> READONLY;
+DEFINE FIELD OVERWRITE freed ON stock_move_cost TYPE option<decimal> READONLY;
+DEFINE FIELD OVERWRITE freed_value ON stock_move_cost TYPE option<decimal> READONLY;
+DEFINE FIELD OVERWRITE there ON stock_move_cost TYPE option<decimal> READONLY;
+DEFINE FIELD OVERWRITE there_value ON stock_move_cost TYPE option<decimal> READONLY;
 -- What this company held of the product right after it, and the average then:
 -- a day's value is the company's last line of that day.
 DEFINE FIELD OVERWRITE on_hand_qty ON stock_move_cost TYPE decimal READONLY;
@@ -828,6 +863,11 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
     WHEN $event = "CREATE" AND $after.location.kind = 'internal' AND $after.owner = NONE
     THEN {
         LET $m = $after;
+        LET $pair = $input.arrived;
+        LET $beside = IF $pair = NONE THEN NONE
+                      ELSE (SELECT VALUE value FROM stock_move_cost
+                            WHERE move = type::record('stock_move', $pair))[0] END;
+        LET $undone = $input.undone;
         -- a line costed: begin
         LET $company = $m.company ?? type::record('company', 'the');
         LET $cost_key = record::id($m.variant ?? $m.product);
@@ -837,15 +877,24 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         LET $q = $c.qty ?? 0dec;
         LET $v = $c.value ?? 0dec;
         -- No average while all there is carries no price: unknown, not free.
-        LET $average = IF $q > ($c.unvalued ?? 0dec) THEN $v / $q ELSE NONE END;
+        -- Below zero there is one where the shelf carries a value: what it
+        -- owes, by how many it is short. Goods with no price of their own
+        -- come in at it, and what the count finds is worth what was missing.
+        LET $average = IF $q > ($c.unvalued ?? 0dec) OR ($q < 0dec AND $v < 0dec)
+                       THEN $v / $q ELSE NONE END;
         -- A supplier credit keeps its face value on the movement. Only
         -- stock still on hand can carry it. The rest adjusts cost of sales.
         -- On the final issue the written cost must include the division
         -- remainder too. The day report sums costs, not closing balances.
-        LET $moved = IF $q > 0dec AND $q + $m.qty = 0dec AND $m.value = NONE
+        -- Goods moved from one shelf to another take back what their arriving
+        -- line brought, where that line found nothing or less on hand.
+        LET $moved = IF $beside != NONE AND $q + $m.qty <= 0dec
+                     THEN 0dec - $beside
+                     ELSE IF ($q > 0dec OR $average != NONE)
+                         AND $q + $m.qty = 0dec AND $m.value = NONE
                      THEN 0dec - $v
                      ELSE IF $m.reason = 'return' AND $m.qty < 0dec AND $m.value != NONE
-                         AND ($q + $m.qty = 0dec OR $v + $m.value < 0dec)
+                         AND $q > 0dec AND ($q + $m.qty = 0dec OR $v + $m.value < 0dec)
                      THEN 0dec - $v
                      ELSE IF $m.value != NONE THEN <decimal>$m.value
                      ELSE IF $average != NONE THEN $m.qty * $average
@@ -853,8 +902,51 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
                         THEN $m.qty ELSE 0dec END;
         LET $nq = $q + $m.qty;
-        -- A till shortage and its partial receipts carry their signed value.
-        LET $nv = $v + $moved;
+        -- Goods that come with a price of their own onto a product below zero
+        -- first settle what was sold before they came. What is missing is how
+        -- many it is short, less those on their way between two shelves: they
+        -- are not sold. The goods that cover it were carried at the average
+        -- and cost their own price, and the difference is cost of sales. What
+        -- is left above zero is worth its own price, and what is still
+        -- missing keeps the average it had.
+        LET $missing = IF $q < 0dec AND $m.qty > 0dec AND $m.value != NONE {
+            LET $item = $m.product;
+            LET $size = $m.variant;
+            LET $until = $m.at;
+            0dec - $q - <decimal>math::sum((SELECT VALUE qty FROM stock_move
+                WHERE product = $item AND variant = $size AND owner = NONE
+                  AND location.kind = 'transit' AND at <= $until
+                  AND (company ?? type::record('company', 'the')) = $company))
+        } ELSE { 0dec };
+        -- A late sale undone is not new goods. What nothing has covered of it
+        -- is missing no more and brings back what it took. The rest is there,
+        -- and like any goods it first covers what else is missing.
+        LET $fresh = IF $undone = NONE THEN $m.qty ELSE <decimal>$undone.there END;
+        LET $fresh_value = IF $undone = NONE THEN <decimal>($m.value ?? 0dec)
+                           ELSE <decimal>$undone.there_value END;
+        LET $own = $m.qty - $fresh;
+        LET $own_value = <decimal>($m.value ?? 0dec) - $fresh_value;
+        LET $spared = IF $missing <= 0dec THEN 0dec
+                      ELSE IF $own < $missing THEN $own ELSE $missing END;
+        LET $covered = IF $missing <= 0dec THEN 0dec
+                       ELSE IF $fresh < $missing - $spared THEN $fresh
+                       ELSE $missing - $spared END;
+        LET $short = $q + $spared;
+        -- What is still missing keeps its average, and no value stays on
+        -- goods that are not there.
+        LET $short_value = IF $missing > 0dec AND $own >= $missing THEN $short * $v / $q
+                           ELSE $v + $own_value END;
+        LET $nv = IF $missing > 0dec
+                  THEN (IF $covered > 0dec
+                            THEN ($short + $covered) * $short_value / $short
+                            ELSE $short_value END)
+                      + (IF $own > $spared
+                            THEN ($own - $spared) * $own_value / $own ELSE 0dec END)
+                      + (IF $fresh > $covered
+                            THEN ($fresh - $covered) * $fresh_value / $fresh ELSE 0dec END)
+                  ELSE $v + $moved END;
+        LET $settled = IF $missing > 0dec AND $v + $moved != $nv
+                       THEN $v + $moved - $nv ELSE NONE END;
         LET $left_unpriced = IF $nq <= 0dec THEN 0dec
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
@@ -868,8 +960,15 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
             location = $m.location,
             company = $company,
             reason = $m.reason, reference = $m.reference, qty = $m.qty, value = $moved,
+            settled = $settled,
+            covered = IF $covered > 0dec THEN $covered ELSE NONE END,
+            undoes = IF $undone = NONE THEN NONE
+                     ELSE type::record('stock_move', $undone.line) END,
+            freed = $undone.freed, freed_value = $undone.freed_value,
+            there = $undone.there, there_value = $undone.there_value,
             on_hand_qty = $nq, on_hand_value = $nv, unvalued = $left_unpriced,
-            average = IF $nq > $left_unpriced THEN $nv / $nq
+            average = IF $nq > $left_unpriced OR ($nq < 0dec AND $nv < 0dec)
+                      THEN $nv / $nq
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
             at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end
@@ -1757,6 +1856,9 @@ DEFINE FIELD OVERWRITE base_value ON stock_landed_cost_line TYPE decimal
     ASSERT $value >= 0dec;
 -- Its share, in whole minor currency units, filled when the document is posted.
 DEFINE FIELD OVERWRITE amount ON stock_landed_cost_line TYPE int DEFAULT 0 ASSERT $value >= 0;
+-- The part of it that found none of the product left, or less than none: in
+-- cost of sales and not on the stock value. NONE on a line posted before.
+DEFINE FIELD OVERWRITE left_already ON stock_landed_cost_line TYPE option<int>;
 DEFINE INDEX OVERWRITE stock_landed_cost_line_place ON stock_landed_cost_line FIELDS landed, position UNIQUE;
 DEFINE INDEX OVERWRITE stock_landed_cost_line_move ON stock_landed_cost_line FIELDS landed, move UNIQUE;
 DEFINE INDEX OVERWRITE stock_landed_cost_line_landed ON stock_landed_cost_line FIELDS landed;
@@ -1926,6 +2028,8 @@ FOR $m IN (SELECT * FROM stock_move
                   { LET $move = $this.id;
                     count(SELECT VALUE id FROM stock_move_cost WHERE move = $move) = 0 })
            ORDER BY at, id) {
+        LET $beside = NONE;
+        LET $undone = NONE;
         -- a line costed: begin
         LET $company = $m.company ?? type::record('company', 'the');
         LET $cost_key = record::id($m.variant ?? $m.product);
@@ -1935,15 +2039,24 @@ FOR $m IN (SELECT * FROM stock_move
         LET $q = $c.qty ?? 0dec;
         LET $v = $c.value ?? 0dec;
         -- No average while all there is carries no price: unknown, not free.
-        LET $average = IF $q > ($c.unvalued ?? 0dec) THEN $v / $q ELSE NONE END;
+        -- Below zero there is one where the shelf carries a value: what it
+        -- owes, by how many it is short. Goods with no price of their own
+        -- come in at it, and what the count finds is worth what was missing.
+        LET $average = IF $q > ($c.unvalued ?? 0dec) OR ($q < 0dec AND $v < 0dec)
+                       THEN $v / $q ELSE NONE END;
         -- A supplier credit keeps its face value on the movement. Only
         -- stock still on hand can carry it. The rest adjusts cost of sales.
         -- On the final issue the written cost must include the division
         -- remainder too. The day report sums costs, not closing balances.
-        LET $moved = IF $q > 0dec AND $q + $m.qty = 0dec AND $m.value = NONE
+        -- Goods moved from one shelf to another take back what their arriving
+        -- line brought, where that line found nothing or less on hand.
+        LET $moved = IF $beside != NONE AND $q + $m.qty <= 0dec
+                     THEN 0dec - $beside
+                     ELSE IF ($q > 0dec OR $average != NONE)
+                         AND $q + $m.qty = 0dec AND $m.value = NONE
                      THEN 0dec - $v
                      ELSE IF $m.reason = 'return' AND $m.qty < 0dec AND $m.value != NONE
-                         AND ($q + $m.qty = 0dec OR $v + $m.value < 0dec)
+                         AND $q > 0dec AND ($q + $m.qty = 0dec OR $v + $m.value < 0dec)
                      THEN 0dec - $v
                      ELSE IF $m.value != NONE THEN <decimal>$m.value
                      ELSE IF $average != NONE THEN $m.qty * $average
@@ -1951,8 +2064,51 @@ FOR $m IN (SELECT * FROM stock_move
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
                         THEN $m.qty ELSE 0dec END;
         LET $nq = $q + $m.qty;
-        -- A till shortage and its partial receipts carry their signed value.
-        LET $nv = $v + $moved;
+        -- Goods that come with a price of their own onto a product below zero
+        -- first settle what was sold before they came. What is missing is how
+        -- many it is short, less those on their way between two shelves: they
+        -- are not sold. The goods that cover it were carried at the average
+        -- and cost their own price, and the difference is cost of sales. What
+        -- is left above zero is worth its own price, and what is still
+        -- missing keeps the average it had.
+        LET $missing = IF $q < 0dec AND $m.qty > 0dec AND $m.value != NONE {
+            LET $item = $m.product;
+            LET $size = $m.variant;
+            LET $until = $m.at;
+            0dec - $q - <decimal>math::sum((SELECT VALUE qty FROM stock_move
+                WHERE product = $item AND variant = $size AND owner = NONE
+                  AND location.kind = 'transit' AND at <= $until
+                  AND (company ?? type::record('company', 'the')) = $company))
+        } ELSE { 0dec };
+        -- A late sale undone is not new goods. What nothing has covered of it
+        -- is missing no more and brings back what it took. The rest is there,
+        -- and like any goods it first covers what else is missing.
+        LET $fresh = IF $undone = NONE THEN $m.qty ELSE <decimal>$undone.there END;
+        LET $fresh_value = IF $undone = NONE THEN <decimal>($m.value ?? 0dec)
+                           ELSE <decimal>$undone.there_value END;
+        LET $own = $m.qty - $fresh;
+        LET $own_value = <decimal>($m.value ?? 0dec) - $fresh_value;
+        LET $spared = IF $missing <= 0dec THEN 0dec
+                      ELSE IF $own < $missing THEN $own ELSE $missing END;
+        LET $covered = IF $missing <= 0dec THEN 0dec
+                       ELSE IF $fresh < $missing - $spared THEN $fresh
+                       ELSE $missing - $spared END;
+        LET $short = $q + $spared;
+        -- What is still missing keeps its average, and no value stays on
+        -- goods that are not there.
+        LET $short_value = IF $missing > 0dec AND $own >= $missing THEN $short * $v / $q
+                           ELSE $v + $own_value END;
+        LET $nv = IF $missing > 0dec
+                  THEN (IF $covered > 0dec
+                            THEN ($short + $covered) * $short_value / $short
+                            ELSE $short_value END)
+                      + (IF $own > $spared
+                            THEN ($own - $spared) * $own_value / $own ELSE 0dec END)
+                      + (IF $fresh > $covered
+                            THEN ($fresh - $covered) * $fresh_value / $fresh ELSE 0dec END)
+                  ELSE $v + $moved END;
+        LET $settled = IF $missing > 0dec AND $v + $moved != $nv
+                       THEN $v + $moved - $nv ELSE NONE END;
         LET $left_unpriced = IF $nq <= 0dec THEN 0dec
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
@@ -1966,8 +2122,15 @@ FOR $m IN (SELECT * FROM stock_move
             location = $m.location,
             company = $company,
             reason = $m.reason, reference = $m.reference, qty = $m.qty, value = $moved,
+            settled = $settled,
+            covered = IF $covered > 0dec THEN $covered ELSE NONE END,
+            undoes = IF $undone = NONE THEN NONE
+                     ELSE type::record('stock_move', $undone.line) END,
+            freed = $undone.freed, freed_value = $undone.freed_value,
+            there = $undone.there, there_value = $undone.there_value,
             on_hand_qty = $nq, on_hand_value = $nv, unvalued = $left_unpriced,
-            average = IF $nq > $left_unpriced THEN $nv / $nq
+            average = IF $nq > $left_unpriced OR ($nq < 0dec AND $nv < 0dec)
+                      THEN $nv / $nq
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
             at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end

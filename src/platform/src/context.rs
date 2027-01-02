@@ -96,6 +96,8 @@ pub struct Ctx {
     /// registry and the import and carried by every copy; nothing a caller
     /// sends reaches it.
     askers: Arc<Vec<String>>,
+    /// Server sample from the request whose approval is executing.
+    pub(crate) requested_at: Option<chrono::DateTime<chrono::Utc>>,
     /// The current principal supplies the delivery authority only.
     delivering: bool,
     /// The step read before this decision's guards and audit opening.
@@ -152,6 +154,7 @@ impl Ctx {
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
             askers: Default::default(),
+            requested_at: None,
             delivering: false,
             decision: None,
             timezone,
@@ -195,6 +198,7 @@ impl Ctx {
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
             askers: Default::default(),
+            requested_at: None,
             delivering: false,
             decision: None,
             timezone,
@@ -227,6 +231,7 @@ impl Ctx {
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
             askers: Default::default(),
+            requested_at: None,
             delivering: false,
             decision: None,
             timezone,
@@ -256,6 +261,7 @@ impl Ctx {
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
             askers: Default::default(),
+            requested_at: None,
             delivering: false,
             decision: None,
             timezone,
@@ -288,6 +294,7 @@ impl Ctx {
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
             askers: Default::default(),
+            requested_at: None,
             delivering: false,
             decision: None,
             timezone,
@@ -362,6 +369,7 @@ impl Ctx {
                     .or_else(|| Some(user.to_owned())),
             ),
             askers: Arc::new(self.set_going_by()),
+            requested_at: None,
             delivering: false,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
@@ -373,6 +381,11 @@ impl Ctx {
     /// This instant, by the clock the database was given.
     pub fn now(&self) -> chrono::DateTime<chrono::Utc> {
         self.db.clock().now()
+    }
+
+    /// When the input reached the server, before any wait for approval.
+    pub fn received_at(&self) -> chrono::DateTime<chrono::Utc> {
+        self.requested_at.unwrap_or_else(|| self.now())
     }
 
     /// Today, where the workspace is (contract rule 15). The one door to a day:
@@ -671,6 +684,7 @@ impl Ctx {
     pub(crate) fn for_delivery(&self, origin: Vec<String>, trigger: Option<String>) -> Self {
         Self {
             askers: Default::default(),
+            requested_at: None,
             delivering: true,
             handle: self
                 .handle
@@ -778,6 +792,7 @@ impl Ctx {
         Self {
             principal: identity::Principal::script(id, grants),
             askers: Arc::new(self.set_going_by()),
+            requested_at: None,
             delivering: false,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),

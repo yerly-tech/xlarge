@@ -51,6 +51,10 @@ pub(crate) async fn ready() -> Result<World> {
 }
 
 pub(crate) async fn ready_in(currency: &str) -> Result<World> {
+    stocked(currency, None).await
+}
+
+pub(crate) async fn stocked(currency: &str, lot: Option<String>) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-13T09:00:00Z").expect("an instant"));
@@ -106,13 +110,20 @@ pub(crate) async fn ready_in(currency: &str) -> Result<World> {
         .expect("a price"),
     )
     .await?;
+    if lot.is_some() {
+        handle
+            .conn()
+            .query("UPDATE product SET stock_lot_tracked=true, version += 1 WHERE sku='PAPER'")
+            .await?
+            .check()?;
+    }
     // Five on the shelf at 40.00 each: what a sale's cost is read at.
     xlarge_module_stock::published::receive(
         &handle,
         &owner.principal().user,
         xlarge_module_stock::published::Receiving {
             sku: "PAPER".into(),
-            lot: None,
+            lot,
             produced_on: None,
             expires_on: None,
             to: "STOCK".into(),
@@ -2468,6 +2479,7 @@ async fn an_offline_queue_sent_twice_writes_each_sale_once() -> Result<()> {
 
     let world = ready().await?;
     let item = QueuedSale {
+        sold_at: None,
         key: "till-front-1".into(),
         local_code: "T1-1".into(),
         partner: None,
@@ -2489,6 +2501,7 @@ async fn an_offline_queue_sent_twice_writes_each_sale_once() -> Result<()> {
     );
     assert_eq!(printed["localCode"], "T1-1");
     let queue = OfflineQueue {
+        till_now: None,
         till: world.till.clone(),
         sales: vec![item.clone()],
     };

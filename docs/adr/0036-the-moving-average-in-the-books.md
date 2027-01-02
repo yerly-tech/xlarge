@@ -54,6 +54,27 @@ event and an upgrade's catch-up run the same words, held equal by a test.
   the shelf carries all of it, as it carries a landed cost; what an empty
   shelf, or a value that would pass below nought, cannot carry goes on to 621.
   Bills entered before this are not revalued after the fact.
+- A till's sale made without a connection can take a shelf below zero. Such a
+  shelf has an average where it carries a value: what it owes by how many it is
+  short. What a count finds, and goods with no price of their own, come in at
+  it (2027-01-02).
+- Goods that come onto such a product with a price of their own first settle
+  what was already sold. The part of them that covers what is missing was
+  carried at the average, or at nothing where the shelf carried nothing, and
+  costs its own price. The difference is cost of sales: 621 against 153, on the
+  day of the goods, with its sign, which posts the same kind the other way
+  round. It is never put on the sale, so a closed month is not touched. What is
+  left above zero is worth its own price, what is still missing keeps its
+  average, and a product with nothing there carries nothing. Sell five that
+  nobody entered, then enter five for 50: cost of sales is 50 and the stock is
+  worth nothing. The cost rule works it out and keeps it on the line of the
+  goods (`stock_move_cost.settled`), which the value report reads, and the
+  write that brings the goods tells the books. Goods on their way between two
+  shelves are not missing. A move between two shelves settles nothing. A late
+  sale undone brings back the pieces covered since at the price of the goods
+  that covered them, and the rest at what the sale took. A landed cost that finds none of
+  its goods left, or less, goes on to 621 as a bill's difference does. Where
+  nothing was ever below zero no amount changes (2027-01-02).
 - 0019's open question — Turkish statutory practice — is now a question with a
   name on it: the method, 621 rather than 770, and 153 against 320 on receipt
   are the accountant's to confirm (M5), built without waiting and revised if

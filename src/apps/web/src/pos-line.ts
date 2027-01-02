@@ -122,7 +122,7 @@ export function onQueueChange(listener: (remote: boolean) => void): () => void {
 /** Put a sale at the end of the line. The same sale again is already there. */
 export function joinLine(sale: Taken): void {
   if (own.has(sale.key) || writtenDown().has(sale.key)) return;
-  own.set(sale.key, { page, place: ++place, sale });
+  own.set(sale.key, { page, place: ++place, sale: { soldAt: new Date(Date.now()).toISOString(), ...sale } });
   backUp();
 }
 

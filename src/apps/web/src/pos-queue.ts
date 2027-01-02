@@ -60,6 +60,7 @@ export function offlineSpec(
 
 /** One sale, as the till's flush reads it. */
 export interface QueuedSale {
+  soldAt?: string;
   key: string;
   localCode: string;
   partner?: string;
@@ -83,6 +84,7 @@ export interface StoredSale extends QueuedSale {
 
 /** What one till sends when the line is back. */
 export interface FlushBody {
+  tillNow: string;
   till: string;
   sales: QueuedSale[];
 }
@@ -246,6 +248,7 @@ function withSeq(sale: NewSale, seq: number): StoredSale {
     key: sale.key ?? newKey(),
     localCode: sale.localCode ?? localCode(seq),
   };
+  if (sale.soldAt) stored.soldAt = sale.soldAt;
   if (sale.partner) stored.partner = sale.partner;
   if (sale.cash) stored.cash = sale.cash;
   if (sale.card) stored.card = sale.card;
@@ -302,7 +305,7 @@ export function badgeText(count: number, phrase: (n: string) => string): string 
 /** Keep a sale. The store gives it its number in one step, so two at once, or
  *  two tabs, cannot take the same one. */
 export async function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
-  const stored = await store.append(sale);
+  const stored = await store.append({ soldAt: new Date(Date.now()).toISOString(), ...sale });
   if (!stored) throw new Error("unconditional append was dropped");
   return stored;
 }
@@ -381,6 +384,7 @@ function withoutPlace(row: StoredSale): QueuedSale {
     localCode: row.localCode,
     lines: row.lines,
   };
+  if (row.soldAt) sale.soldAt = row.soldAt;
   if (row.partner) sale.partner = row.partner;
   if (row.cash) sale.cash = row.cash;
   if (row.card) sale.card = row.card;
@@ -403,7 +407,7 @@ export async function replay(
 ): Promise<number> {
   let sent = 0;
   for (const batch of batches(await store.list())) {
-    const said = await send({ till: batch.till, sales: batch.sales }, batch.key);
+    const said = await send({ till: batch.till, sales: batch.sales, tillNow: new Date(Date.now()).toISOString() }, batch.key);
     const outcome: Sending = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
     if (outcome.became === "waiting" || outcome.became === "refused") {
       await store.mark(batch.sent, { batch: batch.key, stands: outcome.became });

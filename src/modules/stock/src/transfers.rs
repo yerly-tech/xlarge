@@ -386,6 +386,7 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
         .await
         .map_err(|_| AppError::new("stock.no_transit_place"))?;
     let loads = shelf_loads();
+    let settle = crate::actions::tell_what_was_settled("$came");
     // Out of where the goods are, into where they go next.
     let (out_of, into) = if to_state == "sent" {
         ("from", "transit")
@@ -442,30 +443,54 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
                  -- arrival must not be revalued at today's average (spec 079):
                  -- a receipt that happened while they were in transit moved
                  -- that average, and the goods kept their own price.
-                 LET $left_at = IF $into = 'to' THEN
-                     (SELECT VALUE value FROM stock_move_cost
+                 LET $left = IF $into = 'to' THEN
+                     (SELECT average, value, at, move FROM stock_move_cost
                       WHERE reference = $code AND reason = 'transit'
                             AND product = $product AND location = $from
-                            AND qty = -$qty AND average != NONE
+                            AND qty = -$qty
                       ORDER BY at, move LIMIT 1)[0]
                  ELSE NONE END;
-                 -- Only with the arriving line's sign. Goods that left at a
-                 -- negative average left at a positive cost, and turned round
-                 -- it is money against the quantity: they arrive with none of
-                 -- their own, at the average of the moment they arrive.
-                 LET $carried = IF $left_at = NONE OR $left_at > 0dec THEN NONE
-                                ELSE -$left_at END;
+                 -- Goods that left at nothing, the product having no average,
+                 -- arrive at nothing and not at the average it has by now.
+                 -- Where it still has none they arrive with no price, as they
+                 -- left: said, never counted as free.
+                 LET $now = IF $left != NONE AND $left.value = 0dec AND $left.average = NONE THEN
+                     (SELECT qty, unvalued FROM type::record('stock_cost',
+                         IF record::id($move_company) = 'the' THEN $line.product
+                         ELSE $line.product + ':' + record::id($move_company) END))[0]
+                 ELSE NONE END;
+                 LET $left_at = IF $now != NONE AND $now.qty >= 0dec AND $now.qty <= $now.unvalued
+                                THEN NONE ELSE $left.value END;
+                 -- Goods that left at a negative average left at a positive
+                 -- cost. Where a late sale took the product below zero that is
+                 -- the rest of the sale's cost, and it arrives with them: the
+                 -- books were told of no transfer. Otherwise they arrive with
+                 -- none of their own, at the average of that moment.
+                 LET $short_once = IF $left_at > 0dec THEN
+                     (SELECT VALUE id FROM stock_move_cost
+                      WHERE product = $product AND on_hand_qty < 0dec
+                            AND (company ?? type::record('company', 'the')) = $move_company
+                      LIMIT 1)[0]
+                 ELSE NONE END;
+                 LET $carried = IF $left_at = NONE OR ($left_at > 0dec AND $short_once = NONE)
+                                THEN NONE ELSE -$left_at END;
                  CREATE stock_move SET product = $product, lot = $lot, location = $out,
                      company = $move_company,
                      qty = -$qty, reason = 'transit', reference = $code,
                      by = type::record('app_user', $by), moved_on = $today,
                      unit = type::record('uom', $line.unit);
-                 CREATE stock_move SET product = $product, lot = $lot, location = $in,
+                 LET $came = (CREATE stock_move SET product = $product, lot = $lot, location = $in,
                      company = $move_company, guard_slot = $stock_slot,
                      qty = $qty, reason = 'transit', reference = $code,
-                     value = $carried,
+                     value = $carried, carried = true,
                      by = type::record('app_user', $by), moved_on = $today,
-                     unit = type::record('uom', $line.unit);
+                     unit = type::record('uom', $line.unit)
+                     RETURN VALUE record::id(id))[0];
+                 IF $into = 'to' {{
+                     LET $on_day = $today;
+                     LET $books_reference = $code;
+                     {settle}
+                 }};
              }};"
         ))
         .bind("id", id.clone())

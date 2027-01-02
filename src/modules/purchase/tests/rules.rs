@@ -4654,6 +4654,51 @@ async fn a_dollar_return_after_a_bill_at_another_price_leaves_the_books_with_the
     Ok(())
 }
 
+/// Five sold at a till before the order that brings them is received: its
+/// goods settle that sale, in the accounts too, and stock that is gone is worth
+/// nothing. One more than was missing is worth its own price. The bill that
+/// then asks another price finds none left, or the one.
+#[tokio::test]
+async fn an_order_received_after_its_goods_were_sold_settles_the_sale() -> Result<()> {
+    use xlarge_module_stock::published::{Selling, recorded_sale};
+    for (qty, stock, cost, billed_at, stock_then, cost_then) in [
+        ("5", "0", "50", "60", "0", "60"),
+        ("6", "10", "50", "72", "22", "50"),
+    ] {
+        let mut world = ready().await?;
+        with_the_books(&mut world).await?;
+        let day = world.buyer.today().date;
+        let sold = Selling {
+            sku: "ACID".into(),
+            lot: None,
+            shelf: "STOCK".into(),
+            qty: d("5"),
+            reference: "LATE".into(),
+        };
+        let (by, now) = (&world.buyer.principal().user, chrono::Utc::now());
+        recorded_sale(&world.handle, by, "late", vec![sold], now, day, day)
+            .await?
+            .append_to(world.handle.guarded("LET $other_work = true;"))
+            .run()
+            .await?;
+        let receipt = received_in(&world, "TRY", qty, "10").await?;
+        let (stock, cost) = (d(stock), d(cost));
+        assert_eq!(
+            stock_cost_and_shelves(&world).await?,
+            (stock, cost, stock, stock),
+            "{qty} received"
+        );
+        bill_for(&world, &receipt, billed_at).await?;
+        let (stock, cost) = (d(stock_then), d(cost_then));
+        assert_eq!(
+            stock_cost_and_shelves(&world).await?,
+            (stock, cost, stock, stock),
+            "{qty} billed"
+        );
+    }
+    Ok(())
+}
+
 /// The supplier's bill for what one receipt's order brought, under the number
 /// `sending_back` names.
 async fn bill_for(world: &World, receipt: &str, net: &str) -> Result<()> {

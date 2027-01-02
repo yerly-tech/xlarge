@@ -122,6 +122,27 @@ pub async fn sale(ctx: &Ctx, id: &str) -> Result<Sale> {
     let gross = net + vat;
     let tip = at_places(row.tip, places);
     let mut sale = Sale {
+        date_note: row.date_reason.as_deref().map(|reason| {
+            let stamp = row
+                .till_at
+                .map(|at| xlarge_platform::clock::stamp(at, ctx.timezone()))
+                .unwrap_or_else(|| "—".into());
+            xlarge_platform::i18n::say_from(
+                crate::dictionary,
+                ctx.language(),
+                &format!("pos.date.{reason}"),
+                &[
+                    ("time", &stamp),
+                    (
+                        "day",
+                        row.completed_on
+                            .as_deref()
+                            .or(row.booked_on.as_deref())
+                            .unwrap_or_default(),
+                    ),
+                ],
+            )
+        }),
         draft: row.state == "draft",
         resumable: false,
         reversible: row.state == "completed",
@@ -230,6 +251,7 @@ pub async fn open(ctx: &Ctx, input: NewSale) -> Result<Sale> {
 /// What a draft is opened for, when the till queued the sale while it was
 /// offline (spec 178).
 pub(crate) struct Queued<'a> {
+    pub(crate) booking: crate::offline::Booking,
     /// The till's own key for the sale.
     pub(crate) key: &'a str,
     /// The number the till printed.
@@ -285,13 +307,15 @@ async fn opened(ctx: &Ctx, input: NewSale, id: &str, queued: Option<Queued<'_>>)
     if !till.active {
         return Err(AppError::new("pos.till_closed").on_field("till"));
     }
-    // A sale belongs to its till's open session (spec 178, A46).
-    let session = open_session_of(handle, &till.id).await?;
-    super::Purpose::Sale.check_session(session.is_some())?;
-    let session = session.expect("a sale requires a session");
-    if queued.is_none() {
+    let booking = queued.as_ref().map(|q| &q.booking);
+    let session = if let Some(booking) = booking {
+        booking.session.clone()
+    } else {
+        let session = open_session_of(handle, &till.id).await?;
+        super::Purpose::Sale.check_session(session.is_some())?;
         super::completion::resume_at(ctx, &till.id).await?;
-    }
+        session.expect("a sale requires a session").id
+    };
     let partner = match input
         .partner
         .as_deref()
@@ -317,6 +341,10 @@ async fn opened(ctx: &Ctx, input: NewSale, id: &str, queued: Option<Queued<'_>>)
                      FROM type::record('pos_session', $session_id))[0],
                  partner = IF $partner THEN type::record('partner', $partner) ELSE NONE END,
                  local_code = $local ?? NONE,
+                 booked_at = IF $booked THEN type::datetime($booked) ELSE NONE END,
+                 booked_on = $day ?? NONE,
+                 till_at = IF $sold THEN type::datetime($sold) ELSE NONE END,
+                 date_reason = $date_reason ?? NONE,
                  by = type::record('app_user', $by);
              {THE_KEY_NAMES_IT}",
         ))
@@ -326,7 +354,11 @@ async fn opened(ctx: &Ctx, input: NewSale, id: &str, queued: Option<Queued<'_>>)
         .bind("queue_left", queued.as_ref().and_then(|queued| queued.left))
         .bind("till", &till.id)
         .bind("company", &company)
-        .bind("session_id", &session.id)
+        .bind("session_id", &session)
+        .bind("booked", booking.map(|b| b.at))
+        .bind("day", booking.map(|b| &b.day))
+        .bind("sold", booking.and_then(|b| b.till_at))
+        .bind("date_reason", booking.and_then(|b| b.reason))
         .bind("partner", partner)
         .bind("by", ctx.principal().user.clone())
         .run()
