@@ -277,3 +277,65 @@ async fn a_document_with_no_sender_stops_nothing() -> Result<()> {
     assert!(screen.documents[0].draft.is_some());
     Ok(())
 }
+
+/// A name and an amount as they may be written, and what any reader of XML
+/// makes of them.
+#[test]
+fn a_text_is_read_as_any_reader_reads_it() -> Result<()> {
+    for (written, read) in [
+        ("M&#252;ller", "M\u{fc}ller"),
+        ("M&#xFC;ller", "M\u{fc}ller"),
+        ("M&#x000fc;ller &#x1F4A1;", "M\u{fc}ller \u{1f4a1}"),
+        ("<![CDATA[Acme]]>", "Acme"),
+        ("<![CDATA[A & B <i>]]> &amp; C", "A & B <i> & C"),
+        ("<![CDATA[&#65;]]>", "&#65;"),
+        ("Ac<!-- <Name>no</Name> & -->me", "Acme"),
+        ("Ac<?note > ?>me", "Acme"),
+        ("&amp;#65; &amp;lt;", "&#65; &lt;"),
+        ("\r\n  North\r\nMill ", "North\nMill"),
+        // Nobody defined it, or it is no letter: it stays as it was typed.
+        ("Mill&nbsp;North", "Mill&nbsp;North"),
+        ("A&#0;B&#xD800;C&#x110000;", "A&#0;B&#xD800;C&#x110000;"),
+        (
+            "A&#;B&#x;C&#99999999999;D&#12a;",
+            "A&#;B&#x;C&#99999999999;D&#12a;",
+        ),
+        ("R&D; R & D", "R&D; R & D"),
+    ] {
+        let european = plain().replace(">North<", &format!(">{written}<"));
+        assert_eq!(peppol::draft(&european)?.supplier_name, read, "{written}");
+        let of = turkish().replace(">North<", &format!(">{written}<"));
+        assert_eq!(
+            read_incoming(&of, today())?.supplier_name,
+            read,
+            "{written}"
+        );
+        let chair = plain().replace(">A chair<", &format!(">{written}<"));
+        assert_eq!(peppol::draft(&chair)?.lines[0].name, read, "{written}");
+    }
+    for (written, minor) in [
+        ("<![CDATA[250.50]]>", 25_050),
+        ("25<!-- thousand -->0.50", 25_050),
+        ("&#50;50.5&#x30;", 25_050),
+    ] {
+        let said = format!(">{written}</cbc:TaxExclusiveAmount>");
+        let european = plain().replace(">100.00</cbc:TaxExclusiveAmount>", &said);
+        assert_eq!(peppol::draft(&european)?.net_kurus, minor, "{written}");
+        let of = turkish().replace(">100.00</cbc:TaxExclusiveAmount>", &said);
+        assert_eq!(read_incoming(&of, today())?.net_kurus, minor, "{written}");
+    }
+    // What is not read is not a number either.
+    for written in ["1&nbsp;000.00", "1<b/>0", "&#0;"] {
+        let said = format!(">{written}</cbc:TaxExclusiveAmount>");
+        let european = plain().replace(">100.00</cbc:TaxExclusiveAmount>", &said);
+        assert!(peppol::draft(&european).is_err(), "{written}");
+    }
+    // An attribute is a text too.
+    let of = turkish().replace(r#"schemeID="VKN""#, r#"schemeID="&#86;KN""#).replace(
+        "<cac:PartyIdentification>",
+        r#"<cac:PartyIdentification><cbc:ID schemeID="MERSISNO">1</cbc:ID></cac:PartyIdentification><cac:PartyIdentification>"#,
+    );
+    let read = read_incoming(&of, today())?;
+    assert_eq!(read.supplier_tax.as_deref(), Some("1234567890"));
+    Ok(())
+}

@@ -506,7 +506,7 @@ pub fn draft(xml: &str) -> Result<Drafted> {
     let vats = root.all("TaxTotal/TaxAmount");
     let vat = vats
         .iter()
-        .find(|vat| vat.attribute("currencyID") == Some(currency.as_str()))
+        .find(|vat| vat.attribute("currencyID").as_ref() == Some(&currency))
         .or_else(|| vats.first())
         .map(|vat| vat.text())
         .or_else(|| root.said("TaxAmount"))

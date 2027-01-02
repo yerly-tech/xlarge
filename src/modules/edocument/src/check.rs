@@ -16,7 +16,7 @@ use std::str::FromStr;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::company::TaxNumber;
-use crate::xml::{self, Element, unescape};
+use crate::xml::{self, Element};
 
 /// Profiles the invoice file writes.
 const PROFILES: [&str; 5] = [
@@ -115,7 +115,7 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
     let numbers = supplier.all("PartyIdentification/ID");
     let supplier_tax = numbers
         .iter()
-        .find(|id| matches!(id.attribute("schemeID"), Some("VKN" | "TCKN")))
+        .find(|id| matches!(id.attribute("schemeID").as_deref(), Some("VKN" | "TCKN")))
         .or_else(|| numbers.first())
         .map(|id| id.text())
         .filter(|tax| !tax.is_empty());
@@ -125,8 +125,7 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
     let currency = net
         .attribute("currencyID")
         .filter(|code| !code.is_empty())
-        .unwrap_or("TRY")
-        .to_string();
+        .unwrap_or_else(|| "TRY".into());
     let places = xlarge_module_currency::published::iso_places(&currency);
     let vat = root
         .first("TaxTotal/TaxAmount")
@@ -317,5 +316,5 @@ fn first_text(xml: &str, tag: &str) -> Option<String> {
     let body = &rest[gt + 1..];
     let close = format!("</cbc:{tag}>");
     let end = body.find(&close)?;
-    Some(unescape(body[..end].trim()))
+    Some(crate::xml::text(&body[..end]))
 }
