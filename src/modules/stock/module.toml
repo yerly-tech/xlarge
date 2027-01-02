@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 68
+schema_version = 69
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -230,6 +230,11 @@ quantities = [
   # What goods with a price settled of the sales before them, where they came
   # onto a product below zero: a fact of that moment, told to the books once.
   "stock_move_cost.settled",
+  # How many missing pieces they covered. Of a late sale undone, how many had
+  # been covered and how many it puts on the shelf, and at what: facts of that
+  # moment, since the sales undone later share what is left of the goods.
+  "stock_move_cost.covered", "stock_move_cost.freed", "stock_move_cost.freed_value",
+  "stock_move_cost.there", "stock_move_cost.there_value",
   # What is held for one sales order line (spec 015). Stored, not derivable: a
   # promise made to a customer is a fact of its own, not a sum of moves.
   "stock_reservation.qty",

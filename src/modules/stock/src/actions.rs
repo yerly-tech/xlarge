@@ -36,6 +36,7 @@ pub(crate) use lots::{lot_by_code, product_named, receipt_variant, return_varian
 pub(crate) use moving::{
     Named, batch_output, batch_outputs_statement, counter_statement, move_binds, moves_statement,
     prepared, prepared_named, production_shelves, return_moves_statement, tell_what_was_settled,
+    undone_moves_statement,
 };
 pub(crate) use moving::{SHELF_RULE, move_stock_booked, shelf_loads};
 #[cfg(test)]
