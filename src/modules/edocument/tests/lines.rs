@@ -332,7 +332,7 @@ async fn every_kind_of_document_adds_up() -> Result<()> {
             // A program's own line may be below nought, which nobody sends us.
             if !matches!(*name, "line_advance" | "line_rounding") {
                 let read = check::read_incoming(&xml, "2026-10-02".parse().expect("a day"))?;
-                let kurus = |amount: Decimal| Decimal::from(amount) * d("100");
+                let kurus = |amount: Decimal| amount * d("100");
                 assert_eq!(Decimal::from(read.net_kurus), kurus(invoice.net), "{told}");
                 assert_eq!(Decimal::from(read.vat_kurus), kurus(invoice.vat), "{told}");
                 for (line, kept) in read.lines.iter().zip(&invoice.lines) {
