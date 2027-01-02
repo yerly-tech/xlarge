@@ -789,8 +789,8 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
             "heading": printed(vec![
                 ("accounting.field.at", day.clone()),
                 ("accounting.field.first_month",first),
+                ("accounting.field.excluded", excluded.len().to_string()),
                 ledger_printed(ledger),
-                ("accounting.field.excluded",excluded.len().to_string()),
             ]),
             "closing": printed(vec![
                 ("accounting.field.assets", money(assets, places)),
@@ -894,8 +894,8 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
             "heading": printed(vec![
                 ("accounting.field.first_day", from.clone()),
                 ("accounting.field.last_day", to.clone()),
+                ("accounting.field.excluded", excluded.len().to_string()),
                 ledger_printed(ledger),
-                ("accounting.field.excluded",excluded.len().to_string()),
             ]),
             "closing": printed(vec![
                 ("accounting.field.income", money(income, places)),

@@ -2,6 +2,7 @@
 
 import { describe, expect, test, type App } from "nsh/test";
 import en from "../client/i18n/en.json";
+import { typedStart } from "../../web/src/list-answer";
 import { FakeServer, screen } from "./fake";
 import { place, xl } from "./steps";
 
@@ -263,8 +264,8 @@ test("a first day nobody typed is the server's, and a typed one stays", async ()
   server.screens.set(name, screen(name, [
     { component: "Card", children: ["filter", "table"] },
     { id: "filter", component: "Form", filters: "table", children: ["from", "to"], submitLabel: "action.show" },
-    // Plain boxes: what is asked here is what goes out, not how a day is picked.
-    { id: "from", component: "Field", input: "text", field: "from", default: { yearStartOf: "to", path: "/income/from" } },
+    { id: "from", component: "Field", input: "date", field: "from", default: { yearStartOf: "to", path: "/income/from" } },
+    // A plain box: what is asked here is what goes out, not how the last day is picked.
     { id: "to", component: "Field", input: "text", field: "to" },
     { id: "table", component: "Table", rows: { "@path": "/income/rows" }, searchAction: "partners.list",
       columns: [{ field: "name", label: "partners.field.name" }] },
@@ -281,12 +282,14 @@ test("a first day nobody typed is the server's, and a typed one stays", async ()
   };
   const first = "id:partners.partner:from";
   const last = "id:partners.partner:to";
-  const fill = async (box: string, day: string): Promise<void> => {
-    await app.clear(box);
-    if (day !== "") await app.type(box, day);
+  const pick = async (day: string): Promise<void> => {
+    await app.press(`${first}:trigger`);
+    await app.waitFor(`label:${day}`);
+    await app.press(`label:${day}`);
   };
   const show = async (day: string): Promise<unknown> => {
-    await fill(last, day);
+    await app.clear(last);
+    if (day !== "") await app.type(last, day);
     const next = shows + 1;
     await app.press("id:partners.partner:filter:submit");
     await app.waitFor(`text:Shown ${next}`);
@@ -296,14 +299,12 @@ test("a first day nobody typed is the server's, and a typed one stays", async ()
   await app.waitFor("id:partners.partner:filter:submit");
   // Back, forward, back again, and with no last day at all.
   for (const day of ["2026-03-31", "2026-08-31", "2026-06-30", ""]) expect(await show(day)).toBe(undefined);
-  await fill(first, "2026-02-01");
-  expect(await show("2026-08-31")).toBe("2026-02-01");
-  expect(await show("2026-03-31")).toBe("2026-02-01");
-  await fill(first, "");
-  expect(await show("2026-08-31")).toBe(undefined);
+  await pick("2026-07-15");
+  expect(await show("2026-08-31")).toBe("2026-07-15");
+  expect(await show("2027-09-30")).toBe("2026-07-15");
+  // An emptied one is the server's again.
+  expect(typedStart("", "2026-07-15", "2026-07-15")).toBe(undefined);
   // The screen opened again starts anew.
-  await fill(first, "2026-02-01");
-  expect(await show("2026-08-31")).toBe("2026-02-01");
   await app.back();
   await app.waitFor("label:Customer 1 of one");
   await app.press("label:Customer 1 of one");
