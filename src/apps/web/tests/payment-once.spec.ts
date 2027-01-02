@@ -173,3 +173,37 @@ test("a stored card keeps its charge key after the provider did not answer", asy
   // An answer still on its way when the test ends would fail the next one.
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
+
+for (const width of [390, 1366]) {
+  test(`payment review sends the answer on its own row at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page);
+    const text = await labels(page);
+    // Keep the real settings screen and supply only the two unresolved payments.
+    await answering(page, "screen:payment.settings", async (route) => {
+      const response = await route.fetch();
+      const messages = await response.json();
+      const shown = messages.find((message: any) => message.updateDataModel).updateDataModel.value.shown;
+      shown.anyToLookAt = true;
+      shown.lookAt = [
+        { order: "A101", amount: "12", currency: "TRY", applyId: "late" },
+        { order: "B202", amount: "24", currency: "TRY", reviewId: "card" },
+      ];
+      await route.fulfill({ response, json: messages });
+    });
+    let sent: unknown;
+    await answering(page, "payment.resolve_advance", async (route) => {
+      sent = route.request().postDataJSON().action.context;
+      await route.fulfill({ json: { id: "card", same: false } });
+    });
+    await openEntry(page, text("payment.nav.payment"));
+    const row = (code: string) => page.getByRole("row").filter({ hasText: code });
+    await expect(row("A101").getByRole("button")).toHaveCount(1);
+    await expect(row("B202").getByRole("button")).toHaveCount(2);
+    const separate = row("B202").getByRole("button", { name: text("payment.action.other") });
+    await separate.scrollIntoViewIfNeeded();
+    await expect(separate).toBeInViewport({ ratio: 1 });
+    await separate.click();
+    await expect.poll(() => sent).toEqual({ id: "card", same: false });
+  });
+}

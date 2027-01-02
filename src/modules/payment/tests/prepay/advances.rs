@@ -626,7 +626,8 @@ async fn a_customer_waits_for_a_new_request_even_when_invoices_are_read_only() -
         &["invoice".into()],
     )
     .await?;
-    let (token, _) = identity::open_portal_session(h, "customer").await?;
+    let partner = orders::get(&a.ctx, &a.order).await?.row.partner;
+    let (token, _) = identity::open_portal_session(h, &partner).await?;
     let customer = Ctx::open(&a.db, &Store::in_memory(), "acme", &token)
         .await?
         .with_language("en");
@@ -680,3 +681,436 @@ async fn a_draft_can_retry_when_sales_reopens() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_short_advance_is_booked_but_waits_for_the_rest() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx
+        .handle()
+        .guarded("UPDATE payment_transaction SET amount_kurus = 3598, version += 1")
+        .run()
+        .await?;
+    a.confirm().await?;
+    assert!(a.link().await?.is_some());
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    let text = engine::order_instructions(&a.ctx, &a.order).await?.unwrap();
+    for value in ["36.00", "35.98", "0.02"] {
+        assert!(text.contains(value), "{text}");
+    }
+    assert_eq!(
+        engine::look_at(&a.ctx).await?[0].why,
+        "payment.advance_partial"
+    );
+    engine::refund(&a.ctx, &a.id, 1000).await?;
+    assert!(
+        engine::order_instructions(&a.ctx, &a.order)
+            .await?
+            .unwrap()
+            .contains("10.02")
+    );
+    a.ctx.handle().guarded("CREATE payment_transaction:rest SET provider='transfer',document_kind='order',document_id=$order,link='rest',amount_kurus=1001,currency='TRY'").bind("order",&a.order).run().await?;
+    engine::confirm(&a.ctx, "rest").await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retired_transfer_identifies_the_waiting_order() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    assert!(
+        engine::take_order(&a.ctx, &a.order, 3600, "TRY")
+            .await
+            .is_err()
+    );
+    a.confirm().await?;
+    let listed = serde_json::to_value(engine::look_at(&a.ctx).await?).unwrap();
+    assert_eq!(listed[0]["salesOrder"], a.order);
+    assert_eq!(listed[0]["applyId"], a.id);
+    let screen =
+        xlarge_catalog::SurfaceDef::parse(include_str!("../../surfaces/settings.toml")).unwrap();
+    let table = screen
+        .components
+        .iter()
+        .find(|part| part.id == "look_at_rows")
+        .unwrap();
+    let buttons = table.properties["buttons"].as_array().unwrap();
+    assert_eq!(buttons.len(), 3);
+    for button in buttons {
+        let field = button["field"].as_str().unwrap();
+        assert!(
+            listed[0].get(field).is_some(),
+            "unknown payment row field {field}"
+        );
+    }
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    a.ctx
+        .handle()
+        .guarded(
+            "CREATE payment_transaction:replacement SET provider='transfer',document_kind='order',
+            document_id=$order,link='new',amount_kurus=3600,currency='TRY'",
+        )
+        .bind("order", &a.order)
+        .run()
+        .await?;
+    let apply = || engine::apply_late(&a.ctx, &a.id);
+    let (left, right) = tokio::join!(apply(), apply());
+    left?;
+    right?;
+    apply().await?;
+    assert_eq!(engine::opened(&a.ctx, "replacement").await?.state, "failed");
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    assert_eq!(a.invoice().await?.payments.len(), 1);
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn simultaneous_parts_confirm_once() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    h.guarded("UPDATE payment_transaction SET amount_kurus=1600,state='done',advance_due=true, version+=1;
+      CREATE payment_transaction:second SET provider='transfer',document_kind='order',document_id=$order,link='second',amount_kurus=2000,currency='TRY',state='done',advance_due=true")
+      .bind("order",&a.order).run().await?;
+    let (one, two) = tokio::join!(a.confirm(), engine::confirm(&a.ctx, "second"));
+    one?;
+    two?;
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    let receipts: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE invoice_payment FROM payment_transaction")
+        .await?
+        .take(0)?;
+    assert_eq!(receipts.len(), 2);
+    assert_ne!(receipts[0], receipts[1]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_order_keeps_late_money_for_review() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    assert!(
+        engine::take_order(&a.ctx, &a.order, 3600, "TRY")
+            .await
+            .is_err()
+    );
+    a.confirm().await?;
+    let before = orders::get(&a.ctx, &a.order).await?;
+    orders::cancel(
+        &a.ctx,
+        At {
+            id: a.order.clone(),
+            version: before.row.version,
+        },
+    )
+    .await?;
+    let err = engine::apply_late(&a.ctx, &a.id)
+        .await
+        .expect_err("no longer waiting");
+    assert_eq!(err.code, "payment.order_cancelled");
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list[0].why, "payment.order_cancelled");
+    assert_eq!(list[0].apply_id, None);
+    assert!(a.link().await?.is_none());
+    Ok(())
+}
+
+async fn booked_part() -> Result<Advance> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx
+        .handle()
+        .guarded("UPDATE payment_transaction SET amount_kurus=2400, version+=1")
+        .run()
+        .await?;
+    a.confirm().await?;
+    assert!(a.link().await?.is_some());
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    Ok(a)
+}
+
+#[tokio::test]
+async fn a_lower_advance_closes_the_request_on_edit_retry_confirm_or_recovery() -> Result<()> {
+    for path in ["edit", "retry", "confirm", "pass"] {
+        let a = booked_part().await?;
+        a.ctx.handle().guarded("UPDATE sales_order SET prepayment_percent=20, version+=1;
+            CREATE payment_transaction:remaining SET provider='transfer',document_kind='order',document_id=$order,link='remaining',amount_kurus=1200,currency='TRY'")
+            .bind("order",&a.order).run().await?;
+        match path {
+            "edit" => engine::refresh_order(&a.ctx, &a.order).await?,
+            "retry" => {
+                a.confirm().await?;
+            }
+            "confirm" => {
+                engine::take_order(&a.ctx, &a.order, 2400, "TRY").await?;
+            }
+            _ => {
+                engine::paytr_ask(&a.ctx).await?;
+            }
+        }
+        assert_eq!(
+            orders::get(&a.ctx, &a.order).await?.row.state,
+            "confirmed",
+            "{path}"
+        );
+        assert_eq!(engine::opened(&a.ctx, "remaining").await?.state, "failed");
+        assert_eq!(a.invoice().await?.payments.len(), 1);
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn a_portal_customer_cannot_read_another_orders_balance() -> Result<()> {
+    let a = booked_part().await?;
+    let (token, _) = identity::open_portal_session(a.ctx.handle(), "other").await?;
+    let customer = Ctx::open(&a.db, &Store::in_memory(), "acme", &token).await?;
+    assert!(
+        engine::order_instructions(&customer, &a.order)
+            .await?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_partly_returned_late_card_has_no_dead_button() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx.handle().guarded("CREATE payment_transaction:card SET provider='iyzico',document_kind='order',document_id=$closed,link='card',amount_kurus=2400,currency='TRY',state='partly_refunded',refunded_kurus=600,unrecorded='payment.iyzico_late'")
+     .bind("closed",format!("closed:{}:card",a.order)).run().await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list[0].amount, d("18"));
+    assert_eq!(list[0].apply_id, None);
+    assert_eq!(list[0].why, "payment.late_refunded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_part_leaves_a_payable_balance() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    xlarge_module_bank::migrate(h).await?;
+    h.guarded("CREATE bank_account SET name='Lira', bank='Bank', iban='TR330006100519786457841326', currency='TRY', ledger_account='102';
+        CREATE payment_provider:transfer SET kind='transfer',enabled=true,live=false;
+        CREATE payment_iban SET currency='TRY',iban='TR330006100519786457841326', company=company:the;
+        CREATE payment_transaction:late SET provider='transfer',document_kind='order',document_id=$closed,link='late',amount_kurus=2400,currency='TRY',state='failed',unrecorded='payment.transfer_retired'")
+        .bind("closed",format!("closed:{}:late",a.order)).run().await?;
+    engine::apply_late(&a.ctx, "late").await?;
+    let pending: Vec<i64> = h
+        .conn()
+        .query("SELECT VALUE amount_kurus FROM payment_transaction WHERE state='pending'")
+        .await?
+        .take(0)?;
+    assert_eq!(pending, [1200]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_draft_keeps_its_booked_money_visible_until_refund() -> Result<()> {
+    let a = booked_part().await?;
+    let before = orders::get(&a.ctx, &a.order).await?;
+    orders::cancel(
+        &a.ctx,
+        At {
+            id: a.order.clone(),
+            version: before.row.version,
+        },
+    )
+    .await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].why, "payment.order_cancelled");
+    assert_eq!(list[0].amount, d("24"));
+    engine::refund(&a.ctx, &a.id, 2400).await?;
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_price_change_during_confirmation_keeps_the_draft() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx.handle().conn().query("DEFINE EVENT raise_price ON invoice WHEN $after.state='issued' AND $before.state='draft' THEN {
+        UPDATE sales_order_line SET unit_price=200dec, version+=1 WHERE sales_order=$after.sales_order;
+    }").await?.check()?;
+    let _result = a.confirm().await;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_empty_draft_keeps_its_receipt_in_review() -> Result<()> {
+    let a = booked_part().await?;
+    let order = orders::get(&a.ctx, &a.order).await?;
+    orders::remove_line(&a.ctx, &order.lines[0].row.id).await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list[0].sales_order.as_ref(), Some(&a.order));
+    assert_eq!(list[0].advance.as_ref(), Some(&order.row.code));
+    assert_eq!(list[0].amount, d("24"));
+    assert!(list[0].apply_id.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_replacement_and_the_final_bill_leave_only_the_unpaid_sale() -> Result<()> {
+    let a = booked_part().await?;
+    let bill = a.invoice().await?.row.id;
+    engine::refund(&a.ctx, &a.id, 600).await?;
+    a.ctx.handle().guarded("CREATE payment_transaction:replacement SET provider='transfer',document_kind='order',document_id=$order,link='replacement',amount_kurus=1800,currency='TRY'")
+        .bind("order",&a.order).run().await?;
+    engine::confirm(&a.ctx, "replacement").await?;
+    let final_bill = invoices::from_order(&a.ctx, &a.order).await?;
+    // Both issued advances are deducted. The first still has six open.
+    let original = invoices::get(a.ctx.handle(), &bill).await?;
+    assert_eq!(original.open, d("6"));
+    assert_eq!(final_bill.gross + original.open, d("84"));
+    Ok(())
+}
+
+async fn customer_credit(a: &Advance) -> Result<()> {
+    use xlarge_module_invoice::{
+        collections,
+        model::{Issuing, NewInvoice, NewLine},
+        notes,
+    };
+    let partner = orders::get(&a.ctx, &a.order).await?.row.partner;
+    let draft = invoices::create(
+        &a.ctx,
+        NewInvoice {
+            partner: partner.clone(),
+            currency: None,
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    invoices::add_line(
+        &a.ctx,
+        NewLine {
+            id: draft.row.id.clone(),
+            product: None,
+            description: Some("Service".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: d("20"),
+            discount: None,
+            vat_code: "KDV20".into(),
+            withholding_code: None,
+        },
+    )
+    .await?;
+    let draft = invoices::get(a.ctx.handle(), &draft.row.id).await?;
+    let issued = invoices::issue(
+        &a.ctx,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await?;
+    record_payment(
+        &a.ctx,
+        NewPayment {
+            id: issued.row.id.clone(),
+            amount: d("24"),
+            paid_on: a.ctx.today().to_string(),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    notes::credit_note(
+        &a.ctx,
+        notes::NewNote {
+            invoice: issued.row.id,
+            id: None,
+            lines: vec![notes::NewNoteLine {
+                position: 1,
+                net: d("20"),
+            }],
+            note: None,
+            day: None,
+            credit_note: None,
+        },
+    )
+    .await?;
+    let credits = collections::credits(&a.ctx).await?;
+    assert_eq!(credits.rows[0].id, partner);
+    assert_eq!(credits.rows[0].credit, d("24"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn customer_credit_is_not_an_order_receipt() -> Result<()> {
+    let a = booked_part().await?;
+    customer_credit(&a).await?;
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    assert!(
+        engine::look_at(&a.ctx).await?[0]
+            .advance
+            .as_ref()
+            .unwrap()
+            .contains("12.00")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_taken_back_part_and_credit_note_reduce_the_advance_only_once() -> Result<()> {
+    let a = booked_part().await?;
+    let h = a.ctx.handle();
+    // Supply the same usage signal as a selling module. Down payments cannot
+    // themselves carry price notes, so the customer note is on a sale.
+    h.conn()
+        .query("DEFINE FIELD trainings_refund ON payment_transaction TYPE string COMPUTED 'unused'")
+        .await?
+        .check()?;
+    h.guarded("CREATE payment_transaction:kept SET provider='transfer',document_kind='order',document_id=$order,link='kept',amount_kurus=600,currency='TRY'")
+        .bind("order",&a.order).run().await?;
+    engine::confirm(&a.ctx, "kept").await?;
+    let refund = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "payment.refund")
+        .unwrap();
+    let answer = (refund.handler)(a.ctx.clone(), json!({"id":a.id,"amountKurus":2400})).await?;
+    assert_eq!(answer["takenBack"], true);
+    customer_credit(&a).await?;
+    engine::paytr_ask(&a.ctx).await?;
+    let list = engine::look_at(&a.ctx).await?;
+    let progress = list[0].advance.as_ref().unwrap();
+    assert!(progress.contains("30.00"), "{progress}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_invoice_top_up_completes_the_advance_once() -> Result<()> {
+    for manual in [true, false] {
+        let a = booked_part().await?;
+        engine::refund(&a.ctx, &a.id, 600).await?;
+        a.ctx
+            .handle()
+            .guarded("UPDATE sales_order SET prepayment_percent=20, version+=1")
+            .run()
+            .await?;
+        if manual {
+            wire_refresh();
+            a.manual("6").await?;
+        } else {
+            a.ctx.handle().guarded("CREATE payment_transaction:extra SET provider='transfer',document_kind='invoice',document_id=$bill,link='extra',amount_kurus=600,currency='TRY'")
+             .bind("bill",a.invoice().await?.row.id).run().await?;
+            engine::confirm(&a.ctx, "extra").await?;
+        }
+        assert_eq!(a.invoice().await?.paid, d("24"));
+        assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+        assert!(
+            engine::order_instructions(&a.ctx, &a.order)
+                .await?
+                .unwrap()
+                .contains("24.00")
+        );
+        assert_eq!(invoices::from_order(&a.ctx, &a.order).await?.gross, d("96"));
+    }
+    Ok(())
+}
+
+mod corrections;

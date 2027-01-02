@@ -1,0 +1,1 @@
+- Adding a line after confirmation no longer increases the agreed advance. A void or refund still shows the shortfall.

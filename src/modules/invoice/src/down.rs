@@ -92,20 +92,20 @@ pub fn discard_unissued_advances<'a>(handle: &Handle, write: Guarded<'a>) -> Gua
     .bind("xl_companies", companies)
 }
 
-/// Deduct every issued down payment of this order onto the final invoice.
+/// Deduct each matching-currency down payment of this order onto the final invoice.
 /// Nothing to deduct is a success. A down payment already deducted is refused.
 pub async fn deduct_down_payments(ctx: &Ctx, invoice_id: &str, order_id: &str) -> Result<()> {
-    let mut response = ctx
-        .handle()
-        .conn()
-        .query(
-            "SELECT VALUE record::id(invoice) FROM invoice_down_payment
-             WHERE order = type::record('sales_order', $order) AND invoice.state = 'issued'",
-        )
+    let (open, companies) = company::bound(ctx.handle());
+    let mut response = ctx.handle().company_read().conn().query(format!(
+            "LET $target=(SELECT currency, company FROM ONLY type::record('invoice',$target_id) WHERE {READ_IN});
+             SELECT VALUE record::id(id) FROM invoice WHERE kind='down_payment' AND state='issued'
+             AND currency=$target.currency AND (company ?? company:the)=($target.company ?? company:the)
+             AND id IN (SELECT VALUE invoice FROM invoice_down_payment WHERE order=type::record('sales_order',$order)) {READ_AND}"
+        )).bind(("target_id",invoice_id.to_owned())).bind(("xl_open",open)).bind(("xl_companies",companies))
         .bind(("order", order_id.to_string()))
         .await
         .map_err(AppError::from)?;
-    let downs: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let downs: Vec<String> = response.take(1).map_err(AppError::from)?;
     for down in downs {
         deduct_one(ctx, invoice_id, &down).await?;
     }
@@ -442,4 +442,92 @@ async fn deduction_exists(handle: &Handle, down_id: &str) -> Result<bool> {
         .map_err(AppError::from)?;
     let found: Option<bool> = response.take(1).map_err(AppError::from)?;
     Ok(found.unwrap_or(false))
+}
+
+/// The payment engine supplies eligible parts and all previously linked
+/// receipt ids. Restrict both the origin lookup and receipts to this order.
+pub struct AdvanceBills;
+pub const ADVANCE_BILLS: AdvanceBills = AdvanceBills;
+
+impl std::fmt::Display for AdvanceBills {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "SELECT VALUE id FROM invoice WHERE kind='down_payment' AND state='issued'
+             AND currency=$advance_currency AND sales_order=type::record('sales_order',$advance_id)
+             AND (company ?? company:the)=type::record('company',$advance_company) {READ_AND}"
+        )
+    }
+}
+
+pub const ADVANCE_RECEIPTS: &str = "
+    LET $awaiting = (SELECT VALUE invoice FROM invoice_down_payment
+        WHERE invoice IN $advance_bills AND record::id(id) IN $unwritten.key);
+    LET $live = (SELECT record::id(id) AS receipt, <int>(held * $factor) AS amount,
+            created_at, invoice IN $awaiting AS uncertain
+        FROM invoice_payment WHERE invoice IN $advance_bills AND held > 0dec
+        AND (record::id(id) NOT IN $linked OR record::id(id) IN $parts.receipt))";
+
+/// A concurrent receipt, void or refund writes the same invoice.
+pub fn guard_advance_collections(write: Guarded<'_>) -> Guarded<'_> {
+    write.and(format!(
+        "UPDATE invoice SET version+=1 WHERE id IN $advance_bills {READ_AND}"
+    ))
+}
+
+pub async fn advance_invoice(
+    handle: &Handle,
+    transaction: &str,
+    order: &str,
+    company: &str,
+    currency: &str,
+) -> Result<String> {
+    let (open, companies) = company::bound(handle);
+    let id: Option<String> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM invoice WHERE kind='down_payment' AND state='issued'
+         AND id=type::record('invoice_down_payment',$transaction).invoice
+         AND sales_order=type::record('sales_order',$order) AND currency=$currency
+         AND (company ?? company:the)=type::record('company',$company) {READ_AND}"
+        ))
+        .bind(("transaction", transaction.to_owned()))
+        .bind(("order", order.to_owned()))
+        .bind(("company", company.to_owned()))
+        .bind(("currency", currency.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    id.ok_or_else(|| AppError::new("invoice.not_issued"))
+}
+
+pub async fn advance_order(handle: &Handle, invoice: &str) -> Result<Option<String>> {
+    let (open, companies) = company::bound(handle);
+    Ok(handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(sales_order) FROM ONLY type::record('invoice',$invoice)
+         WHERE kind='down_payment' AND state='issued' AND sales_order!=NONE AND {READ_IN}"
+        ))
+        .bind(("invoice", invoice.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?)
+}
+
+/// A committed payment must not be retried if refreshing the order fails.
+/// The payment recovery pass checks booked advances again.
+pub async fn refresh_paid_advance(ctx: &Ctx, invoice: &str) {
+    if !ctx.workspace_has("payment") {
+        return;
+    }
+    match advance_order(ctx.handle(), invoice).await {
+        Ok(Some(id)) => xlarge_module_sales::published::refresh_advance(ctx, &id).await,
+        Ok(None) => {}
+        Err(err) => tracing::warn!(code=%err.code,"advance refresh deferred"),
+    }
 }

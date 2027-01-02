@@ -13,7 +13,7 @@ pub use crate::actions::places_of;
 pub use crate::cost::{UnitCost, ask, cost_of_qty, kurus_of};
 pub use crate::delivery_fee::{DeliveryFee, DeliveryPrice};
 pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
-pub use crate::orders::settle_prepayment_checked;
+pub use crate::orders::{settle_prepayment_checked, settle_priced_prepayment};
 pub use crate::prepay::{
     Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, quote_instructions,
     refresh_advance, split_gross,
@@ -33,8 +33,8 @@ pub use drafts::{
     draft_order_with_id, lines_added, priced_lines,
 };
 pub use invoicing::{
-    LineToInvoice, OrderToInvoice, order_prepay, order_to_invoice, prepayments_due,
-    prepayments_received, settle_prepayment,
+    LineToInvoice, OrderToInvoice, advances_for_review, order_prepay, order_to_invoice,
+    prepayments_due, prepayments_received, settle_prepayment,
 };
 pub use quotes::{
     QuoteForCustomer, QuoteToPay, SentQuote, accept_sent, company_of_quote, decide_for_customer,
@@ -606,4 +606,4 @@ pub fn loyalty_discount_statement(kind: &str) -> Option<&'static str> {
     crate::actions::loyalty_discount_statement(kind)
 }
 
-pub use crate::prepay::require_active_order;
+pub use crate::prepay::{require_active_order, require_waiting_order};

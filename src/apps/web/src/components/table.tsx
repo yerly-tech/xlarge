@@ -659,6 +659,14 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   // the box scrolls from the keyboard. A header breaks between words. The
   // roles are written out because a phone draws the rows as cards, and a
   // browser that is told a row is a grid can forget it is a row.
+  // A surface may offer a write on individual rows. Only a row with
+  // an id in the named field gets the button.
+  type RowButton = { action: string; field: string; label: string; input: Record<string, unknown> };
+  const buttons = createMemo(() => {
+    const list = (p().buttons as RowButton[] | undefined) ?? [];
+    return list.filter((button) => rows().some((row) => row[button.field]));
+  });
+  const hasButtons = () => buttons().length > 0;
   const rowsTable = () => (
     <table role="table" class="xl-list-table w-full border-collapse text-sm">
       <thead role="rowgroup">
@@ -676,6 +684,9 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
               </th>
             )}
           </For>
+          <Show when={hasButtons()}>
+            <th role="columnheader" class="sr-only">{buttons().map((button) => props.ctx.t(button.label)).join(" · ")}</th>
+          </Show>
         </tr>
       </thead>
       <tbody role="rowgroup">
@@ -758,6 +769,25 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
                     );
                   }}
                 </For>
+                <Show when={hasButtons()}>
+                  <td role="cell" class="xl-cell-line">
+                    <For each={buttons().filter((button) => row()[button.field])}>
+                      {(button) => (
+                      <button
+                        type="button"
+                        class="xl-button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          const surface = props.ctx.surface();
+                          void props.ctx.send(button.action, { ...button.input, id: row()[button.field] }, surface ? `screen:${surface}` : undefined);
+                        }}
+                      >
+                        {props.ctx.t(button.label)}
+                      </button>
+                      )}
+                    </For>
+                  </td>
+                </Show>
               </tr>
             );
           }}
