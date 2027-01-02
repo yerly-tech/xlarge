@@ -361,6 +361,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale, moved: Option<&'static str>) -> Result
         .row
         .booked_at
         .map(|booked| left_at(booked, now.row.till_at, now.row.date_reason.is_some()));
+    let offline = left_at.is_some();
     let (_, places) = currency(ctx).await?;
     let selling = now
         .row
