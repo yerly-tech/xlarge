@@ -2,8 +2,6 @@
 //! delivery, checked the way the invoice file is. Sending it stays with the
 //! enterprise module. This build wires no provider.
 
-use std::str::FromStr;
-
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -892,7 +890,7 @@ fn text_of(xml: &str, tag: &str) -> Option<String> {
     let start = xml.find(&open)?;
     let rest = &xml[start + open.len()..];
     let end = rest.find(&close)?;
-    let text = unescape(rest[..end].trim());
+    let text = crate::xml::text(&rest[..end]);
     (!text.is_empty()).then_some(text)
 }
 
@@ -940,7 +938,7 @@ fn party_names(xml: &str, tag: &str) -> bool {
 fn plate_text(xml: &str) -> Option<String> {
     let rest = &xml[xml.find("<cbc:LicensePlateID")?..];
     let rest = &rest[rest.find('>')? + 1..];
-    let text = unescape(rest[..rest.find('<')?].trim());
+    let text = crate::xml::text(&rest[..rest.find("</")?]);
     (!text.is_empty()).then_some(text)
 }
 
@@ -980,7 +978,7 @@ fn line_ok(line: &str) -> Result<()> {
     let Some(stop) = body.find("</cbc:DeliveredQuantity>") else {
         return Err(refuse());
     };
-    let qty = Decimal::from_str(body[..stop].trim()).map_err(|_| refuse())?;
+    let qty = crate::check::decimal(&crate::xml::text(&body[..stop])).ok_or_else(refuse)?;
     if qty.is_sign_negative() {
         return Err(refuse());
     }
@@ -998,15 +996,7 @@ fn attribute(attrs: &str, name: &str) -> Option<String> {
     let at = attrs.find(&key)?;
     let rest = &attrs[at + key.len()..];
     let end = rest.find('"')?;
-    Some(unescape(rest[..end].trim()))
-}
-
-fn unescape(text: &str) -> String {
-    text.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
+    Some(crate::xml::value(rest[..end].trim()))
 }
 
 #[cfg(test)]
@@ -1068,6 +1058,17 @@ mod tests {
         );
         assert!(xml.contains(r#"unitCode="C62""#));
         assert_eq!(document(&note()).unwrap(), xml);
+
+        // A letter may be written as its number, in any of these.
+        let numbered = xml
+            .replace(">EIR2026", ">E&#73;R2026")
+            .replace(">34ABC34<", "><![CDATA[34]]>AB&#x43;34<");
+        assert_ne!(numbered, xml);
+        assert_eq!(check(&numbered).expect("it checks"), checked);
+        assert_eq!(
+            text_of("<cbc:Name>&amp;lt;</cbc:Name>", "Name").unwrap(),
+            "&lt;"
+        );
 
         let refuse = |xml: &str, field: &str| {
             let err = check(xml).expect_err(field);

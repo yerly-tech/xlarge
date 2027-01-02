@@ -1,0 +1,1 @@
+- A received invoice may write a letter as its number (`M&#252;ller`), put a name or an amount in a plain-text part (CDATA), or have a comment in the middle of one. Names kept those marks as they stood, and such an amount was refused. Both are now read as any XML reader reads them, and a despatch file the same.

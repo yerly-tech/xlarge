@@ -5,6 +5,7 @@ use rust_decimal::prelude::RoundingStrategy;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::model::{Invoice, Line};
+use crate::ubl::after_discount;
 
 /// The invoice as the format can say it, and its rounding amount (BT-114).
 ///
@@ -25,10 +26,14 @@ pub(super) fn carried(invoice: &Invoice) -> (Cow<'_, Invoice>, Decimal) {
         return (Cow::Borrowed(invoice), Decimal::ZERO);
     }
     let mut told = invoice.clone();
+    let rules = invoice.row.file_rules.as_deref();
     for line in &mut told.lines {
-        // The price stays what it was, a discount already taken off it.
-        line.row.unit_price = price_of(line);
-        line.row.discount = Decimal::ZERO;
+        // The price stays what it was, a discount already taken off it, but
+        // for a line whose price is worked out of its net (`price_of`).
+        if after_discount(line, rules, 2).is_none() {
+            line.row.unit_price = typed(line);
+            line.row.discount = Decimal::ZERO;
+        }
         line.net = at_two(line.net);
     }
     for share in &mut told.vat_by_rate {
@@ -122,7 +127,20 @@ pub(super) fn buyer_reference(invoice: &Invoice, stored: Option<&str>) -> String
     invoice.row.number.clone().unwrap_or_default()
 }
 
-pub(super) fn price_of(line: &Line) -> Decimal {
+/// A line's price (BT-146) as it is written: before tax, its discount taken
+/// off, and with the places its amount needs (`after_discount`). Any other is
+/// the typed one at the currency's places, as these files always had it.
+pub(super) fn price_of(line: &Line, invoice: &Invoice) -> String {
+    let places = price_places(invoice.row.places);
+    match after_discount(line, invoice.row.file_rules.as_deref(), places) {
+        Some(price) => written(price, price.scale().max(places)),
+        None => price(typed(line), invoice.row.places),
+    }
+}
+
+/// What these files gave before: the typed price, or what a line with a
+/// discount comes to for one unit.
+fn typed(line: &Line) -> Decimal {
     if line.row.discount.is_zero() || line.row.qty.is_zero() {
         line.row.unit_price
     } else {
@@ -191,11 +209,15 @@ pub(super) fn money(value: Decimal) -> String {
     written(value, 2)
 }
 
-/// A unit price (BT-146), at the currency's places and never fewer than two:
+/// A typed unit price, at the currency's places and never fewer than two:
 /// Peppol BIS Billing 3.0, "Unit price amount does not set restrictions on
 /// number of decimals, as contrast to the Amount type."
-pub(super) fn price(value: Decimal, places: i64) -> String {
-    written(value, u32::try_from(places).unwrap_or(2).max(2))
+fn price(value: Decimal, places: i64) -> String {
+    written(value, price_places(places))
+}
+
+fn price_places(places: i64) -> u32 {
+    u32::try_from(places).unwrap_or(2).max(2)
 }
 
 fn at_two(value: Decimal) -> Decimal {

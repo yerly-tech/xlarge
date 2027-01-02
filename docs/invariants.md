@@ -259,7 +259,8 @@ hand goes to the one its reader works in, and otherwise the first one has the
 file, or else the one with the lowest id. A received file that names no
 company of the workspace is kept in the company its reader works in, or in the
 first one when it came over Peppol. A UUID is one draft in each company, not in
-the workspace: a second load is answered from the company it is loaded in, and a
+the workspace, and where a Peppol file has none its seller, number and day stand
+for it: a second load is answered from the company it is loaded in, and a
 draft is not confirmed onto the order of a company that has its own draft of the
 file (`edocument.already_there`). One file is one supplier invoice in the whole
 workspace (`edocument.entered_once`). A draft follows its supplier invoice. Only a

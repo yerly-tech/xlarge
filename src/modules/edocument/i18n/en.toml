@@ -12,6 +12,7 @@
 "edocument.not_created" = "The draft could not be kept."
 "edocument.stale" = "Someone else changed this draft while you were editing it."
 "edocument.bad_file" = "This file is not a UBL-TR 1.2 invoice."
+"edocument.many_invoices" = "This file is an envelope with more than one invoice. Load each invoice as its own file."
 "edocument.bad_profile" = "This profile is not one the invoice file writes."
 "edocument.bad_type" = "This invoice type is not one the invoice file writes."
 "edocument.bad_day" = "The invoice date is not a day, or it is still ahead."
