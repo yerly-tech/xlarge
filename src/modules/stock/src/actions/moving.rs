@@ -463,8 +463,10 @@ fn move_body(books: &str) -> String {
                  value_currency = $rate_currency ?? NONE,
                  value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  value_rate_day = $rate_day ?? NONE;
-             -- As with a supplier bill, move the difference between the
-             -- supplier credit and the shelf cost between 153 and 621.
+             -- `$paid` is what the supplier's return invoice takes off 153.
+             -- Where the shelf gave up another amount, the last of it or less
+             -- than that being there, the rest goes between 153 and 621, as a
+             -- supplier bill's does.
              IF $reason = 'return' AND $from_is_a_shelf AND $paid != NONE
                  AND (SELECT VALUE kind FROM $to)[0] = 'supplier' {{
                  LET $written = (SELECT VALUE value FROM stock_move_cost

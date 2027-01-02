@@ -276,8 +276,9 @@ pub struct ReturnMove {
 
 /// Goods going back to the supplier they came from (spec 025): one move off
 /// the shelf onto the supplier's place, of the batch they arrived in, carrying
-/// the cost they arrived at, which takes them out of the average as their
-/// receipt put them in. What is not on the shelf is refused as any move is.
+/// what the return invoice takes off the stock account, so that the list and
+/// the account fall by one amount. What is not on the shelf is refused as any
+/// move is.
 ///
 /// Checked and named here and handed back unwritten, as [`receipt_move`] does:
 /// the caller runs it in the one transaction that also writes the return and
