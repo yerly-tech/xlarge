@@ -3709,6 +3709,25 @@ async fn walk_every_field_of_every_form() {
                 forms += 1;
                 continue;
             }
+            // The day goods moved is the move's, whatever the answer calls it:
+            // a receipt's lines leave it out, a delivery note says the day it
+            // was shipped on. It is looked for on the last move written.
+            if let Some(at) = fields.iter().position(|(name, _)| name == "movedOn") {
+                let (_, day) = fields.remove(at);
+                let mut response = handle
+                    .conn()
+                    .query(
+                        "SELECT VALUE moved_on FROM stock_move ORDER BY at DESC, id DESC LIMIT 1",
+                    )
+                    .await
+                    .expect("a query");
+                let moved: Vec<String> = response.take(0).expect("the move's day");
+                assert_eq!(
+                    serde_json::json!(moved),
+                    serde_json::json!([day]),
+                    "{surface}"
+                );
+            }
             // Most forms answer with the one row they made, so each field is
             // looked for under its own name. A few answer with several — giving
             // stock out writes two ledger lines, one where it left and one
