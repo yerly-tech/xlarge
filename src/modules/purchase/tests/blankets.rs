@@ -316,7 +316,7 @@ async fn blanket_sets_the_price_and_the_remaining_drops() -> Result<()> {
     assert_eq!(other.line.unit_price, d("4"));
 
     // The soonest end that can cover the line wins over a later, cheaper one.
-    let sooner = agree(&world, "2027-01-01", "100", "3").await?;
+    let sooner = agree(&world, "2099-12-30", "100", "3").await?;
     let soon = buy(&world, "ACID", "2", "8").await?;
     assert_eq!(soon.line.unit_price, d("3.00"));
     assert_eq!(
@@ -328,7 +328,7 @@ async fn blanket_sets_the_price_and_the_remaining_drops() -> Result<()> {
         d("4")
     );
 
-    let shortest = agree(&world, "2026-12-31", "1", "2").await?;
+    let shortest = agree(&world, "2099-12-29", "1", "2").await?;
     let skipped = buy(&world, "ACID", "5", "8").await?;
     assert_eq!(skipped.line.unit_price, d("3.00"));
     assert_eq!(

@@ -24,7 +24,7 @@ pub(super) struct World {
     pub(super) handle: Handle,
     pub(super) buyer: Ctx,
     pub(super) manager: Ctx,
-    boss: Ctx,
+    pub(super) boss: Ctx,
     pub(super) supplier: String,
 }
 
@@ -122,13 +122,13 @@ pub(super) async fn ready_in(currency: &str) -> Result<World> {
     })
 }
 
-async fn acting_as(db: &Db, handle: &Handle, email: &str) -> Result<Ctx> {
+pub(super) async fn acting_as(db: &Db, handle: &Handle, email: &str) -> Result<Ctx> {
     let grant = identity::sign_in(handle, email, "a long enough password").await?;
     Ctx::open(db, &Store::in_memory(), "acme", &grant.token).await
 }
 
 /// A draft for the supplier with one line: `qty` of acid in `unit` at `price`.
-async fn an_order(world: &World, qty: &str, unit: &str, price: &str) -> Result<Order> {
+pub(super) async fn an_order(world: &World, qty: &str, unit: &str, price: &str) -> Result<Order> {
     let order = orders::create(
         &world.buyer,
         NewOrder {
@@ -165,7 +165,7 @@ pub(super) fn at(order: &Order) -> At {
 }
 
 /// The step a request waits on.
-async fn step_of(handle: &Handle, order: &str) -> Result<String> {
+pub(super) async fn step_of(handle: &Handle, order: &str) -> Result<String> {
     let steps: Vec<String> = handle
         .conn()
         .query(
@@ -5557,5 +5557,95 @@ async fn award_terms_cheapest_gram_keeps_its_precision() -> Result<()> {
     offer_terms(&world, &id, Some("0.005"), "50", "TRY").await?;
     let found = rfqs::get(&world.buyer, &id).await?;
     assert_eq!(found.cheapest_price, Some(d("0.0025")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn stopping_either_side_releases_the_order_and_the_request() -> Result<()> {
+    let world = ready().await?;
+    for route in ["refusal", "withdrawal", "draft"] {
+        let order = an_order(&world, "2", "KG", "25").await?;
+        let sent = orders::submit(&world.buyer, at(&order)).await?;
+        let step = step_of(&world.handle, &order.row.id).await?;
+        if route == "draft" {
+            orders::withdraw(&world.buyer, at(&sent)).await?;
+        } else {
+            let who = if route == "refusal" {
+                &world.manager
+            } else {
+                &world.buyer
+            };
+            approval::decide(
+                who,
+                &xlarge_module_purchase::approvals::definitions(),
+                &step,
+                "rejected",
+            )
+            .await?;
+        }
+        let again = orders::get(&world.handle, &order.row.id).await?;
+        assert_eq!(again.row.state, "draft", "{route}");
+        assert!(again.row.request.is_none());
+        assert!(
+            approval::inbox(&world.handle, world.manager.actor())
+                .await?
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+/// A workspace whose orders were waiting before the upgrade takes it twice,
+/// and its orders are released like any other. An older no never unlocks an
+/// order that was sent again since.
+#[tokio::test]
+async fn an_order_waiting_through_two_upgrades_is_released_by_its_own_request_alone() -> Result<()>
+{
+    let world = ready().await?;
+    let order = an_order(&world, "2", "KG", "25").await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    for _ in 0..2 {
+        xlarge_platform::identity::migrate(&world.handle).await?;
+        xlarge_module_purchase::migrate(&world.handle).await?;
+        xlarge_module_purchase::extend(&world.handle).await?;
+    }
+    let waiting = orders::get(&world.handle, &order.row.id).await?;
+    assert_eq!(waiting.row.state, "waiting");
+    let step = step_of(&world.handle, &order.row.id).await?;
+    let request = waiting.row.request.clone().expect("a request");
+    let refuse = async || {
+        approval::decide(
+            &world.manager,
+            &xlarge_module_purchase::approvals::definitions(),
+            &step,
+            "rejected",
+        )
+        .await
+    };
+    // Waiting on a newer request: the older one ends and leaves it be.
+    let points_at = async |request: &str| {
+        world
+            .handle
+            .conn()
+            .query(
+                "UPDATE type::record('purchase_order', $id) SET request = $request, version += 1",
+            )
+            .bind(("id", order.row.id.clone()))
+            .bind(("request", request.to_owned()))
+            .await?
+            .check()?;
+        Result::Ok(())
+    };
+    points_at("a-newer-one").await?;
+    refuse().await?;
+    let kept = orders::get(&world.handle, &order.row.id).await?;
+    assert_eq!(kept.row.state, "waiting");
+    // The ended request opens nothing twice.
+    points_at(&request).await?;
+    assert!(refuse().await.is_err());
+    // An order left waiting on a request that is gone can still be taken back.
+    let back = orders::get(&world.handle, &order.row.id).await?;
+    let draft = orders::withdraw(&world.buyer, at(&back)).await?;
+    assert_eq!(draft.row.state, "draft");
     Ok(())
 }

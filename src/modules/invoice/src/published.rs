@@ -11,7 +11,9 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 pub use crate::down::{
-    check_down_payment, discard_unissued_advances, issue_down_payment, issue_down_payment_checked,
+    ADVANCE_BILLS, ADVANCE_RECEIPTS, advance_invoice, advance_order, check_down_payment,
+    discard_unissued_advances, guard_advance_collections, issue_down_payment,
+    issue_down_payment_checked, refresh_paid_advance,
 };
 pub use crate::exemption::ExemptionList;
 pub use crate::intercompany::{
@@ -241,7 +243,25 @@ pub async fn transfer(
 /// card or transfer payment and the transaction that names it (spec 185).
 /// Its id, and what to run.
 pub async fn payment_unwritten(ctx: &Ctx, input: NewPayment) -> Result<(String, Written)> {
-    let write = crate::collections::payment_write(ctx, input).await?;
+    prepare_payment(ctx, input, None).await
+}
+
+/// The payment engine claims the reviewed transaction in the same write.
+/// Only its own issued advance can take the excess as customer credit.
+pub async fn reviewed_advance(
+    ctx: &Ctx,
+    input: NewPayment,
+    transaction: &str,
+) -> Result<(String, Written)> {
+    prepare_payment(ctx, input, Some(transaction)).await
+}
+
+async fn prepare_payment(
+    ctx: &Ctx,
+    input: NewPayment,
+    reviewed: Option<&str>,
+) -> Result<(String, Written)> {
+    let write = crate::collections::checked_payment(ctx, input, reviewed).await?;
     Ok((
         write.id,
         Written {

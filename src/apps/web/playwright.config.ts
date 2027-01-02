@@ -58,6 +58,8 @@ export default defineConfig({
   // here in seconds ran past Playwright's five there (2026-12-14). The walks
   // check what the screen says, not how fast; speed has tests of its own.
   ...(process.env.CI ? { timeout: 90_000, expect: { timeout: 20_000 } } : {}),
+  // A walk that fails keeps the server's lines of its own time.
+  reporter: [[process.env.CI ? "dot" : "list"], ["./tests/fixtures/server-lines.ts"]],
   // A Turkish reader, as every walk's labels are: the client opens in the
   // device's language until somebody chooses one (spec 078), and a browser
   // left to itself says English.

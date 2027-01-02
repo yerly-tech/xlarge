@@ -1,3 +1,9 @@
+-- sales, schema version 27: confirmation saves and freezes the requested
+-- advance in minor units. Existing orders keep their recorded values.
+--
+-- sales, schema version 24: a draft line edit and automatic confirmation
+-- contend on the same order. Installing the event changes no existing rows.
+--
 -- sales, schema version 22 (spec 189): a team named on a record belongs to the
 -- record's company, and a target to the company it was set in. A row from
 -- before is given its company once.
@@ -237,6 +243,10 @@ DEFINE FIELD OVERWRITE loyalty_discount ON sales_order TYPE int DEFAULT 0
 -- whether that prepayment is still due. A hand-written order has neither.
 DEFINE FIELD OVERWRITE prepayment_percent ON sales_order TYPE option<int>
     ASSERT $value = NONE OR ($value >= 1 AND $value <= 100);
+-- The amount the seller asked for at confirmation. Later lines change
+-- the sale, but do not reopen its advance.
+DEFINE FIELD OVERWRITE confirmed_advance ON sales_order TYPE option<int>
+    ASSERT $value = NONE OR $value >= 0;
 DEFINE FIELD OVERWRITE prepayment_state ON sales_order TYPE option<string>
     ASSERT $value = NONE OR $value IN ['due', 'paid'];
 
@@ -273,6 +283,7 @@ DEFINE EVENT OVERWRITE sales_order_frozen_once_confirmed ON TABLE sales_order
              OR $before.note != $after.note
              OR (type::is_decimal($before.loyalty_discount) != true
              AND $before.loyalty_discount != $after.loyalty_discount)
+             OR ($before.confirmed_advance ?? NONE) != ($after.confirmed_advance ?? NONE)
              OR ($before.prepayment_percent ?? NONE) != ($after.prepayment_percent ?? NONE)
              OR ($before.prepayment_state ?? NONE) != ($after.prepayment_state ?? NONE)
              OR ($before.salesperson ?? NONE) != ($after.salesperson ?? NONE))
@@ -375,6 +386,11 @@ DEFINE EVENT OVERWRITE sales_order_line_only_on_a_draft ON TABLE sales_order_lin
     THEN { THROW '{"code":"sales.order_not_draft","field":"state","params":{"state":"'
         + 'sales.order_state.' + (IF $event = "DELETE" THEN $before.sales_order ELSE $after.sales_order END).state
         + '"}}' };
+DEFINE EVENT OVERWRITE sales_order_line_moves_advance ON TABLE sales_order_line
+    WHEN $event IN ['CREATE','UPDATE','DELETE'] THEN {
+        LET $parent_order = IF $event = 'DELETE' THEN $before.sales_order ELSE $after.sales_order END;
+        UPDATE type::record('sales_order',record::id($parent_order)) SET version += 1 WHERE state = 'draft' AND prepayment_state = 'due';
+    };
 DEFINE INDEX OVERWRITE sales_order_line_order ON sales_order_line FIELDS sales_order, position;
 
 -- sales, schema version 3: subscriptions, salespeople and targets (spec 018).

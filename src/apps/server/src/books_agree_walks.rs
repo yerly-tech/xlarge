@@ -799,6 +799,19 @@ impl Year {
         assert_eq!(rows(&down["payments"]).len(), 1);
         assert_eq!(down["payments"][0]["method"], "transfer");
         assert_eq!(down["payable"], false);
+        if matches!(case, AdvanceCase::Manual) {
+            // The receipt entered during the interruption is the same transfer.
+            let pending = self.required("sales.order", json!({"id": order})).await;
+            assert_eq!(pending["state"], "draft");
+            self.required(
+                "payment.resolve_advance",
+                json!({"id": taken["id"], "same": true}),
+            )
+            .await;
+            let settled = self.advance_invoice(order).await;
+            assert_eq!(rows(&settled["payments"]).len(), 1);
+            assert_eq!(d(&settled["paid"]), D::new(gross, 2));
+        }
         let draft = self
             .required("invoice.from_order", json!({"salesOrder": order}))
             .await;

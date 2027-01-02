@@ -3,12 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use rust_decimal::Decimal;
 use surrealdb::types::SurrealValue;
 
-use super::policy::{applies, who_could_decide};
+use super::policy::applies;
 use super::{BULK, WRITE_REQUESTS, any_write, ask_in, gated_write, policy_for};
 use crate::context::Ctx;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
-use crate::identity::{self, Role};
+use crate::identity;
 
 /// What a module is asking to have approved.
 #[derive(Debug, Clone)]
@@ -128,17 +128,36 @@ pub(super) async fn checked(
     let company = crate::company::write_company(handle, company)?;
     let policy = policy_for(ctx, asking.subject, asking.transition, asking.amount).await?;
 
-    for (position, needs) in policy.steps.iter().enumerate() {
-        let needs: Role = needs.parse()?;
-        if who_could_decide(handle, needs, asker, &company)
-            .await?
-            .is_empty()
-        {
-            return Err(AppError::forbidden("approvals.nobody_could_decide_this")
-                .with("subject", asking.subject)
-                .with("step", position + 1)
-                .with("role", needs.as_str()));
-        }
+    let automated = ctx.on_delivery()
+        || matches!(
+            ctx.principal().kind.as_str(),
+            "automation" | "script" | "system" | "portal" | "guest" | "public"
+        );
+    let trigger = if automated {
+        handle.conn().triggered_by.as_deref()
+    } else {
+        Some(asker.as_str())
+    };
+    let mut result = handle
+        .conn()
+        .query(
+            "RETURN array::len(fn::approval_choices(type::record('company', $company), $action,
+            $roles, [], IF $automated THEN NONE ELSE type::record('app_user', $asker) END, [], false,
+            fn::continuing_approval($asker, $chain), fn::approval_roster()).choices)",
+        )
+        .bind(("company", company.clone()))
+        .bind(("action", asking.action.to_owned()))
+        .bind(("roles", policy.steps.clone()))
+        .bind(("automated", automated))
+        .bind(("chain", handle.conn().approval_chain.as_ref().clone()))
+        .bind(("asker", asker.clone()))
+        .await?;
+    let count: Option<usize> = result.take(0)?;
+    if count.unwrap_or_default() == 0 {
+        return Err(AppError::forbidden("approvals.nobody_could_decide_this")
+            .with("subject", asking.subject)
+            .with("step", policy.steps.len())
+            .with("role", policy.steps.last().cloned().unwrap_or_default()));
     }
 
     let steps: Vec<serde_json::Value> = policy
@@ -168,7 +187,10 @@ pub(super) async fn checked(
         "reviewed": crate::review::seen(asking.action),
         "steps": steps,
         "asked_before": ctx.askers(),
+        "approval_chain": handle.conn().approval_chain.as_ref(),
+        "trigger": trigger, "automated": automated,
         "on_delivery": ctx.on_delivery(),
+        "unknown_origin": handle.conn().unknown_origin,
     });
     Ok((id, row))
 }
@@ -250,6 +272,8 @@ pub struct ApprovedWrite {
     /// Everybody who had a hand in asking for it, the first to ask first and
     /// the request's own asker last.
     pub asked_by: Vec<String>,
+    pub(crate) approval_chain: Vec<String>,
+    pub(crate) unknown_origin: bool,
 }
 
 /// Everybody who asked for a request, as ids: whoever asked for what it came
@@ -271,7 +295,8 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT subject, action, input, reviewed, {ASKED_BY},
+            "SELECT subject, action, input, reviewed, unknown_origin, {ASKED_BY}, fn::approval_chain(id) AS participants,
+                    fn::prior_signers(id).map(|$p| record::id($p)) AS signers,
                     record::id(company ?? company:the) AS company
              FROM type::record('approval_request', $request)
              WHERE state = 'approved' AND ran = NONE
@@ -292,7 +317,13 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
             action: action.to_string(),
             input: row["input"].clone(),
             reviewed: row["reviewed"].as_str().map(str::to_string),
-            asked_by: ids_in(&row["asked_by"]),
+            asked_by: Ctx::asking_accounts(
+                ids_in(&row["asked_by"])
+                    .into_iter()
+                    .chain(ids_in(&row["signers"])),
+            ),
+            approval_chain: ids_in(&row["participants"]),
+            unknown_origin: row["unknown_origin"] == true,
         })
     }))
 }
@@ -331,14 +362,28 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
     let handle = ctx.handle();
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT position, needs_role FROM approval_step
-             WHERE request = type::record('approval_request', $request) ORDER BY position",
-        )
+             WHERE request = type::record('approval_request', $request) ORDER BY position;
+             SELECT {ASKED_BY}, fn::prior_signers(id).map(|$p| record::id($p)) AS signers
+             FROM type::record('approval_request', $request);"
+        ))
         .bind(("request", request.to_string()))
         .await
         .map_err(AppError::from)?;
     let steps: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    let old: Vec<serde_json::Value> = response.take(1).map_err(AppError::from)?;
+    let (asked, signed) = old
+        .first()
+        .map(|row| (ids_in(&row["asked_by"]), ids_in(&row["signers"])))
+        .unwrap_or_default();
+    // Keep a proposer of the decision too. The unspent approval itself
+    // contributes no new account: whoever signed it asked for nothing.
+    let people: Vec<&String> = ctx
+        .askers()
+        .iter()
+        .filter(|one| asked.contains(one) || !signed.contains(one))
+        .collect();
     let steps: Vec<serde_json::Value> = steps
         .into_iter()
         .map(|mut step| {
@@ -357,7 +402,8 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
                  subject = $old.subject, about = $old.about, transition = $old.transition,
                  amount = $old.amount, requested_by = $old.requested_by,
                  company = $old.company, action = $old.action, input = $old.input,
-                 reviewed = $old.reviewed, on_delivery = $old.on_delivery,
+                 approval_chain = $old.approval_chain, triggered_by = $old.triggered_by, automated = $old.automated,
+                 reviewed = $old.reviewed, on_delivery = $old.on_delivery, unknown_origin = $old.unknown_origin,
                  asked_before = $people.map(|$one| type::record('app_user', $one));
              FOR $at IN $steps {
                  CREATE type::record('approval_step', $at.id) SET
@@ -368,9 +414,7 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
         )
         .bind("request", request)
         .bind("id", &id)
-        // Keep a proposer of the decision too. The unspent approval
-        // itself contributes no new account.
-        .bind("people", ctx.askers())
+        .bind("people", people)
         .bind("steps", steps)
         .run()
         .await?;

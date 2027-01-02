@@ -1,0 +1,1 @@
+- The phone no longer offers to sign in with a passkey while it cannot do so.

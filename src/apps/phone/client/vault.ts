@@ -150,14 +150,20 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
     await files.removeItem(REWRITE);
   }
 
-  async function drop(name: string): Promise<void> {
-    const value = await files.getItem(name);
-    const plain = value !== null && value !== IN_SAFE;
-    if (plain) await files.setItem(REWRITE, "");
-    // First, so that what the safe would not remove is not read again.
-    await files.removeItem(name);
-    if (plain) await rewriteFile();
-    await done(() => safe.remove(name));
+  /** Whether it is gone: from the safe, or at least unread from now on. A phone
+   *  with no room left refuses a change of its plain files (nsh 0.12.0 says so),
+   *  and that is no reason to leave a token in the safe. */
+  async function drop(name: string): Promise<boolean> {
+    const unmarked = await done(async () => {
+      const value = await files.getItem(name);
+      const plain = value !== null && value !== IN_SAFE;
+      if (plain) await files.setItem(REWRITE, "");
+      // First, so that what the safe would not remove is not read again.
+      await files.removeItem(name);
+      if (plain) await rewriteFile();
+    });
+    const removed = await done(() => safe.remove(name));
+    return unmarked || removed;
   }
 
   let settled = false;
@@ -204,8 +210,7 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
 
   async function put(name: string, secret: string): Promise<boolean> {
     if (!(await done(() => safe.keep(name, secret)))) return false;
-    await files.setItem(name, IN_SAFE);
-    return true;
+    return done(() => files.setItem(name, IN_SAFE));
   }
 
   // The app's own files may refuse too, and then nothing is known or kept.
@@ -227,8 +232,7 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
       inTurn(async () => {
         await settle();
         if (text !== null) return put(WRITES + of, text);
-        await drop(WRITES + of);
-        return true;
+        return drop(WRITES + of);
       }).catch(() => false),
     answer: (of, answered) =>
       inTurn(async () => {
@@ -240,10 +244,10 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
 
   return {
     writes,
-    settle: () => inTurn(settle),
+    settle: () => inTurn(async () => void (await done(settle))),
     read: (place) =>
       inTurn(async () => {
-        await settle();
+        await done(settle);
         const name = slot(place);
         const mark = await files.getItem(name);
         // One in the clear that the safe has not taken.
@@ -253,7 +257,7 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
       }),
     keep: (place, token, names = {}) =>
       inTurn(async () => {
-        await settle();
+        await done(settle);
         const name = slot(place);
         if (await put(name, written(token, names))) return true;
         // What is there under this name is a session from before this one.
@@ -273,7 +277,7 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
       }).catch(() => false),
     forget: (place) =>
       inTurn(async () => {
-        await settle();
+        await done(settle);
         await drop(slot(place));
       }),
   };

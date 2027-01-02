@@ -294,6 +294,11 @@ id = "look_at_rows"
 type = "Table"
 parent = "look_at"
 rows = "/shown/lookAt"
+buttons = [
+    { action = "payment.apply_late", field = "applyId", label = "payment.action.apply_late", input = {} },
+    { action = "payment.resolve_advance", field = "reviewId", label = "payment.action.same", input = { same = true } },
+    { action = "payment.resolve_advance", field = "reviewId", label = "payment.action.other", input = { same = false } },
+]
 
 [[components.columns]]
 field = "openedAt"
@@ -322,6 +327,11 @@ format = "flag"
 field = "why"
 label = "payment.field.note"
 enum_prefix = ""
+
+[[components.columns]]
+field = "advance"
+label = "payment.field.advance"
+grow = true
 
 [[components]]
 id = "look_at_cut"

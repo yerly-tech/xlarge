@@ -90,6 +90,42 @@ pub(crate) async fn order_to_ship(server: &Fixture, owner: &str, carrier: bool) 
     id.clone()
 }
 
+/// A stocktake difference that waits for a yes, and the row that opens its card
+/// for the owner: among their own requests where they asked for it, among those
+/// they may decide where somebody else did. The workspace asks a manager about
+/// one (`ensure_default_policy`).
+pub(crate) async fn request_that_waits(server: &Fixture, owner: &str, own: bool) -> Value {
+    let act = async |name: &str, input| done(server, owner, name, input).await;
+    let (sku, list) = if own {
+        ("OWN-COUNT", "approvals.mine")
+    } else {
+        ("COLLEAGUE-COUNT", "approvals.inbox")
+    };
+    act(
+        "products.create",
+        json!({"sku":sku,"name":"Counted","unit":"KG"}),
+    )
+    .await;
+    let manager = server.joins(Role::Manager).await;
+    let asker = if own { owner } else { &manager };
+    let asked = done(
+        server,
+        asker,
+        "stock.ask_to_adjust",
+        json!({"sku":sku,"from":"COUNT","to":"STOCK","qty":"2"}),
+    )
+    .await;
+    let rows = act(list, json!({})).await;
+    let row = rows["rows"]
+        .as_array()
+        .expect("requests")
+        .iter()
+        .find(|row| row["request"] == asked["request"])
+        .unwrap_or_else(|| panic!("{list} leaves out {asked}: {rows}"));
+    assert_eq!(row["state"], "pending", "{row}");
+    row["id"].clone()
+}
+
 #[tokio::test]
 async fn stock_shipping_screen_asks_for_the_consignment_only_with_a_carrier() {
     let server = ready().await;

@@ -25,12 +25,14 @@ static EFFECTS: &[approval::EffectDef] = &[
         subject: "stock.adjustment",
         summary: "Post the adjustment that was approved",
         body: "CREATE posted SET what = $input.move;",
+        stopped: "",
     },
     approval::EffectDef {
         action: "lab.release_result",
         subject: "lab.result",
         summary: "Release the result that was approved",
         body: "CREATE posted SET what = $input.move;",
+        stopped: "",
     },
 ];
 

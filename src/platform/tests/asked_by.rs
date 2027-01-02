@@ -575,11 +575,35 @@ async fn an_effect_is_told_everybody_who_asked() -> Result<()> {
         [vec!["second"], vec!["third", "manager", "second"]]
     );
 
-    // The first asker says the last yes: it runs as them, and they are not
-    // somebody else who asked.
+    // Neither participant can decide while a third person can.
     call(&world, &manager, "things.adjust", json!({ "code": "back" })).await?;
     yes(&world, "second").await?;
-    yes(&world, "manager").await?;
+    let second = world.as_("second").await?;
+    let third = world.as_("third").await?;
+    let inbox = call(&world, &third, "approvals.inbox", json!({})).await?;
+    let first = call(
+        &world,
+        &manager,
+        "approvals.decide",
+        json!({"step":inbox["rows"][0]["id"],"decision":"approved"}),
+    )
+    .await
+    .expect_err("first asker");
+    assert_eq!(first.code, "approvals.asker_cannot_decide");
+    let denied = call(
+        &world,
+        &second,
+        "approvals.decide",
+        json!({"step":inbox["rows"][0]["id"],"decision":"approved"}),
+    )
+    .await
+    .expect_err("current asker");
+    assert_eq!(denied.code, "approvals.asker_cannot_decide");
+    // Once the other accounts are disabled the original asker is the
+    // only eligible person. The direct requester still cannot sign.
+    query(&world,"UPDATE app_user SET state='disabled', version += 1 WHERE email IN ['third@example.com','fourth@example.com'];
+        UPDATE app_user SET locked_until=d'2099-01-01T00:00:00Z', version += 1 WHERE role='owner'").await?;
+    assert_eq!(yes_as(&world, &manager).await?["onlyDecider"], true);
     assert_eq!(made(&world, "back").await?, ["manager", "second"]);
     Ok(())
 }
@@ -1126,7 +1150,10 @@ async fn distinct_loader_and_starter_reach_a_proposed_decision() -> Result<()> {
         ["third", "manager", "fourth", "second"]
     );
     assert_eq!(
-        chained(&world, "imports.commit").await?.last().unwrap(),
+        chained(&world, "imports.commit")
+            .await?
+            .last()
+            .expect("import audit entry"),
         &["third", "manager", "fourth", "second"]
     );
     Ok(())
@@ -1184,7 +1211,7 @@ async fn interrupted_upgrade_recovers_request_and_job_parents() -> Result<()> {
     query(&world,"DEFINE FIELD OVERWRITE asked_before ON approval_request TYPE option<array<record<app_user>>>;
         DEFINE FIELD OVERWRITE asked_before ON import_job TYPE option<array<record<app_user>>>;
         UPDATE approval_request SET asked_before = NONE WHERE state = 'pending';
-        UPDATE import_job SET asked_before = NONE;
+        UPDATE import_job SET asked_before = NONE, ancestry_after = NONE;
         REMOVE FIELD asked_before ON approval_request; REMOVE FIELD asked_before ON import_job;
         UPDATE _schema_version:identity SET version = 118, fingerprint = NONE, backfill = NONE;").await?;
     // Stop after definitions, before the data pass.
@@ -1241,7 +1268,7 @@ async fn takeout_restores_old_and_new_entries() -> Result<()> {
     assert_eq!(entries[3].asked_by, Some(vec![manager.actor().to_string()]));
     assert_eq!(
         entries[3].hash,
-        audit::head(&world.handle).await?.unwrap().hash
+        audit::head(&world.handle).await?.expect("audit head").hash
     );
     Ok(())
 }
@@ -1289,6 +1316,7 @@ async fn upgrade_follows_a_replaced_import_row_request() -> Result<()> {
         &world,
         "UPDATE approval_request SET asked_before = NONE WHERE state = 'pending';
         REMOVE FIELD asked_before ON approval_request;
+        UPDATE import_job SET ancestry_after = NONE;
         UPDATE _schema_version:identity SET version = 118, fingerprint = NONE, backfill = NONE;",
     )
     .await?;
@@ -1326,5 +1354,1541 @@ async fn subscriber_approval_keeps_the_delivery_origin() -> Result<()> {
     assert_eq!(pass.delivered, 1);
     yes(&world, "fourth").await?;
     assert_eq!(made(&world, "sent").await?, ["fourth", "manager"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_origin_cannot_decide_even_with_the_step_id() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    let world = gated(&[]).await?;
+    let manager = world.as_("manager").await?;
+    let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    event::publish(manager.handle(), "things.sent", json!({})).await?;
+    let subscribers = [SubscriberDef {
+        name: "things.ask",
+        event: "things.sent",
+        summary: "Ask after delivery",
+        handler: |ctx, _| Box::pin(async move { adjusts(ctx, thing("sent")).await.map(|_| ()) }),
+    }];
+    let pass = event::drain(&machine, machine.handle(), &subscribers, "later").await?;
+    assert_eq!(pass.delivered, 1);
+    let other = world.as_("second").await?;
+    let inbox = call(&world, &other, "approvals.inbox", json!({})).await?;
+    let row = &inbox["rows"][0];
+    {
+        let decision = "approved";
+        let error = call(
+            &world,
+            &manager,
+            "approvals.decide",
+            json!({"step":row["id"],"decision":decision}),
+        )
+        .await
+        .expect_err("the person behind the event");
+        assert_eq!(error.code, "approvals.asker_cannot_decide");
+    }
+    assert_eq!(
+        approval::waiting_for(manager.handle(), manager.actor()).await?,
+        1
+    );
+    assert_eq!(row["requestedBy"], manager.principal().email);
+    yes_as(&world, &other).await?;
+    assert_eq!(made(&world, "sent").await?, ["second", "manager"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_timer_has_no_requester_and_a_legacy_rule_has_missing_history() -> Result<()> {
+    let world = gated(&["things.set_note"]).await?;
+    let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    adjusts(machine, thing("automatic")).await?;
+    let viewer = world.as_("fourth").await?;
+    let inbox = call(&world, &viewer, "approvals.inbox", json!({})).await?;
+    assert_eq!(
+        inbox["rows"][0]["requestedBy"],
+        xlarge_platform::i18n::say(viewer.language(), "approvals.automatic", &[])
+    );
+    yes_as(&world, &viewer).await?;
+    assert_eq!(made(&world, "automatic").await?, ["fourth"]);
+    let author = world.as_("third").await?;
+    call(
+        &world,
+        &author,
+        "automation.put",
+        json!({"name":"Old","model":"card","when":"created",
+        "actions":[{"kind":"write","field":"note","value":"set"}]}),
+    )
+    .await?;
+    query(&world, "DEFINE FIELD OVERWRITE asked_before ON automation_rule TYPE option<array<string>>; UPDATE automation_rule SET asked_before = NONE, version += 1").await?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.card",
+        json!({}),
+    )
+    .await?;
+    let inbox = call(&world, &viewer, "approvals.inbox", json!({})).await?;
+    let label = inbox["rows"][0]["label"].as_str().expect("waiting");
+    assert!(
+        label.contains(&author.principal().email)
+            && label.contains(&xlarge_platform::i18n::say(
+                viewer.language(),
+                "approvals.unknown_origin",
+                &[]
+            )),
+        "{label}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_upgrade_skips_rows_when_all_pending_requests_have_origins() -> Result<()> {
+    let world = gated(&["things.create"]).await?;
+    let job = started(&world, "manager", &["one"], None).await?;
+    world.commit(&world.as_("second").await?, &job).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "FOR $n IN 3..10003 {
+        CREATE type::record('import_row', [$job, $n]) SET
+            job = type::record('import_job', $job), n = $n, state = 'waiting' RETURN NONE;
+    }",
+        )
+        .bind(("job", job))
+        .await?
+        .check()?;
+    query(
+        &world,
+        "UPDATE _schema_version:identity SET upgrade_done = NONE;
+        DEFINE FIELD OVERWRITE field ON import_row COMPUTED { THROW 'unexpected ancestry scan' }",
+    )
+    .await?;
+    for _ in 0..2 {
+        let start = std::time::Instant::now();
+        identity::migrate(&world.handle).await?;
+        eprintln!("identity migration with 10,001 rows: {:?}", start.elapsed());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sole_account_can_still_decide_for_a_machine() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state = 'disabled', version += 1 WHERE role != 'owner'",
+    )
+    .await?;
+    let script = owner.as_script("robot", vec![]);
+    adjusts(script, thing("solo")).await?;
+    yes_as(&world, &owner).await?;
+    assert_eq!(made(&world, "solo").await?, ["owner"]);
+    let err = adjusts(owner, thing("direct"))
+        .await
+        .expect_err("no independent person");
+    assert_eq!(err.code, "approvals.nobody_could_decide_this");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_published_during_delivery_keeps_the_first_person() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    let world = gated(&[]).await?;
+    let manager = world.as_("manager").await?;
+    let third = world.as_("third").await?;
+    event::publish(manager.handle(), "things.first", json!({})).await?;
+    let subscribers = [
+        SubscriberDef {
+            name: "things.forward",
+            event: "things.first",
+            summary: "Publish again",
+            handler: |ctx, _| {
+                Box::pin(async move {
+                    event::publish(ctx.handle(), "things.next", json!({}))
+                        .await
+                        .map(|_| ())
+                })
+            },
+        },
+        SubscriberDef {
+            name: "things.next_ask",
+            event: "things.next",
+            summary: "Ask on the second event",
+            handler: |ctx, _| {
+                Box::pin(async move { adjusts(ctx, thing("next")).await.map(|_| ()) })
+            },
+        },
+    ];
+    for pass in ["first", "next"] {
+        event::drain(&third, third.handle(), &subscribers, pass).await?;
+    }
+    let inbox = call(
+        &world,
+        &world.as_("second").await?,
+        "approvals.inbox",
+        json!({}),
+    )
+    .await?;
+    assert_eq!(inbox["rows"][0]["requestedBy"], manager.principal().email);
+    yes(&world, "second").await?;
+    assert_eq!(made(&world, "next").await?, ["second", "manager"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stopped_import_upgrade_resumes_after_the_last_complete_page() -> Result<()> {
+    let world = gated(&[]).await?;
+    let job = started(&world, "manager", &["one"], None).await?;
+    let request = adjusts(world.as_("second").await?, thing("last")).await?;
+    // The legacy row still points at the pending request. Interrupt the
+    // last page, after the first 256 rows have been committed.
+    world.handle.conn().query(
+        "DEFINE FIELD OVERWRITE asked_before ON approval_request TYPE option<array<record<app_user>>>;
+         UPDATE approval_request SET asked_before = NONE;
+         UPDATE import_job SET ancestry_after = NONE;
+         UPDATE _schema_version:identity SET upgrade_done = NONE;
+         DEFINE EVENT stop_recovery ON approval_request WHEN $after.recovered_askers != NONE
+             THEN { THROW 'interrupted' };
+         OPTION IMPORT;
+         FOR $n IN 3..260 {
+             CREATE type::record('import_row', [$job, $n]) SET
+                 job = type::record('import_job', $job), n = $n, state = 'unknown',
+                 code = 'imports.waits_approval',
+                 field = IF $n = 259 THEN $request ELSE 'old' END RETURN NONE;
+         }"
+    ).bind(("job",job)).bind(("request",request["request"].clone())).await?.check()?;
+    let _interruption = identity::migrate(&world.handle)
+        .await
+        .expect_err("interrupted");
+    assert_eq!(
+        read(&world, "SELECT VALUE ancestry_after FROM import_job").await?,
+        [json!(258)]
+    );
+    query(&world, "REMOVE EVENT stop_recovery ON approval_request").await?;
+    for _ in 0..2 {
+        identity::migrate(&world.handle).await?;
+    }
+    assert_eq!(
+        read(&world, "SELECT VALUE ancestry_after FROM import_job").await?,
+        [json!(-1)]
+    );
+    yes(&world, "third").await?;
+    assert_eq!(made(&world, "last").await?, ["third", "manager", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_author_can_decide_another_persons_trigger() -> Result<()> {
+    let world = gated(&["things.set_note"]).await?;
+    let author = world.as_("third").await?;
+    call(
+        &world,
+        &author,
+        "automation.put",
+        json!({"name":"New card","model":"card","when":"created",
+        "actions":[{"kind":"write","field":"note","value":"set"}]}),
+    )
+    .await?;
+    let manager = world.as_("manager").await?;
+    call(&world, &manager, "things.card", json!({})).await?;
+    assert_eq!(
+        approval::waiting_for(author.handle(), author.actor()).await?,
+        1
+    );
+    assert_eq!(
+        approval::waiting_for(manager.handle(), manager.actor()).await?,
+        1
+    );
+    yes_as(&world, &author).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_approver_can_decide_a_staff_trigger() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state = 'disabled', version += 1 WHERE role = 'manager';
+                  UPDATE app_user SET role = 'staff', version += 1 WHERE role = 'operator'",
+    )
+    .await?;
+    let staff = world.as_("operator").await?;
+    assert_eq!(staff.principal().role, Role::Staff);
+    let script = staff.as_configured_script("receipt", vec![], vec![owner.actor().into()]);
+    adjusts(script, thing("receipt")).await?;
+    let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
+    let names = inbox["rows"][0]["requestedBy"]
+        .as_str()
+        .expect("owner can decide");
+    assert!(names.contains(&owner.principal().email) && names.contains(&staff.principal().email));
+    yes_as(&world, &owner).await?;
+    assert_eq!(made(&world, "receipt").await?, ["owner", "operator"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_request_can_finish_when_only_the_original_asker_remains() -> Result<()> {
+    let world = gated(&["things.adjust"]).await?;
+    query(&world, "UPDATE app_user SET state = 'disabled', version += 1 WHERE email NOT IN ['owner@example.com','second@example.com']").await?;
+    let owner = world.as_("owner").await?;
+    call(&world, &owner, "things.adjust", thing("again")).await?;
+    assert_eq!(yes(&world, "second").await?["ran"], "waiting");
+    assert_eq!(yes_as(&world, &owner).await?["onlyDecider"], true);
+    assert_eq!(made(&world, "again").await?, ["owner", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bulk_request_excludes_the_script_runner() -> Result<()> {
+    let mut world = gated(&[]).await?;
+    world.registry.add([def("things.many", notes)])?;
+    world.registry.acting_on_many(crate::approvals::effects());
+    query(&world,"CREATE approval_policy SET subject = 'platform.bulk', from_amount = 2dec, steps = ['manager']").await?;
+    let manager = world.as_("manager").await?;
+    let owner = world.as_("owner").await?;
+    let script = manager.as_configured_script(
+        "batch",
+        vec!["things.many".into()],
+        vec![owner.actor().into()],
+    );
+    call(&world, &script, "things.many", json!({"ids":["one","two"]})).await?;
+    assert_eq!(
+        approval::waiting_for(manager.handle(), manager.actor()).await?,
+        1
+    );
+    yes_as(&world, &owner).await?;
+    assert_eq!(made(&world, "bulk").await?, ["owner", "manager"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepting_an_agent_proposal_starts_the_gated_request() -> Result<()> {
+    let world = gated(&["things.confirmed"]).await?;
+    let manager = world.as_("manager").await?;
+    let second = world.as_("second").await?;
+    let proposal = call(
+        &world,
+        &manager.as_an_agent(),
+        "things.confirmed",
+        thing("agent"),
+    )
+    .await?;
+    let result = call(
+        &world,
+        &second,
+        "agents.proposal_approve",
+        json!({"proposal":proposal["proposal"]}),
+    )
+    .await?;
+    assert_eq!(result["ran"], "waiting");
+    assert_eq!(
+        approval::waiting_for(second.handle(), second.actor()).await?,
+        0
+    );
+    assert_eq!(
+        yes_as(&world, &manager).await.unwrap_err().code,
+        "approvals.asker_cannot_decide"
+    );
+    yes(&world, "third").await?;
+    assert_eq!(made(&world, "agent").await?, ["third", "manager", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_author_stands_aside_on_own_and_unattended_runs() -> Result<()> {
+    for unattended in [false, true] {
+        let world = gated(&["things.set_note"]).await?;
+        let author = world.as_("third").await?;
+        call(
+            &world,
+            &author,
+            "automation.put",
+            json!({"name":"New card","model":"card","when":"created",
+        "actions":[{"kind":"write","field":"note","value":"set"}]}),
+        )
+        .await?;
+        let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+        let ctx = if unattended { &machine } else { &author };
+        call(&world, ctx, "things.card", json!({})).await?;
+        assert_eq!(
+            approval::waiting_for(author.handle(), author.actor()).await?,
+            1
+        );
+        yes(&world, "second").await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_decider_is_recorded_on_card_and_decision() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state = 'disabled', version += 1 WHERE role = 'manager'",
+    )
+    .await?;
+    adjusts(owner.as_script("robot", vec![]), thing("one")).await?;
+    let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
+    assert!(
+        inbox["rows"][0]["label"]
+            .as_str()
+            .expect("card text")
+            .contains("Only you")
+    );
+    assert_eq!(yes_as(&world, &owner).await?["onlyDecider"], true);
+    let entries = audit::all(&world.handle).await?;
+    let decision = entries
+        .iter()
+        .find(|e| e.action == "approvals.decide")
+        .expect("decision");
+    assert_eq!(
+        decision.after.as_ref().expect("decision history")["onlyDecider"],
+        true
+    );
+    assert_eq!(
+        read(&world, "SELECT only_decider FROM approval_step").await?[0]["only_decider"],
+        true
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_initiator_can_see_who_else_can_decide() -> Result<()> {
+    let world = gated(&[]).await?;
+    let manager = world.as_("manager").await?;
+    let reply = adjusts(manager.as_script("robot", vec![]), thing("away")).await?;
+    let card = call(
+        &world,
+        &manager,
+        "approvals.request",
+        json!({"id":reply["request"]}),
+    )
+    .await?;
+    let label = card["label"].as_str().expect("card label");
+    assert!(
+        label.contains("second@example.com") && !label.contains("operator@example.com"),
+        "{label}"
+    );
+    assert_eq!(
+        approval::waiting_for(manager.handle(), manager.actor()).await?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_legacy_machine_request_is_unknown_and_decidable() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(&world,"FOR $actor IN ['system','script:old'] {
+        LET $request = type::record('approval_request',$actor);
+        CREATE $request SET subject='things.adjustment', action='things.post', requested_by=type::record('app_user',$actor), input={code:'old'};
+        CREATE type::record('approval_step',$actor) SET request=$request, position=0, needs_role='manager'
+    };").await?;
+    query(
+        &world,
+        &format!(
+            "UPDATE type::record('{}', 'identity') SET version = 121, fingerprint = NONE",
+            schema::VERSION_TABLE
+        ),
+    )
+    .await?;
+    assert!(identity::migrate(&world.handle).await?);
+    assert!(!identity::migrate(&world.handle).await?);
+    let owner = world.as_("owner").await?;
+    let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
+    let rows = inbox["rows"].as_array().expect("inbox rows");
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["requestedBy"], "Original requester unknown");
+        call(
+            &world,
+            &owner,
+            "approvals.decide",
+            json!({"step":row["id"],"decision":"rejected"}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The recovery reads one job's rows from its cursor on, by the rows' own key:
+/// never the other jobs' rows, and never through an index an existing
+/// workspace would have to rebuild for it.
+#[tokio::test]
+async fn recovery_can_page_in_row_order_for_one_job_and_state() -> Result<()> {
+    let page = "FROM import_row:[$job, $after]>..[$job, '']";
+    assert!(include_str!("../src/identity/ancestry.rs").contains(page));
+    let index = "DEFINE INDEX OVERWRITE import_row_state ON import_row FIELDS job, state;";
+    for schema in [
+        include_str!("../schema/tenant.surql"),
+        include_str!("fixtures/tenant-schema-v115.surql"),
+    ] {
+        assert!(schema.contains(index));
+    }
+    let world = gated(&[]).await?;
+    query(
+        &world,
+        "OPTION IMPORT; FOR $job IN ['a', 'b', 'c'] { FOR $n IN 1..12 {
+             CREATE type::record('import_row', [$job, $n]) SET n = $n } }",
+    )
+    .await?;
+    let rows: Vec<i64> = world
+        .handle
+        .conn()
+        .query(format!("SELECT VALUE n {page} ORDER BY n LIMIT 256"))
+        .bind(("job", "b"))
+        .bind(("after", 2))
+        .await?
+        .take(0)?;
+    assert_eq!(rows, (3..12).collect::<Vec<i64>>());
+    let plan: Vec<Value> = world
+        .handle
+        .conn()
+        .query(format!("SELECT n {page} ORDER BY n LIMIT 256 EXPLAIN"))
+        .bind(("job", "b"))
+        .bind(("after", 2))
+        .await?
+        .take(0)?;
+    let plan = serde_json::json!(plan).to_string();
+    assert!(plan.contains("RecordIdScan"), "{plan}");
+    assert!(plan.contains("import_row:['b', 2]>..['b', '']"), "{plan}");
+    Ok(())
+}
+
+#[test]
+fn refusal_covers_an_indirect_trigger_too() {
+    let say = |lang, key| xlarge_platform::i18n::say(lang, key, &[]);
+    assert!(!say("en", "approvals.asker_cannot_decide").contains("You asked"));
+    assert!(say("tr", "approvals.automatic").contains("talep"));
+}
+
+#[tokio::test]
+async fn visitors_are_named_without_their_pass_or_subject() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    let (portal, _) = identity::open_portal_session(&world.handle, "customer:private").await?;
+    let guest = identity::open_guest_pass(
+        &world.handle,
+        "table_session:private",
+        chrono::Duration::hours(1),
+    )
+    .await?;
+    for (token, name) in [
+        (Some(portal), "Customer"),
+        (Some(guest.token), "Guest"),
+        (None, "A visitor of the website"),
+    ] {
+        let visitor = match token {
+            Some(token) => Ctx::open(&world.db, &Store::in_memory(), "acme", &token).await?,
+            None => Ctx::stranger(&world.db, &Store::in_memory(), "acme").await?,
+        };
+        event::publish(visitor.handle(), "things.sent", json!({})).await?;
+        let subscribers = [SubscriberDef {
+            name: "things.visitor",
+            event: "things.sent",
+            summary: "Ask after delivery",
+            handler: |ctx, _| {
+                Box::pin(async move { adjusts(ctx, thing("visit")).await.map(|_| ()) })
+            },
+        }];
+        let pass = event::drain(&owner, owner.handle(), &subscribers, "later").await?;
+        assert_eq!(pass.delivered, 1);
+        let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
+        let row = &inbox["rows"][0];
+        assert_eq!(row["requestedBy"], name);
+        assert!(!row.to_string().contains("private"));
+        call(
+            &world,
+            &owner,
+            "approvals.decide",
+            json!({"step":row["id"],"decision":"rejected"}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The first name at each step presses yes. Every other name in that
+/// list must have the same choice, and nobody else may have it.
+#[tokio::test]
+async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    #[derive(Clone, Copy)]
+    enum Source {
+        Receipt,
+        Direct,
+        Rule(&'static str),
+    }
+    struct Case {
+        people: &'static [&'static str],
+        starter: &'static str,
+        source: Source,
+        lender: Option<&'static str>,
+        limited: bool,
+        unavailable: Option<&'static str>,
+        roles: &'static [&'static str],
+        choices: &'static [&'static [&'static str]],
+    }
+    let receipt = Case {
+        people: &["manager", "owner"],
+        starter: "manager",
+        source: Source::Receipt,
+        lender: None,
+        limited: false,
+        unavailable: None,
+        roles: &["manager", "owner"],
+        choices: &[&["manager"], &["owner"]],
+    };
+    for case in [
+        Case {
+            people: &["owner"],
+            starter: "owner",
+            roles: &["manager"],
+            choices: &[&["owner"]],
+            ..receipt
+        },
+        // Leaders cannot be narrowed. An operator may be limited to Stock.
+        Case {
+            people: &["operator", "owner"],
+            starter: "owner",
+            roles: &["operator"],
+            choices: &[&["owner"]],
+            limited: true,
+            ..receipt
+        },
+        Case {
+            starter: "owner",
+            roles: &["manager"],
+            choices: &[&["owner"]],
+            unavailable: Some("state='invited', password_hash=NONE"),
+            ..receipt
+        },
+        Case {
+            starter: "owner",
+            roles: &["manager"],
+            choices: &[&["owner"]],
+            unavailable: Some("locked_until=d'2099-01-01T00:00:00Z'"),
+            ..receipt
+        },
+        Case {
+            people: &["operator", "owner"],
+            starter: "operator",
+            roles: &["manager"],
+            lender: Some("owner"),
+            choices: &[&["owner"]],
+            ..receipt
+        },
+        Case {
+            people: &["owner", "manager", "second"],
+            starter: "owner",
+            roles: &["manager"],
+            source: Source::Direct,
+            choices: &[&["manager", "second"], &["second"]],
+            ..receipt
+        },
+        Case {
+            people: &["owner", "manager"],
+            starter: "owner",
+            roles: &["manager"],
+            source: Source::Direct,
+            choices: &[&["manager"], &["owner"]],
+            ..receipt
+        },
+        Case {
+            people: &["manager", "third", "owner", "second"],
+            starter: "manager",
+            roles: &["manager"],
+            source: Source::Rule("third"),
+            choices: &[&["third", "owner", "second"]],
+            ..receipt
+        },
+        receipt,
+    ] {
+        let clock = Clock::fixed("2026-09-19T10:00:00Z").expect("fixed clock");
+        let gates: &[&str] = match case.source {
+            Source::Direct => &["things.adjust"],
+            Source::Rule(_) => &["things.set_note"],
+            Source::Receipt => &[],
+        };
+        let world = gated_on(Db::in_memory().await?.with_clock(clock), gates).await?;
+        let emails: Vec<_> = case
+            .people
+            .iter()
+            .map(|name| format!("{name}@example.com"))
+            .collect();
+        query(
+            &world,
+            &format!(
+                "UPDATE app_user SET state='disabled', version += 1 WHERE email NOT IN {};
+            UPDATE approval_policy SET version += 1, steps={} WHERE subject='things.adjustment'",
+                json!(emails),
+                json!(case.roles)
+            ),
+        )
+        .await?;
+        if case.limited {
+            query(
+                &world,
+                "UPDATE app_user SET modules=['stock'], version += 1 WHERE role='operator'",
+            )
+            .await?;
+        }
+        if let Some(change) = case.unavailable {
+            query(
+                &world,
+                &format!(
+                    "UPDATE app_user SET {change}, version += 1 WHERE email='manager@example.com'"
+                ),
+            )
+            .await?;
+            let user = identity::get_user(&world.handle, "manager@example.com").await?;
+            assert_eq!(approval::waiting_for(&world.handle, &user.id).await?, 0);
+        }
+        let mut people = Vec::new();
+        for name in case.people {
+            if *name == "manager" && case.unavailable.is_some() {
+                continue;
+            }
+            people.push((*name, world.as_(name).await?));
+        }
+        let person = |name: &str| {
+            &people
+                .iter()
+                .find(|(who, _)| *who == name)
+                .expect("participant")
+                .1
+        };
+        let starter = person(case.starter);
+        if let Some(lender) = case.lender {
+            world
+                .handle
+                .conn()
+                .query(
+                    "CREATE approval_delegation SET
+                lender=type::record('app_user',$from), delegate=type::record('app_user',$to),
+                starts_on='2026-01-01', ends_on='2099-01-01', starts_at=d'2026-01-01T00:00:00Z',
+                ends_at=d'2099-01-02T00:00:00Z', reason='Leave'",
+                )
+                .bind(("from", person(lender).actor().to_string()))
+                .bind(("to", starter.actor().to_string()))
+                .await?
+                .check()?;
+        }
+        match case.source {
+            Source::Direct => {
+                call(&world, starter, "things.adjust", thing("receipt")).await?;
+            }
+            Source::Rule(author) => {
+                call(
+                    &world,
+                    person(author),
+                    "automation.put",
+                    json!({"name":"New card","model":"card","when":"created",
+                    "actions":[{"kind":"write","field":"note","value":"set"}]}),
+                )
+                .await?;
+                call(&world, starter, "things.card", json!({})).await?;
+            }
+            Source::Receipt => {
+                event::publish(starter.handle(), "things.sent", json!({})).await?;
+                let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+                let subscribers = [SubscriberDef {
+                    name: "things.ask",
+                    event: "things.sent",
+                    summary: "Ask after delivery",
+                    handler: |ctx, _| {
+                        Box::pin(async move { adjusts(ctx, thing("receipt")).await.map(|_| ()) })
+                    },
+                }];
+                assert_eq!(
+                    event::drain(&machine, machine.handle(), &subscribers, "later")
+                        .await?
+                        .delivered,
+                    1
+                );
+            }
+        }
+        for choices in case.choices {
+            if case.unavailable.is_some() {
+                let user = identity::get_user(&world.handle, "manager@example.com").await?;
+                assert_eq!(approval::waiting_for(&world.handle, &user.id).await?, 0);
+            }
+            let mut allowed = Vec::new();
+            for (name, ctx) in &people {
+                let inbox = call(&world, ctx, "approvals.inbox", json!({})).await?;
+                assert_eq!(
+                    approval::waiting_for(ctx.handle(), ctx.actor()).await?,
+                    inbox["rows"].as_array().expect("inbox rows").len()
+                );
+                if inbox["rows"][0]["canApprove"] == true {
+                    allowed.push(*name);
+                }
+            }
+            assert_eq!(allowed, *choices, "started by {}", case.starter);
+            let who = person(choices[0]);
+            let inbox = call(&world, who, "approvals.inbox", json!({})).await?;
+            let row = &inbox["rows"][0];
+            let card = call(&world, who, "approvals.request", json!({"id": row["id"]})).await?;
+            refusal_button(&card, "approvals.decision.rejected");
+            if let Some(lender) = case.lender {
+                let refused = call(
+                    &world,
+                    starter,
+                    "approvals.decide",
+                    json!({"step":row["id"],"decision":"approved"}),
+                )
+                .await
+                .expect_err("the starter cannot borrow a yes");
+                assert_eq!(refused.code, "approvals.asker_cannot_decide");
+                let raw = world.handle.conn().query("UPDATE type::record('approval_step',$step)
+                    SET decided_by=type::record('app_user',$actor), on_behalf_of=type::record('app_user',$lender),
+                        decision='approved', only_decider=true")
+                    .bind(("step",row["id"].as_str().expect("step id").to_owned()))
+                    .bind(("actor",starter.actor().to_string()))
+                    .bind(("lender",person(lender).actor().to_string())).await?.check()
+                    .expect_err("the event must ignore the signature being checked");
+                assert_eq!(AppError::from(raw).code, "approvals.asker_cannot_decide");
+            }
+            let exception = choices[0] == case.starter;
+            assert_eq!(
+                row["label"]
+                    .as_str()
+                    .expect("step label")
+                    .contains("Only you"),
+                exception
+            );
+            assert_eq!(yes_as(&world, who).await?["onlyDecider"], exception);
+        }
+        assert!(
+            read(
+                &world,
+                "SELECT id FROM approval_request WHERE state != 'approved'"
+            )
+            .await?
+            .is_empty()
+        );
+        if !matches!(case.source, Source::Rule(_)) {
+            assert_eq!(
+                made(&world, "receipt").await?[0],
+                case.choices.last().expect("last step")[0]
+            );
+        } else {
+            assert_eq!(
+                read(&world, "SELECT note FROM card").await?[0]["note"],
+                "set"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lone_owner_cannot_fill_two_steps() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version += 1 WHERE role != 'owner';
+        UPDATE approval_policy SET version += 1, steps=['manager','owner']",
+    )
+    .await?;
+    let owner = world.as_("owner").await?;
+    let error = adjusts(owner.as_script("receipt", vec![]), thing("receipt"))
+        .await
+        .expect_err("needs two people");
+    assert_eq!(error.code, "approvals.nobody_could_decide_this");
+    assert!(
+        read(&world, "SELECT id FROM approval_request")
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn departure_cannot_trap_a_waiting_request() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(&world, "UPDATE app_user SET state='disabled', version+=1 WHERE role='manager' AND email!='manager@example.com';
+        UPDATE approval_policy SET steps=['manager','owner'], version+=1").await?;
+    let operator = world.as_("operator").await?;
+    let owner = world.as_("owner").await?;
+    adjusts(operator, thing("left")).await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version+=1 WHERE role='manager'",
+    )
+    .await?;
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        1
+    );
+    let page = call(&world, &owner, "approvals.inbox", json!({})).await?;
+    let row = &page["rows"][0];
+    let label = row["label"].as_str().expect("step label");
+    assert!(
+        label.contains("Manager") && label.contains("assign"),
+        "{label}"
+    );
+    let decide = |decision| json!({"step":row["id"],"decision":decision});
+    assert_eq!(
+        call(&world, &owner, "approvals.decide", decide("approved"))
+            .await
+            .unwrap_err()
+            .code,
+        "approvals.not_senior_enough"
+    );
+    call(&world, &owner, "approvals.decide", decide("rejected")).await?;
+    assert_eq!(
+        read(&world, "SELECT state FROM approval_request").await?[0]["state"],
+        "rejected"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn trigger_can_refuse_without_the_required_role() -> Result<()> {
+    let world = gated(&[]).await?;
+    let operator = world.as_("operator").await?;
+    adjusts(operator.as_script("receipt", vec![]), thing("stop")).await?;
+    let page = call(&world, &operator, "approvals.inbox", json!({})).await?;
+    let step = page["rows"][0]["id"].as_str().expect("may refuse");
+    call(
+        &world,
+        &operator,
+        "approvals.decide",
+        json!({"step":step,"decision":"rejected"}),
+    )
+    .await?;
+    assert_eq!(
+        approval::waiting_for(operator.handle(), operator.actor()).await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_asker_can_withdraw_from_the_request_card() -> Result<()> {
+    let world = gated(&[]).await?;
+    let operator = world.as_("operator").await?;
+    let asked = adjusts(operator.clone(), thing("withdraw")).await?;
+    let card = call(
+        &world,
+        &operator,
+        "approvals.request",
+        json!({"id":asked["request"]}),
+    )
+    .await?;
+    let result = call(
+        &world,
+        &operator,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"rejected","reason":"Wrong quantity"}),
+    )
+    .await?;
+    assert_eq!(result["outcome"], "rejected");
+    let entries = audit::all(&world.handle).await?;
+    assert_eq!(
+        entries
+            .last()
+            .expect("decision entry")
+            .input
+            .as_ref()
+            .expect("decision input")["reason"],
+        "Wrong quantity"
+    );
+    assert_eq!(
+        approval::pending_asked_by(operator.handle(), operator.actor()).await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_can_finish_a_second_approval_in_a_company_of_two() -> Result<()> {
+    let world = gated(&["things.adjust"]).await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled',version+=1 WHERE role='manager'",
+    )
+    .await?;
+    let operator = world.as_("operator").await?;
+    approval::ask_in(
+        &operator,
+        Asking {
+            subject: "action:things.adjust",
+            action: "things.adjust",
+            transition: None,
+            about: None,
+            amount: None,
+            input: thing("twice"),
+        },
+        None,
+    )
+    .await?;
+    assert_eq!(yes(&world, "owner").await?["ran"], "waiting");
+    assert_eq!(yes(&world, "owner").await?["onlyDecider"], true);
+    assert_eq!(made(&world, "twice").await?, ["owner", "operator"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_starter_cannot_sign_an_import_row() -> Result<()> {
+    let world = gated(&["imports.start", "things.create"]).await?;
+    let job = started(&world, "manager", &["one"], Some("second")).await?;
+    world.commit(&world.as_("second").await?, &job).await?;
+    assert_eq!(
+        yes(&world, "manager").await.unwrap_err().code,
+        "approvals.asker_cannot_decide"
+    );
+    yes(&world, "third").await?;
+    assert_eq!(made(&world, "one").await?, ["third", "manager", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn platform_work_is_open_even_when_limited_to_stock() -> Result<()> {
+    let world = gated(&["imports.start"]).await?;
+    query(&world,"UPDATE app_user SET modules=['stock'],version+=1 WHERE role='operator';
+        UPDATE approval_policy SET steps=['operator'],version+=1 WHERE subject='action:imports.start'").await?;
+    let installed: Vec<String> = world
+        .handle
+        .conn()
+        .query("RETURN fn::platform_apps()")
+        .await?
+        .take(0)?;
+    assert_eq!(installed, xlarge_platform::entitlement::PLATFORM);
+    let manager = world.as_("manager").await?;
+    let file = world
+        .upload(&manager, "things.csv", "code,name\none,One\n")
+        .await?;
+    call(
+        &world,
+        &manager,
+        "imports.start",
+        json!({"file":file,"action":"things.create"}),
+    )
+    .await?;
+    let operator = world.as_("operator").await?;
+    assert!(operator.may_use("imports.start"));
+    let answer = yes_as(&world, &operator).await?;
+    assert_eq!(answer["outcome"], "approved");
+    // The import itself still checks access to its target, outside Stock.
+    assert_eq!(answer["ran"], "entitlement.not_for_this_person");
+    assert!(read(&world, "SELECT id FROM import_job").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn measure_waiting() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    query(&world,"LET $n = count(SELECT id FROM app_user);
+    FOR $i IN $n..1000 { CREATE app_user SET email='person'+<string>$i+'@example.com', name='Test', state='active', role='manager' };
+    LET $asker = (SELECT VALUE id FROM app_user WHERE role='operator')[0];
+    FOR $i IN 0..1000 {
+        LET $r = type::record('approval_request',<string>$i);
+        CREATE $r SET subject='things.adjustment', action='things.post', input={}, requested_by=$asker;
+        CREATE approval_step SET request=$r, position=0, needs_role='manager';
+    }").await?;
+    let now = std::time::Instant::now();
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        1000
+    );
+    eprintln!("count {:?}", now.elapsed());
+    let now = std::time::Instant::now();
+    let page = approval::inbox_page(
+        owner.handle(),
+        owner.actor(),
+        &xlarge_platform::page::Page {
+            limit: Some(20),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert_eq!(page.rows.len(), 20);
+    eprintln!("page {:?}", now.elapsed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_people_read_per_inbox_or_count() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    let operator = world.as_("operator").await?;
+    for code in ["a", "b", "c"] {
+        adjusts(operator.clone(), thing(code)).await?;
+    }
+    // Instrument the actual function at the people SELECT, after preflight.
+    let select = "LET $people = (SELECT id, fn::role_rank(role)";
+    let (before, after) = identity::SCHEMA.split_once(select).expect("schema query");
+    let start = before.rfind("DEFINE FUNCTION").expect("function start");
+    let end = after.find("\n};").expect("function end");
+    query(
+        &world,
+        &format!(
+            "DEFINE TABLE roster_read SCHEMALESS; {} CREATE roster_read; {select}{}",
+            &before[start..],
+            &after[..end + 3]
+        ),
+    )
+    .await?;
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        3
+    );
+    assert_eq!(read(&world, "SELECT id FROM roster_read").await?.len(), 1);
+    let rows = approval::inbox_page(
+        owner.handle(),
+        owner.actor(),
+        &xlarge_platform::page::Page::default(),
+    )
+    .await?;
+    assert_eq!(rows.rows.len(), 3);
+    assert_eq!(read(&world, "SELECT id FROM roster_read").await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn departure_before_or_after_the_first_yes_leaves_a_way_to_say_no() -> Result<()> {
+    for signed in [false, true] {
+        let world = gated(&[]).await?;
+        query(&world, "UPDATE app_user SET state='disabled', version+=1 WHERE email NOT IN ['owner@example.com','manager@example.com'];
+            UPDATE approval_policy SET steps=['operator','manager'], version+=1").await?;
+        let owner = world.as_("owner").await?;
+        let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+        let asked = adjusts(machine, thing("timer")).await?;
+        if signed {
+            assert_eq!(yes_as(&world, &owner).await?["outcome"], "waiting");
+        }
+        query(
+            &world,
+            "UPDATE app_user SET state='disabled', version+=1 WHERE role='manager'",
+        )
+        .await?;
+        assert_eq!(
+            approval::waiting_for(owner.handle(), owner.actor()).await?,
+            1,
+            "signed={signed}"
+        );
+        let card = call(
+            &world,
+            &owner,
+            "approvals.request",
+            json!({"id":asked["request"]}),
+        )
+        .await?;
+        assert_eq!(card["canApprove"], false);
+        refusal_button(&card, "approvals.decision.rejected");
+        let result = call(
+            &world,
+            &owner,
+            "approvals.decide",
+            json!({"step":card["id"],"decision":"rejected"}),
+        )
+        .await?;
+        assert_eq!(result["outcome"], "rejected");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn staff_can_stop_their_own_requests() -> Result<()> {
+    can_stop_own_requests("role='staff'").await
+}
+
+#[tokio::test]
+async fn app_limits_do_not_prevent_stopping_own_requests() -> Result<()> {
+    can_stop_own_requests("modules=['stock']").await
+}
+
+async fn can_stop_own_requests(change: &str) -> Result<()> {
+    let world = gated(&[]).await?;
+    query(
+        &world,
+        &format!("UPDATE app_user SET {change}, version+=1 WHERE role='operator'"),
+    )
+    .await?;
+    let operator = world.as_("operator").await?;
+    for (ctx, label) in [
+        (operator.clone(), "approvals.action.withdraw"),
+        (
+            operator.as_script("receipt", vec![]),
+            "approvals.decision.rejected",
+        ),
+    ] {
+        let asked = adjusts(ctx, thing("stop")).await?;
+        let card = call(
+            &world,
+            &operator,
+            "approvals.request",
+            json!({"id":asked["request"]}),
+        )
+        .await?;
+        assert_eq!(card["canApprove"], false);
+        refusal_button(&card, label);
+        let result = call(
+            &world,
+            &operator,
+            "approvals.decide",
+            json!({"step":card["id"],"decision":"rejected"}),
+        )
+        .await?;
+        assert_eq!(result["outcome"], "rejected");
+    }
+    Ok(())
+}
+
+fn refusal_button(card: &Value, label: &str) {
+    let screen: toml::Value = toml::from_str(include_str!("../surfaces/approvals-request.toml"))
+        .expect("request surface");
+    let components = screen["components"].as_array().expect("components");
+    let forms: Vec<_> = components
+        .iter()
+        .filter(|form| {
+            form["type"].as_str() == Some("Form")
+                && form["submit"].as_str() == Some("approvals.decide")
+                && card[form["when"]
+                    .as_str()
+                    .expect("visibility condition")
+                    .strip_prefix("/request/")
+                    .expect("request path")]
+                    == true
+        })
+        .collect();
+    assert_eq!(forms.len(), 1, "{card}");
+    let form = forms[0];
+    assert_eq!(form["submit_label"].as_str(), Some(label));
+    assert_eq!(form["context"]["step"].as_str(), Some("/request/id"));
+    assert_eq!(form["context"]["decision"].as_str(), Some("rejected"));
+    assert!(
+        components
+            .iter()
+            .any(|field| field.get("parent") == form.get("id")
+                && field["field"].as_str() == Some("reason"))
+    );
+}
+
+#[tokio::test]
+async fn the_request_card_offers_a_confirmed_no() -> Result<()> {
+    let world = gated(&[]).await?;
+    let operator = world.as_("operator").await?;
+    let asked = adjusts(operator.clone(), thing("withdraw")).await?;
+    for (person, label) in [
+        ("operator", "approvals.action.withdraw"),
+        ("manager", "approvals.decision.rejected"),
+    ] {
+        let who = world.as_(person).await?;
+        let card = call(
+            &world,
+            &who,
+            "approvals.request",
+            json!({"id":asked["request"]}),
+        )
+        .await?;
+        refusal_button(&card, label);
+    }
+    assert!(world.registry.get("approvals.decide")?.confirm);
+    let screen: toml::Value = toml::from_str(include_str!("../surfaces/approvals-decide.toml"))
+        .expect("decision surface");
+    let decision = screen["components"]
+        .as_array()
+        .expect("components")
+        .iter()
+        .find(|field| field["id"].as_str() == Some("decision"))
+        .expect("decision field");
+    assert_ne!(
+        decision.get("default").and_then(toml::Value::as_str),
+        Some("approved")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_own_proposal_stays_direct_after_the_other_person_leaves() -> Result<()> {
+    let world = gated(&["things.confirmed"]).await?;
+    let owner = world.as_("owner").await?;
+    let proposal = call(
+        &world,
+        &owner.as_an_agent(),
+        "things.confirmed",
+        thing("alone"),
+    )
+    .await?;
+    let result = call(
+        &world,
+        &owner,
+        "agents.proposal_approve",
+        json!({"proposal":proposal["proposal"]}),
+    )
+    .await?;
+    assert_eq!(result["ran"], "waiting");
+    let request = read(&world, "SELECT VALUE record::id(id) FROM approval_request").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version+=1 WHERE role!='owner'",
+    )
+    .await?;
+    let card = call(
+        &world,
+        &owner,
+        "approvals.request",
+        json!({"id":request[0]}),
+    )
+    .await?;
+    refusal_button(&card, "approvals.action.withdraw");
+    let decide = |decision| json!({"step": card["id"], "decision":decision});
+    assert_eq!(
+        call(&world, &owner, "approvals.decide", decide("approved"))
+            .await
+            .unwrap_err()
+            .code,
+        "approvals.asker_cannot_decide"
+    );
+    assert_eq!(card["canApprove"], false);
+    assert_eq!(
+        call(&world, &owner, "approvals.decide", decide("rejected")).await?["outcome"],
+        "rejected"
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn accepting_ones_own_agent_is_a_direct_request() -> Result<()> {
+    let world = gated(&["things.confirmed"]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version+=1 WHERE role!='owner'",
+    )
+    .await?;
+    let proposal = call(
+        &world,
+        &owner.as_an_agent(),
+        "things.confirmed",
+        thing("alone"),
+    )
+    .await?;
+    let result = call(
+        &world,
+        &owner,
+        "agents.proposal_approve",
+        json!({"proposal":proposal["proposal"]}),
+    )
+    .await?;
+    assert_eq!(result["ran"], "approvals.nobody_could_decide_this");
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn loading_ones_own_import_is_a_direct_request() -> Result<()> {
+    let world = gated(&["things.create"]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version+=1 WHERE role!='owner'",
+    )
+    .await?;
+    let job = started(&world, "owner", &["alone"], None).await?;
+    let result = world.commit(&owner, &job).await?;
+    assert_eq!(result["failed"], 1, "{result}");
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn my_requests_include_triggers_and_recent_outcomes() -> Result<()> {
+    let world = gated(&[]).await?;
+    let who = world.as_("operator").await?;
+    let other = world.as_("manager").await?;
+    let direct = adjusts(who.clone(), thing("mine")).await?;
+    let automatic = adjusts(who.as_script("receipt", vec![]), thing("auto")).await?;
+    let mine = async || call(&world, &who, "approvals.mine", json!({})).await;
+    let first = mine().await?;
+    assert_eq!(first["rows"].as_array().expect("requests").len(), 2);
+    assert_eq!(first["rows"][0]["request"], automatic["request"]);
+    assert_eq!(first["rows"][0]["needsRole"], "manager");
+    assert_eq!(
+        call(&world, &other, "approvals.mine", json!({})).await?["rows"],
+        json!([])
+    );
+    let card = call(
+        &world,
+        &who,
+        "approvals.request",
+        json!({"id":first["rows"][0]["id"]}),
+    )
+    .await?;
+    assert_eq!(card["canWithdraw"], true);
+    call(
+        &world,
+        &who,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"rejected"}),
+    )
+    .await?;
+    let page = mine().await?;
+    assert_eq!(page["rows"][0]["request"], direct["request"]);
+    assert_eq!(page["rows"][1]["state"], "withdrawn");
+    let one = call(&world, &who, "approvals.mine", json!({"limit":1})).await?;
+    assert_eq!(one["rows"][0], page["rows"][0]);
+    let next = call(
+        &world,
+        &who,
+        "approvals.mine",
+        json!({"limit":1,"cursor":one["nextCursor"]}),
+    )
+    .await?;
+    assert_eq!(next["rows"][0], page["rows"][1]);
+    assert!(next["nextCursor"].is_null());
+    let closed = call(
+        &world,
+        &who,
+        "approvals.request",
+        json!({"id":automatic["request"]}),
+    )
+    .await?;
+    assert_eq!(closed["canWithdraw"], false);
+    assert!(
+        call(
+            &world,
+            &other,
+            "approvals.request",
+            json!({"id":automatic["request"]})
+        )
+        .await
+        .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn refusal_reaches_the_asker_with_its_reason() -> Result<()> {
+    let world = gated(&[]).await?;
+    let who = world.as_("operator").await?;
+    let other = world.as_("manager").await?;
+    let asked = adjusts(who.clone(), thing("refuse")).await?;
+    let card = call(
+        &world,
+        &who,
+        "approvals.request",
+        json!({"id":asked["request"]}),
+    )
+    .await?;
+    call(
+        &world,
+        &other,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"rejected","reason":"Wrong quantity"}),
+    )
+    .await?;
+    let reasons = read(
+        &world,
+        "SELECT VALUE reason FROM approval_step WHERE decision='rejected'",
+    )
+    .await?;
+    assert_eq!(reasons, vec![json!("Wrong quantity")]);
+    let notes = read(&world,"SELECT user, params.reason AS reason FROM notification WHERE code='approvals.notice.refused'").await?;
+    assert_eq!(
+        notes,
+        vec![json!({"user": who.actor(), "reason":"Wrong quantity"})]
+    );
+    for row in [
+        call(
+            &world,
+            &who,
+            "approvals.request",
+            json!({"id":asked["request"]}),
+        )
+        .await?,
+        call(&world, &who, "approvals.mine", json!({})).await?["rows"][0].clone(),
+    ] {
+        assert_eq!(row["reason"], "Wrong quantity");
+        assert_eq!(row["state"], "rejected");
+    }
+    query(&world, "CREATE company:south SET name = 'South'").await?;
+    identity::add_company_member(&world.handle, "south", who.actor()).await?;
+    let moved = world.as_("operator").await?;
+    assert_eq!(moved.companies(), ["south"]);
+    assert_eq!(
+        call(&world, &moved, "approvals.mine", json!({})).await?["rows"],
+        json!([])
+    );
+    assert!(
+        call(
+            &world,
+            &moved,
+            "approvals.request",
+            json!({"id":asked["request"]})
+        )
+        .await
+        .is_err()
+    );
+    let bell =
+        xlarge_platform::notify::unread(moved.handle(), moved.actor(), Role::Operator).await?;
+    assert!(
+        !bell
+            .iter()
+            .any(|note| note.code == "approvals.notice.refused")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdrawal_survives_a_first_signature() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(&world,"UPDATE approval_policy SET version += 1, steps=['manager','owner'] WHERE subject='things.adjustment'").await?;
+    let who = world.as_("operator").await?;
+    let other = world.as_("manager").await?;
+    let asked = adjusts(who.clone(), thing("older")).await?;
+    let card = call(
+        &world,
+        &who,
+        "approvals.request",
+        json!({"id":asked["request"]}),
+    )
+    .await?;
+    call(
+        &world,
+        &other,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"approved"}),
+    )
+    .await?;
+    call(
+        &world,
+        &who,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"rejected"}),
+    )
+    .await?;
+    assert_eq!(
+        read(
+            &world,
+            "SELECT VALUE decision FROM approval_step ORDER BY position"
+        )
+        .await?,
+        vec![json!("approved"), json!("rejected")]
+    );
+    let owner = world.as_("owner").await?;
+    let mut received = read(
+        &world,
+        "SELECT VALUE user FROM notification WHERE code='approvals.notice.withdrawn'",
+    )
+    .await?;
+    received.sort_by_key(Value::to_string);
+    let mut expected = vec![json!(other.actor()), json!(owner.actor())];
+    expected.sort_by_key(Value::to_string);
+    assert_eq!(received, expected);
     Ok(())
 }

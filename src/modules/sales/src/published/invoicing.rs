@@ -184,27 +184,72 @@ pub async fn order_prepay(handle: &Handle, id: &str) -> Result<OrderPrepay> {
 
 /// Of these orders, the ones that are drafts still waiting for their prepayment.
 pub async fn prepayments_due(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
-        .conn()
-        .query(
+        .company_read().conn()
+        .query(format!(
             "SELECT VALUE record::id(id) FROM array::map($ids, |$id| type::record('sales_order', $id))
-             WHERE state = 'draft' AND prepayment_state = 'due'",
-        )
+             WHERE state = 'draft' AND prepayment_state = 'due' AND {READ_IN}",
+        )).bind(("xl_open",open)).bind(("xl_companies",companies))
         .bind(("ids", ids))
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
 }
 
+/// Review uses the header even when a draft has no lines to price.
+#[derive(Deserialize, SurrealValue)]
+pub struct AdvanceReview {
+    pub company: String,
+    pub currency: String,
+    pub id: String,
+    pub code: String,
+    pub cancelled: bool,
+    pub confirmed: bool,
+}
+
+/// The state index finds open and cancelled orders. Only a payment that
+/// needs an answer or a second currency can reopen review on a paid order.
+pub async fn advances_for_review(
+    handle: &Handle,
+    ids: Vec<String>,
+    exceptions: Vec<String>,
+) -> Result<Vec<AdvanceReview>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (open, companies) = company::bound(handle);
+    let mut reply = handle.company_read().conn()
+        .query(format!(
+            "SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company,
+                    state='cancelled' AS cancelled, false AS confirmed
+             FROM sales_order WHERE (state='cancelled' OR (state='draft' AND prepayment_state IN ['due','paid']))
+                 AND record::id(id) IN $ids AND {READ_IN};
+             SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company,
+                    false AS cancelled, true AS confirmed
+             FROM array::map($exceptions, |$id| type::record('sales_order',$id))
+             WHERE state='confirmed' AND prepayment_state='paid' AND {READ_IN}"
+        ))
+        .bind(("ids", ids))
+        .bind(("exceptions", exceptions))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?.check()?;
+    let mut orders: Vec<AdvanceReview> = reply.take(0)?;
+    orders.extend(reply.take::<Vec<AdvanceReview>>(1)?);
+    Ok(orders)
+}
+
 /// Confirmation permanently records receipt of the prepayment, even if
 /// the order was later cancelled. An unconfirmed draft cannot clear a mark.
 pub async fn prepayments_received(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
-        .conn()
-        .query(
+        .company_read().conn()
+        .query(format!(
             "SELECT VALUE record::id(id) FROM array::map($ids, |$id| type::record('sales_order', $id))
-             WHERE state != 'draft' AND prepayment_state = 'paid'",
-        )
+             WHERE state != 'draft' AND prepayment_state = 'paid' AND {READ_IN}",
+        )).bind(("xl_open",open)).bind(("xl_companies",companies))
         .bind(("ids", ids))
         .await
         .map_err(AppError::from)?;

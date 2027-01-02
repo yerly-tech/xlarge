@@ -26,6 +26,7 @@ static EFFECTS: [approval::EffectDef; 1] = [approval::EffectDef {
     subject: "stock.adjustment",
     summary: "Post the adjustment that was approved",
     body: "CREATE posted SET what = $input.move, by = $decider;",
+    stopped: "",
 }];
 
 async fn ready() -> Result<(Db, Handle)> {
@@ -60,7 +61,7 @@ async fn ready() -> Result<(Db, Handle)> {
                 email: email.into(),
                 name: email.into(),
                 role,
-                password: None,
+                password: (role == Role::Owner).then(|| "a long enough password".into()),
             },
         )
         .await?;

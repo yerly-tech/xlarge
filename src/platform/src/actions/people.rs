@@ -109,6 +109,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
                 "};
             "
             ),
+            stopped: "",
         },
         crate::approval::EffectDef {
             action: "identity.disable",
@@ -128,6 +129,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
                 "};
             "
             ),
+            stopped: "",
         },
         crate::approval::EffectDef {
             action: "identity.set_modules",
@@ -137,6 +139,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
                 UPDATE type::record('app_user', $about)
                     SET modules = $input.modules ?? NONE, version += 1;
             ",
+            stopped: "",
         },
     ]
 }

@@ -120,6 +120,7 @@ pub fn definitions() -> Vec<EffectDef> {
                     <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost
                 FROM stock_move_cost WHERE move = $line;
         ",
+            stopped: "",
         },
         EffectDef {
             action: "stock.issue",
@@ -164,6 +165,7 @@ pub fn definitions() -> Vec<EffectDef> {
                 reference = $request_id, by = $asker, moved_on = $today,
                 unit = $unit;
         ",
+            stopped: "",
         },
     ]
 }

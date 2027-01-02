@@ -577,7 +577,10 @@ async fn taken_in(ctx: &Ctx, id: &str, token: &str, answer: &Retrieved, by: By) 
         } else if row.state == "pending" || closed_cart {
             // A person saw to this one by hand while iyzico had not said: what
             // comes now is theirs to look at too.
-            let late = closed_cart || row.dealt;
+            let late = closed_cart
+                || row.dealt
+                || (matches!(row.document_kind.as_str(), "order" | "quote")
+                    && row.page(token).is_some_and(|p| p.said == "ended"));
             done(ctx, &row, token, number, late, by).await?
         } else if row.state == "failed" {
             apart(ctx, &row, token, answer, LATE, by).await?

@@ -189,7 +189,7 @@ pub(super) async fn display_names(
 }
 
 async fn read_names(handle: &Handle) -> Result<Vec<DisplayName>> {
-    let mut read: Vec<(String, String, String)> = Vec::new();
+    let mut asked: Vec<(String, String)> = Vec::new();
     let declared = crate::similar::display_fields();
     for table in again(|| name_tables(handle)).await? {
         let mut fields = vec!["name".to_string()];
@@ -198,23 +198,48 @@ async fn read_names(handle: &Handle) -> Result<Vec<DisplayName>> {
         {
             fields.push(field.clone());
         }
-        for field in fields {
-            let table_name: &str = &table;
-            let field_name: &str = &field;
-            let names = match again(|| names_in(handle, table_name, field_name)).await {
-                Ok(names) => names,
-                Err(err) => {
-                    tracing::warn!(
-                        table = %table,
-                        field = %field,
-                        code = %err.code,
-                        "a display name could not be checked"
-                    );
-                    continue;
-                }
+        // A field name cannot be bound, so anything else than a plain one is
+        // not read.
+        asked.extend(
+            fields
+                .into_iter()
+                .filter(|field| plain_ident(field))
+                .map(|field| (table.clone(), field)),
+        );
+    }
+    // A tagged table is read on the person's company session and the others
+    // are not (`company::reading`), so the two never share a request.
+    let (tagged, shared): (Vec<_>, Vec<_>) = asked
+        .into_iter()
+        .partition(|(table, _)| crate::company::tagged(table));
+    let mut read: Vec<(String, String, String)> = Vec::new();
+    for together in tagged
+        .chunks(TABLES_A_REQUEST)
+        .chain(shared.chunks(TABLES_A_REQUEST))
+    {
+        // A request that failed leaves every table of it to be read alone.
+        let mut answered = names_in(handle, together)
+            .await
+            .unwrap_or_default()
+            .into_iter();
+        for one in together {
+            let names = match answered.next() {
+                Some(Ok(names)) => Ok(names),
+                _ => again(|| names_of(handle, one)).await,
             };
-            for (display, id) in names {
-                read.push((display, table.clone(), id));
+            let (table, field) = one;
+            match names {
+                Ok(names) => read.extend(
+                    names
+                        .into_iter()
+                        .map(|(display, id)| (display, table.clone(), id)),
+                ),
+                Err(err) => tracing::warn!(
+                    table = %table,
+                    field = %field,
+                    code = %err.code,
+                    "a display name could not be checked"
+                ),
             }
         }
     }
@@ -244,29 +269,69 @@ async fn read_names(handle: &Handle) -> Result<Vec<DisplayName>> {
     .map_err(|_| AppError::internal("agents.name_index_task_failed"))
 }
 
-/// One field of one table, as display names. The table is a bound parameter.
-/// The field is a plain identifier from this repository's `module.toml`, never
-/// from a caller: a field name cannot be bound, so anything else is skipped.
-/// The read carries the platform's database `TIMEOUT`.
-async fn names_in(handle: &Handle, table: &str, field: &str) -> Result<Vec<(String, String)>> {
-    if !plain_ident(field) {
+/// How many tables one request reads. A workspace has some eight hundred, and a
+/// request for each, one after another, was most of an assistant's turn: on a
+/// busy server every one of them waits for its place again.
+const TABLES_A_REQUEST: usize = 100;
+
+/// The names of one table's field, as (display, id).
+type Names = Vec<(String, String)>;
+
+/// One table and field alone, after the request it was part of could not
+/// answer for it. Its statement failing is an error, not a table without names.
+async fn names_of(handle: &Handle, one: &(String, String)) -> Result<Names> {
+    let mut answered = names_in(handle, std::slice::from_ref(one)).await?;
+    answered.pop().unwrap_or_else(|| Ok(Names::new()))
+}
+
+/// Fields of tables that are read on one connection, as display names, in the
+/// order they were asked for; the error of a table whose statement failed. Each
+/// table is a bound parameter. A field is a plain identifier from this
+/// repository's `module.toml`, never from a caller. Each read carries the
+/// platform's database `TIMEOUT`.
+async fn names_in(handle: &Handle, asked: &[(String, String)]) -> Result<Vec<Result<Names>>> {
+    let Some((first, _)) = asked.first() else {
         return Ok(Vec::new());
-    }
-    let wall = crate::company::wall(table).unwrap_or_else(|| "true".into());
+    };
+    #[cfg(test)]
+    REQUESTS.with(|sent| sent.set(sent.get() + 1));
     let (open, companies) = crate::company::bound(handle);
     let timeout = crate::db::read_timeout_clause();
-    let mut found = crate::company::reading(handle, table)
+    let mut reads = String::new();
+    for (at, (table, field)) in asked.iter().enumerate() {
+        let wall = crate::company::wall(table).unwrap_or_else(|| "true".into());
+        reads.push_str(&format!(
+            "SELECT id, {field} AS display FROM type::table($tables[{at}])
+                 WHERE {field} IS NOT NONE AND {field} != '' AND {wall} {timeout};\n"
+        ));
+    }
+    let tables: Vec<String> = asked.iter().map(|(table, _)| table.clone()).collect();
+    let mut found = crate::company::reading(handle, first)
         .conn()
-        .query(format!(
-            "SELECT id, {field} AS display FROM type::table($table)
-                 WHERE {field} IS NOT NONE AND {field} != '' AND {wall} {timeout};"
-        ))
-        .bind(("table", table.to_string()))
+        .query(reads)
+        .bind(("tables", tables))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let rows: Vec<serde_json::Value> = found.take(0).unwrap_or_default();
+    Ok((0..asked.len())
+        .map(|at| {
+            found
+                .take::<Vec<serde_json::Value>>(at)
+                .map(named)
+                .map_err(AppError::from)
+        })
+        .collect())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many requests for names this thread has sent.
+    pub(super) static REQUESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The rows of one table that have both a name and an id.
+fn named(rows: Vec<serde_json::Value>) -> Names {
     let mut names = Vec::new();
     for row in rows {
         let Some(name) = row.get("display").and_then(serde_json::Value::as_str) else {
@@ -277,7 +342,7 @@ async fn names_in(handle: &Handle, table: &str, field: &str) -> Result<Vec<(Stri
         };
         names.push((name.to_string(), id));
     }
-    Ok(names)
+    names
 }
 
 /// A field name this repository wrote: lowercase letters, digits and underscores.

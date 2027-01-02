@@ -1,0 +1,1 @@
+- When my company's server is newer or older than the phone app, the app says so and tells me to update. It no longer says that there is no server at the address.

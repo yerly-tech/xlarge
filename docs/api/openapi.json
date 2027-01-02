@@ -1166,7 +1166,7 @@
       "name": "approvals.decide",
       "module": "approvals",
       "summary": "Approve or reject one step of a request",
-      "permission": "approvals.approve",
+      "permission": "approvals.read",
       "kind": "write",
       "confirm": true
     },
@@ -1200,6 +1200,14 @@
       "summary": "Lend one's own approval authority to another person for a range of days",
       "permission": "approvals.approve",
       "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "approvals.mine",
+      "module": "approvals",
+      "summary": "Requests I made or triggered, including recent decisions",
+      "permission": "approvals.read",
+      "kind": "read",
       "confirm": false
     },
     {
@@ -9691,6 +9699,14 @@
       "confirm": false
     },
     {
+      "name": "payment.apply_late",
+      "module": "payment",
+      "summary": "Apply a receipt from a closed request to its original order",
+      "permission": "payment.write",
+      "kind": "write",
+      "confirm": false
+    },
+    {
       "name": "payment.ask_iyzico",
       "module": "payment",
       "summary": "Ask iyzico about the payment pages it has not told us the end of",
@@ -9816,6 +9832,14 @@
       "summary": "Review a payment and any use of the purchase before refunding it",
       "permission": "payment.write",
       "kind": "read",
+      "confirm": false
+    },
+    {
+      "name": "payment.resolve_advance",
+      "module": "payment",
+      "summary": "Identify a possible duplicate advance receipt as the same or a separate payment",
+      "permission": "payment.write",
+      "kind": "write",
       "confirm": false
     },
     {

@@ -10,7 +10,7 @@ use crate::db::Handle;
 use crate::error::{AppError, Result};
 use crate::page::Page;
 
-use super::load::finish;
+use super::load::{finish, let_go};
 use super::reading::parse_with;
 use super::value::{resolve, row_input};
 use super::{registry, target};
@@ -463,8 +463,31 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
-    if let Some(job) = already.into_iter().next() {
-        return Err(already_loaded(handle, &job).await?);
+    if let Some(holder) = already.into_iter().next() {
+        // Decisions may have settled since the last load. A refused row
+        // still says unknown on disk. Follow its whole approval chain first.
+        if !sees(handle, &holder).await? {
+            return Err(already_loaded(handle, &holder).await?);
+        }
+        let previous = job(handle, &holder).await?;
+        // Given up or not: a load every row of which was refused or withdrawn
+        // made nothing, whichever came first.
+        if previous.waiting + previous.done + previous.unknown + previous.awaiting_approval > 0
+            || previous.failed == 0
+        {
+            return Err(already_loaded(handle, &holder).await?);
+        }
+        let_go(ctx, &holder, Some(&file.id)).await?;
+        // A non-partial load may already have removed the original file.
+        handle
+            .guarded(
+                "UPDATE type::record('import_job', $holder) SET claim = NONE
+            WHERE file = NONE AND claim IN $held",
+            )
+            .bind("holder", holder)
+            .bind("held", held.clone())
+            .run()
+            .await?;
     }
     let chosen_sheet = input
         .sheet
@@ -519,8 +542,9 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
                  encoding = $encoding, sheet = $sheet ?? NONE,
                  started_by = type::record('app_user', $by),
                  claim = $claim, companies = $companies, ignored = $ignored,
-                 partial = $partial, language = $language, on_delivery = $on_delivery,
-                 asked_before = IF array::len($asked_before) = 0 THEN NONE
+                 ancestry_after = -1, partial = $partial, language = $language, on_delivery = $on_delivery, unknown_origin = $unknown_origin,
+                 approval_chain = $participants,
+                asked_before = IF array::len($asked_before) = 0 THEN NONE
                      ELSE $asked_before.map(|$one| type::record('app_user', $one)) END;
              FOR $row IN $rows {
                  CREATE type::record('import_row', [$id, $row.n]) SET
@@ -539,8 +563,9 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .bind("encoding", sheet.encoding)
         .bind("sheet", chosen_sheet.clone())
         .bind("by", &ctx.principal().user)
+        .bind("participants", ctx.handle().conn().approval_chain.as_ref())
         .bind("asked_before", ctx.askers())
-        .bind("on_delivery", ctx.on_delivery())
+        .bind("on_delivery", ctx.on_delivery()).bind("unknown_origin",ctx.handle().conn().unknown_origin)
         .bind("claim", &claim)
         .bind("companies", &companies)
         .bind("held", &held)
@@ -693,6 +718,8 @@ pub(super) struct Stored {
     /// Who had a hand in starting it, the first to ask first and whoever it
     /// was started as last: they asked for every row of it.
     pub(super) asked_by: Vec<String>,
+    pub(super) participants: Vec<String>,
+    pub(super) unknown_origin: Option<bool>,
 }
 
 pub(super) async fn stored(handle: &Handle, id: &str) -> Result<Stored> {
@@ -701,7 +728,8 @@ pub(super) async fn stored(handle: &Handle, id: &str) -> Result<Stored> {
         .conn()
         .query(format!(
             "SELECT action, IF file = NONE THEN NONE ELSE record::id(file) END AS file,
-                    sheet, mapping, cancelled, partial ?? false AS partial, language,
+                    sheet, mapping, cancelled, partial ?? false AS partial, language, unknown_origin,
+                    array::union(approval_chain ?? [], IF on_delivery = true THEN [] ELSE [record::id(started_by)] END) AS participants,
                     array::distinct(array::concat(asked_before ?? recovered_askers ?? [], IF on_delivery = true THEN [] ELSE [started_by] END))
                         .map(|$one| record::id($one)) AS asked_by,
                     IF rejected = NONE THEN NONE ELSE record::id(rejected) END AS rejected

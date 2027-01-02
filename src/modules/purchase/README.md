@@ -72,7 +72,9 @@ What the laboratory buys, and what people ask for (spec 019).
   nought, a manager. An approved order whose price, quantity, currency or
   supplier changes waits again at the tier of its new net; one whose note
   changes does not. A waiting order can be taken back to draft; an order is
-  cancelled before anything arrives for it.
+  cancelled before anything arrives for it. Whoever may change the order does
+  both, also for an order a colleague sent, and the approval request ends with
+  it: it says what became of the order and who did it.
 - **Receipts** (`purchase_receipt`): goods arriving for one line of an
   approved order, onto a shelf, into the supplier's batch with its last day,
   through stock's own door — one move out of the supplier's place, in the

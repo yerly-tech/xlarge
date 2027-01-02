@@ -298,11 +298,14 @@ async fn standing_document(ctx: &Ctx, row: &Linked) -> Result<(String, bool)> {
                     .await
                 {
                     Ok(order) => {
-                        order.state != "cancelled"
+                        let balance = super::orders::receipts(ctx, &order, "").await?;
+                        let paid = balance.total;
+                        !balance.waiting()
+                            && order.state == "draft"
                             && order.currency == row.currency
                             && order
                                 .advance_minor
-                                .is_none_or(|amount| amount == row.amount_kurus)
+                                .is_none_or(|amount| amount - paid == row.amount_kurus)
                     }
                     Err(err) if err.code == "sales.order_has_no_lines" => false,
                     Err(err) => return Err(err),
@@ -908,18 +911,19 @@ impl Settling<'_> {
                 "LET $kept = type::record('payment_try', $order).*;
                  IF $kept.state = 'paid' {{ RETURN 'before' }};
                  LET $given_back = ($kept.returned_at ?? NONE) != NONE;
+                 LET $closed = $kept.state IN ['lapsed','refused'] AND type::record('payment_transaction',$id).document_kind IN ['order','quote'];
                  LET $went = (UPDATE type::record('payment_transaction', $id) SET
                      state = 'done', done_on = $day, provider_ref = $order, test = $test,
                      invoice_payment = $payment ?? NONE, unrecorded = IF document_kind = 'event' THEN 'payment.ticket_unconfirmed'
                      ELSE IF document_kind = 'event_booth' THEN 'payment.booth_unconfirmed' ELSE ($refused ?? NONE) END,
                      advance_due = IF document_kind = 'order' THEN true ELSE NONE END,
                      version = version + 1
-                 WHERE state = 'pending' AND !$given_back RETURN VALUE id);
+                 WHERE state = 'pending' AND !$given_back AND !$closed RETURN VALUE id);
                  IF array::len($went) > 0 {{ {statement} }};
                  LET $now = type::record('payment_transaction', $id).*;
                  LET $unplaced = IF $given_back {{ $known }}
                      ELSE IF $now.provider_ref = $order {{ NONE }}
-                     ELSE IF $now.state = 'failed' {{ 'payment.paytr_closed' }}
+                     ELSE IF $now.state = 'failed' OR ($closed AND $now.state = 'pending') {{ 'payment.paytr_closed' }}
                      ELSE {{ 'payment.paytr_paid_twice' }};
                  IF $now.document_kind = 'invoice' AND $now.state = 'failed' AND !$given_back {{
                      UPDATE payment_transaction SET state = 'failed', version += 1
@@ -1191,6 +1195,27 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
         credits_not_given(ctx.handle()).await?
     };
     let unconfirmed = orders_not_confirmed(ctx, came_to).await?;
+    if !ctx.is_read_only("invoice") && !ctx.is_read_only("sales") {
+        let (open, companies) = bound(ctx.handle());
+        let booked: Vec<String> = ctx
+            .handle()
+            .company_read()
+            .conn()
+            .query(format!(
+                "SELECT VALUE document_id FROM payment_transaction WHERE document_kind='order'
+             AND (invoice_payment!=NONE OR advance_due=false) {READ_AND}
+             GROUP BY document_id"
+            ))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
+            .await?
+            .take(0)?;
+        for id in xlarge_module_sales::published::prepayments_due(ctx.handle(), booked).await? {
+            if let Err(err) = super::orders::refresh_order(ctx, &id).await {
+                tracing::warn!(order=%id,code=%err.code,"booked advance still waiting");
+            }
+        }
+    }
     let orders = !ctx.is_read_only("invoice") && !ctx.is_read_only("sales");
     let (open, companies) = bound(ctx.handle());
     let mut response = ctx
@@ -1299,6 +1324,10 @@ async fn ask_later(ctx: &Ctx, one: &Try, now: DateTime<Utc>, trouble: Option<&st
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LookAt {
+    pub apply_id: Option<String>,
+    pub review_id: Option<String>,
+    pub sales_order: Option<String>,
+    pub advance: Option<String>,
     /// PayTR's order number, which is how its panel finds it.
     pub order: String,
     pub amount: Decimal,
@@ -1312,8 +1341,11 @@ pub struct LookAt {
     pub may_be_dealt_with: bool,
 }
 
-#[derive(Debug, Deserialize, SurrealValue)]
+#[derive(Debug, Default, Deserialize, SurrealValue)]
 struct LookRow {
+    review_id: Option<String>,
+    payment_id: Option<String>,
+    sales_order: Option<String>,
     order: String,
     amount_kurus: i64,
     currency: String,
@@ -1342,6 +1374,10 @@ impl LookRow {
                 "payment.order_currency" => "payment.order_currency",
                 "payment.ticket_unconfirmed"
                 | "payment.booth_unconfirmed"
+                | "payment.advance_waiting"
+                | "payment.advance_foreign"
+                | "payment.advance_paid"
+                | "payment.late_refunded"
                 | "payment.transfer_retired"
                 | "payment.charge_unknown"
                 | "payment.order_cancelled"
@@ -1405,6 +1441,136 @@ pub(crate) async fn may_be_dealt_with(ctx: &Ctx, typed: &str, most: usize) -> Re
     Ok(rows)
 }
 
+/// Refunded transactions still identify the order for receipts entered
+/// directly on its invoices. Keep the original payment id where available.
+async fn list_advances(
+    ctx: &Ctx,
+    rows: &mut Vec<LookRow>,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    use xlarge_module_sales::published as sales;
+    let (open, companies) = bound(ctx.handle());
+    // Confirmation settles the order currency only. A different currency
+    // or an unanswered receipt still needs review after confirmation.
+    #[derive(Deserialize, SurrealValue)]
+    struct History {
+        document_id: String,
+        currencies: Vec<String>,
+        waiting: i64,
+    }
+    let history: Vec<History> = ctx
+        .handle()
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT document_id, array::group(currency) AS currencies,
+                count(advance_due=false AND dealt_at=NONE) AS waiting
+             FROM payment_transaction WHERE document_kind='order'
+             AND (invoice_payment!=NONE OR advance_due=false)
+             {READ_AND} GROUP BY document_id"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    let mut ids = Vec::new();
+    let mut exceptions = Vec::new();
+    for entry in history {
+        if entry.waiting > 0 || entry.currencies.len() > 1 {
+            exceptions.push(entry.document_id.clone());
+        }
+        ids.push(entry.document_id);
+    }
+    let mut summaries = std::collections::BTreeMap::new();
+    for head in sales::advances_for_review(ctx.handle(), ids, exceptions).await? {
+        let places = sales::places_of(ctx.handle(), &head.currency).await?;
+        let balance =
+            super::orders::balance(ctx, &head.id, &head.company, &head.currency, places, "")
+                .await?;
+        let mut balances =
+            super::orders::other_balances(ctx, &head.id, &head.company, &head.currency).await?;
+        if balances.is_empty() && (balance.total == 0 || (head.confirmed && !balance.waiting())) {
+            continue;
+        }
+        let summary = match sales::order_prepay(ctx.handle(), &head.id).await {
+            Ok(order) => format!("{} · {}", head.code, balance.summary(ctx, &order)),
+            Err(err) => {
+                tracing::warn!(order=%head.id,code=%err.code,"advance details unavailable");
+                head.code
+            }
+        };
+        summaries.insert(head.id.clone(), summary);
+        if balance.total > 0 && (!head.confirmed || balance.waiting()) {
+            balances.push((head.currency.clone(), places, balance));
+        }
+        for (currency, _, balance) in balances {
+            let mut ordinary = balance.total;
+            for part in balance.parts.iter().filter(|part| part.waiting) {
+                ordinary -= part.amount;
+                rows.push(LookRow {
+                    order: part.key.clone(),
+                    review_id: Some(part.key.clone()),
+                    sales_order: Some(head.id.clone()),
+                    currency: currency.clone(),
+                    amount_kurus: part.amount,
+                    test: part.test,
+                    created_at: part.created_at,
+                    unrecorded: Some("payment.advance_waiting".into()),
+                    ..LookRow::default()
+                });
+            }
+            if ordinary == 0 || (head.confirmed && currency == head.currency) {
+                continue;
+            }
+            let mut held = Vec::new();
+            for receipt in &balance.collected {
+                let original = balance
+                    .parts
+                    .iter()
+                    .find(|part| part.receipt.as_ref() == Some(&receipt.receipt));
+                held.push((
+                    original.map_or(&receipt.receipt, |p| &p.key),
+                    receipt.amount,
+                    original.is_some_and(|p| p.test),
+                    receipt.created_at,
+                ));
+            }
+            for part in &balance.parts {
+                if !part.waiting
+                    && part.receipt.is_none()
+                    && !rows
+                        .iter()
+                        .any(|r| r.payment_id.as_ref() == Some(&part.key))
+                {
+                    held.push((&part.key, part.amount, part.test, part.created_at));
+                }
+            }
+            held.sort_by_key(|entry| std::cmp::Reverse(entry.3));
+            for (key, amount, test, created_at) in held {
+                rows.push(LookRow {
+                    order: key.clone(),
+                    sales_order: Some(head.id.clone()),
+                    currency: currency.clone(),
+                    amount_kurus: if head.cancelled { amount } else { ordinary },
+                    test,
+                    created_at,
+                    unrecorded: if head.cancelled {
+                        Some("payment.order_cancelled".into())
+                    } else if currency != head.currency {
+                        Some("payment.advance_foreign".into())
+                    } else {
+                        None
+                    },
+                    ..LookRow::default()
+                });
+                if !head.cancelled {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(summaries)
+}
+
 async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<Vec<LookAt>> {
     let credits = credits_not_given(ctx.handle()).await?;
     let (open, companies) = bound(ctx.handle());
@@ -1412,7 +1578,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
         .handle()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS order, payment.amount_kurus - (payment.refunded_kurus ?? 0) AS amount_kurus,
+            "SELECT record::id(id) AS order, record::id(payment) AS payment_id, payment.amount_kurus - (payment.refunded_kurus ?? 0) AS amount_kurus,
                     payment.currency AS currency, test, unplaced, refused_notice, trouble,
                     {RETURNED} AS returned,
                     state != 'open' OR returned_at != NONE AS over, created_at, id
@@ -1423,7 +1589,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
                    AND (({RETURNED}) != NONE OR unplaced != NONE OR refused_notice != NONE
                         OR (state = 'open' AND closes_at < $now))
              ORDER BY created_at DESC, `order` DESC LIMIT $most;
-             SELECT ({REVIEW_ID}) AS order, amount_kurus - refunded_kurus AS amount_kurus, currency,
+             SELECT ({REVIEW_ID}) AS order, record::id(id) AS payment_id, amount_kurus - refunded_kurus AS amount_kurus, currency,
                     test ?? false AS test, unrecorded ?? $not_yet AS unrecorded,
                     unrecorded != NONE AS over, created_at
              FROM payment_transaction
@@ -1465,20 +1631,72 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
         let some: Vec<LookRow> = response.take(of).map_err(AppError::from)?;
         rows.extend(some);
     }
+    let summaries = if closable {
+        Default::default()
+    } else {
+        list_advances(ctx, &mut rows).await?
+    };
     // The queries' own order, so that a page goes on where the last one ended.
     rows.sort_by(|a, b| (b.created_at, &b.order).cmp(&(a.created_at, &a.order)));
     rows.truncate(most);
     let mut listed = Vec::with_capacity(rows.len());
-    for row in rows {
+    for mut row in rows {
         let places = xlarge_module_sales::published::places_of(ctx.handle(), &row.currency).await?;
+        let mut advance = row
+            .sales_order
+            .as_ref()
+            .and_then(|id| summaries.get(id).cloned());
+        let mut apply_id = None;
+        let partial = row.sales_order.is_some() && row.unrecorded.is_none();
+        if let Some(id) = &row.payment_id
+            && (row.unplaced.as_deref() == Some("payment.paytr_closed")
+                || matches!(
+                    row.unrecorded.as_deref(),
+                    Some("payment.transfer_retired" | "payment.iyzico_late")
+                ))
+            && let Some(late) = super::late::find(
+                ctx,
+                id,
+                row.unplaced.as_ref().map(|_| row.order.clone()),
+            )
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(payment=%id,code=%err.code,"late payment details unavailable");
+                None
+            })
+        {
+            row.sales_order = Some(late.head.id.clone());
+            advance = Some(format!(
+                "{} · {}",
+                late.head.code,
+                super::orders::progress(ctx, &late.head, late.paid)
+            ));
+            if let Some(reason) = late.refusal {
+                row.unrecorded = Some(reason.into());
+            } else {
+                apply_id = Some(if row.unplaced.is_some() {
+                    row.order.clone()
+                } else {
+                    id.clone()
+                });
+            }
+        }
         listed.push(LookAt {
+            apply_id,
+            review_id: row.review_id.clone(),
+            sales_order: row.sales_order.clone(),
+            advance,
             order: row.order.clone(),
             amount: decimal_of(row.amount_kurus, i64::from(places))?,
             currency: row.currency.clone(),
             test: row.test,
             opened_at: row.created_at,
             may_be_dealt_with: row.over,
-            why: row.why(),
+            why: if partial {
+                "payment.advance_partial".into()
+            } else {
+                row.why()
+            },
         });
     }
     Ok(listed)
@@ -1512,7 +1730,9 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
                    AND (({RETURNED}) != NONE OR unplaced != NONE OR refused_notice != NONE)
              ORDER BY dealt_at DESC LIMIT {MOST_LISTED};
              SELECT ({REVIEW_ID}) AS order, dealt_kurus ?? (amount_kurus - refunded_kurus) AS amount_kurus, currency,
-                    test ?? false AS test, unrecorded, true AS over, created_at,
+                    test ?? false AS test, unrecorded,
+                    IF advance_due=false AND invoice_payment=NONE THEN 'payment.advance_same' ELSE NONE END AS trouble,
+                    true AS over, created_at,
                     dealt_by.name ?? fn::named(dealt_by) AS dealt_by, dealt_at
              FROM payment_transaction WHERE dealt_at != NONE {READ_AND}
              ORDER BY dealt_at DESC LIMIT {MOST_LISTED};

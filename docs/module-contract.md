@@ -403,7 +403,15 @@ A hook names the action it runs around, and a hook on a name no action in the
 build has stops the boot. A hook on a typo is a hook that never runs and never
 says so, which is the whole failure this extension point exists to avoid.
 
-**A module's work stops where its grant does — all of it.** A hook runs only where its own module was granted, and so does a subscriber, a job, an approved request's **effect** (added 2026-09-21: approving used to run a lapsed module's write, because the action at the door was `approvals.decide` and its module is the platform's) and a module's **alert rules** (the same day: a revoked module went on ringing the bell every five minutes, for ever, pointing at a screen the door then refused). Rejecting a request is still allowed, because it runs nothing of the module's and somebody has to be able to clear the work a lapsed module left waiting.
+**A module's work stops where its grant does — all of it.** A hook runs only where its own module was granted, and so does a subscriber, a job, an approved request's **effect** (added 2026-09-21: approving used to run a lapsed module's write, because the action at the door was `approvals.decide` and its module is the platform's) and a module's **alert rules** (the same day: a revoked module went on ringing the bell every five minutes, for ever, pointing at a screen the door then refused). Refusal and withdrawal never run the approved effect. A module that locks a document while it waits says in `EffectDef::stopped` what it lets go of when the request is refused or withdrawn. The platform runs that text in the transaction that ends the request, also where the module's grant is gone, so no document waits on a request that has ended. Its `WHERE` names the waiting state and `$request_id`: a document sent again since waits on a newer request, and an older no must not release it.
+
+**Whoever may change a record may take it back, and its request ends with it.** A colleague of the person who asked cancels the document or returns it to draft, whether or not they could have decided the request. It is neither a refusal nor the asker's withdrawal: the request shows `taken_back` or `cancelled` and who did it, and the chain gets an entry of its own (`approvals.taken_back`, `approvals.cancelled`). Whoever asked is told, and so is whoever had signed or was waited for, each once and never the person who did it. A module takes this road in three steps:
+
+1. `[[taken_back]]` in `module.toml` names the `table`, its `waiting` state, the states it moves `to`, the request's `action` and the `permission` that changes the record. `migrate` applies `manifest.schema(SCHEMA)`, which is the module's file followed by the platform's rule: the `taken_back` field and the event that ends the request. Raise `schema_version`.
+2. The write that moves the record out of its wait also sets `taken_back` to `{ request, by, how }`, before `state` and `request`.
+3. After the commit the action calls `approval::note_taken_back`, which writes the chain's entry.
+
+The database holds the rest. The mark is refused in a write that does not take the record out of its wait, from somebody of another company and from somebody who may not change the record. A step is refused the same end without the mark. Ending the request from its card, through the API or by writing to its step stays with those who could before. `stopped` does not run on this road: the module's own write has already moved the record.
 
 **A grant stands only with everything it needs.** A module is live while its own grant is and every module in its `depends_on` is live too, however many steps away (`entitlement::live`). A need that ended, was switched off or was never granted takes the module with it: from the menu, its screens, actions, hooks, jobs and subscribers. A module this server holds back (`entitlement::hold_back`, the till unless `XLARGE_POS` is on) is off by itself and is no missing need: loyalty stays where it was given, on orders, quotes and the shop. The modules page says of a switch what the switch does, by the grants themselves: a module that waits for a need is still switched on, still holds what it needs, and may be switched off. Nothing is written to its own grant, so it is back the moment the need is. A need the build does not offer is not asked for. A released module that gains a `depends_on` is therefore gone in a workspace that lacks the new one until it is granted: the build that adds it grants it too, or says so.
 
@@ -415,7 +423,7 @@ says so, which is the whole failure this extension point exists to avoid.
 
 **Refunds follow the purchase.** A selling module can extend `payment_transaction` with a computed usage field and a database event. Check the document and its payment together. Handle only the first transition to `taken_back = true` and preserve any record of use. The event runs in the transaction that records the refund. Register the usage field in the payment hooks so the preview and the write use the same rule.
 
-**What was paid is finished once.** Keep the provider's notice even while another module is read-only. A job or a retry can finish the document when that module reopens. Use payment's published check in the transaction that delivers the document. A payment a person dealt with, a refund or a return reported by PayTR stops automatic delivery, including on a repeated notice. A prepayment claims its invoice in the same transaction that creates the draft. A pass also clears a refusal left behind after confirmation.
+**What was paid is finished once.** Keep the provider's notice even while another module is read-only. A job or a retry can finish the document when that module reopens. Use payment's published check in the transaction that delivers the document. A payment a person dealt with, a refund or a return reported by PayTR stops automatic delivery, including on a repeated notice. Each advance receipt claims its invoice in the same transaction that creates the draft. Count separate receipts on advance invoices once, excluding links already counted on the order. Automatic confirmation requires the net receipts in the order currency to cover the requested advance within one minor unit. An edit or recovery that finds the advance covered closes the outstanding request in the confirmation transaction. A closed request requires a person to apply the money first. A pass also clears a refusal left behind after confirmation.
 
 **A document and its goods move together.** Stock can prepare the moves and add them to the caller's guarded write. A repair uses this for the customer's goods and for parts taken off. Sales prepares priced lines the same way for a carrier charge or expenses added to an order. When staff accept a kiosk order the same write also attaches the guest's payment link.
 
@@ -562,7 +570,7 @@ tenant.
 | Alert rules | `notify` | A rule is a row: a query and a code. A customer can add one without a release. |
 | Paging | `page` | `Page` in, `Listing` out, by cursor. |
 | A test's workspace | `compose` | A test builds the modules it exercises and no others (spec 207 step 1.5): `compose(&handle, &[part!(xlarge_module_x), …])` applies every part's schema in order, then every part's `extends.surql`, the order the server keeps. A module you only `uses` is not built for you: your schema links to its tables as optional and you ask `Ctx::workspace_has` before reaching one, so a test that does not exercise it leaves it out, and a test that does composes it on purpose. A core test never composes a sector's module except to exercise it. |
-| A second pair of eyes | `approval` | Work that waits for somebody else's yes asks (`approval::ask`, or `approval::requests_in` to write the request in the same transaction as your document) under a subject, and the effect that runs once it is approved is declared beside it (`EffectDef`). The request waits in the company of the record it is `about`, or else the asker's; work about a shared record that lands in one company says which (`approval::ask_in`). Who decides, in order, and from which amount, is the workspace's: a module sows its default with `approval::ensure_default_policy`, and the owner sets the tiers on the platform's own screen (`approvals.tiers`, spec 009) — one per subject, transition and amount, removed for good when they go. A subject nobody set a tier for is blocked, not free. A write that acts on many records at once — its `ids` — is gated with no code of yours: declare its work as an `EffectDef` under `approval::BULK` (`platform.bulk`, spec 133), and where the owner gave that subject a tier the registry asks rather than runs it. |
+| A second pair of eyes | `approval` | Work that waits for somebody else's yes asks (`approval::ask`, or `approval::requests_in` to write the request in the same transaction as your document) under a subject, and the effect that runs once it is approved is declared beside it (`EffectDef`). Its `stopped` is what your module lets go of when the request is refused or withdrawn instead, in the same transaction: a document that waited is a draft again. Never read the request to find that out. Your own "take it back" action ends the request in the write that moves the document, for whoever may change it (`[[taken_back]]`). The request waits in the company of the record it is `about`, or else the asker's; work about a shared record that lands in one company says which (`approval::ask_in`). Who decides, in order, and from which amount, is the workspace's: a module sows its default with `approval::ensure_default_policy`, and the owner sets the tiers on the platform's own screen (`approvals.tiers`, spec 009) — one per subject, transition and amount, removed for good when they go. A subject nobody set a tier for is blocked, not free. A write that acts on many records at once — its `ids` — is gated with no code of yours: declare its work as an `EffectDef` under `approval::BULK` (`platform.bulk`, spec 133), and where the owner gave that subject a tier the registry asks rather than runs it. |
 | Naming a request | `[[approval_labels]]` | Give the waiting writes in `actions`, a single-record read in `reads`, and its wire `fields` in display order. Optional `money = ["net", "currency"]` shows both together. The platform passes the request’s `about` as `id` through the registry as the viewer, including for a write gated as itself. A missing declaration or denied read leaves the requester’s name. The database finds requester and subject matches first. Description search uses at most 100 source reads per answer, including the labels of direct hits. Clients follow up to ten empty pages before offering to continue. |
 | A row of another list | `input = "record"` | A dropdown filled from a list action (`from`), storing one field of the row (`value`) and showing another (`show`). It is one page of that list, so a long one gets a box beside it that asks the action again with `query`: **a list a picker reads answers `query`**, narrowing to rows whose shown field — and whatever else a person would type — contains it, folded on both sides with `fn::fold_key` (`page.searched()`, `page.query_binds()`). The server's forms test asks every picker in the build for a piece of its first row and for something no row holds. A picker of dictionary codes (`option_prefix`) is a fixed list and has no box. When the workspace has the module but a person's list read is refused, a single choice that takes a code, key, SKU, email or IBAN accepts typed text. An ID picker whose action also accepts a typed code declares `accepts_code = true`. The action checks it as usual. For internal identifiers and multiple choices, the door omits the enclosing form or wizard, including its dialog button, even for an optional field or a nested line. Other forms and the list remain available. A standalone form without a usable choice is refused. A detail keeps its values and loses only editors that need an unreadable identifier. |
 | Formulas | `formula` | A workspace's expression over decimals: which names it needs, and its value, exact to 28 places, every failure named (ADR 0020). Its checked `add`, `subtract`, `multiply` and `divide` are what a module converting an amount uses instead of the operators, which panic. |
@@ -1090,6 +1098,49 @@ A subscriber sees this origin even if one of those people drains the queue.
 Draining events or passing over waiting rules adds nobody. Pressing
 `jobs.run_now` adds the caller to that run. A timer adds nobody.
 
+A website visit without a session carries only a public visitor label.
+The waiting card names the known accounts behind the request. The person
+who triggered it and everyone who requested or approved a preceding
+approval must stand aside, including through lent authority. Keep these
+accounts separate from setup authors through events and retries.
+A rule or script author may decide another person's trigger. Without an
+external trigger the rule author or script setup account stands behind it.
+A fresh direct asker always needs somebody else. Accepting one's own
+agent proposal or loading an import one started alone counts as a direct
+request, even if another person leaves later. Proposals and import
+jobs carry the same approval participants as an approved write. In a
+company of two, if an operator asks and the owner approves, a second
+request for a manager can still be approved by that owner. The owner is
+running the approved write and nobody else qualifies. This exception
+does not let one person sign two steps of the same request. An initiator or earlier
+participant may take a step only if no independent choice leaves enough
+people for every remaining role. Each person can sign once. A loan
+uses both the delegate and the lender. Refuse a request before queuing
+it if the company cannot fill all the steps. An account limited to other
+apps cannot decide or lend authority for this action. Platform actions
+like starting an import remain available under the same app limits as
+at the door. Each imported row still needs access to its own app. Only active,
+unlocked accounts count. An invitation alone does not qualify. Being away does not
+remove authority. The initiator's card names the alternatives or explains
+the exception, which the step and decision history record as well.
+
+Only a yes needs a plan for the remaining signatures. Anyone who could
+take any open role on its own can reject the request now. Within the
+company, the requester, the person who triggered the request and earlier
+signers can open the pending card and stop the request, even as staff or
+after losing app access. This right cannot be lent. If a departure makes approval impossible,
+the card names the role to assign to another person in the company.
+
+Rules and script subscriptions saved before version 120 have no record
+of who requested their setup. Keep any known author and trigger accounts
+and show the missing history as unknown. Older machine and script requests
+with no stored people also show unknown. An unattended timer with no
+account behind it is an automatic request. Never infer a requester from
+the queue runner, payload or current owner.
+Portal and guest events carry a customer or guest label. Never copy a
+pass or portal subject into the card. Document details still come from
+the module read under the viewer’s permissions.
+
 Script, portal, guest and machine identities remain audit actors. Modules
 get no separate indication of a non-account asker. Only platform records
 supply these lists. The workspace-wide audit reader has the same access
@@ -1561,8 +1612,11 @@ leaves the claim. Taking it back does the same thing twice.
 
     **An approval effect** uses only what the platform hands it — `$input`,
     `$about`, `$asker`, `$asked_by`, `$request_id`, `$decider`, `$today` — and its own `LET`s, and is
-    bound to the one subject whose policy decides it. A request asks only for
-    its own module's work: its subject and action start with the same key.
+    bound to the one subject whose policy decides it. What runs when the request
+    is refused or withdrawn (`stopped`) is handed the same names but
+    `$asked_by`, and changes only a row still waiting on `$request_id`. A
+    request asks only for its own module's work: its subject and action start
+    with the same key.
 
     **`depends_on` is derived, not chosen.** It lists exactly the modules this
     one links to, extends, dereferences, whose crate it uses, and whose
