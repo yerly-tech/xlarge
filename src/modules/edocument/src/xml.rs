@@ -1,0 +1,201 @@
+//! Where an element stands in a file. A `Name`, an `ID` or a `TaxAmount` may
+//! stand at many places of an invoice, so it is asked for by its path from the
+//! element it belongs to, and never by the first one in the text.
+//!
+//! A name is compared without its prefix, and a path is as `rules` writes one:
+//! `Item/Name`. A file is not refused here for a namespace it did not declare.
+
+/// One element: what its start tag says and what is between its two tags.
+#[derive(Clone, Copy)]
+pub(crate) struct Element<'a> {
+    name: &'a str,
+    attributes: &'a str,
+    inner: &'a str,
+}
+
+/// The file's own element, if it is closed.
+pub(crate) fn root(xml: &str) -> Option<Element<'_>> {
+    children(xml).into_iter().next()
+}
+
+impl<'a> Element<'a> {
+    /// Every element at this path, in the order of the file.
+    pub(crate) fn all(self, path: &str) -> Vec<Self> {
+        let mut at = vec![self];
+        for name in path.split('/') {
+            at = at
+                .into_iter()
+                .flat_map(|element| children(element.inner))
+                .filter(|child| child.name == name)
+                .collect();
+        }
+        at
+    }
+
+    pub(crate) fn first(self, path: &str) -> Option<Self> {
+        self.all(path).into_iter().next()
+    }
+
+    /// What the first element at this path says, unless it says nothing.
+    pub(crate) fn said(self, path: &str) -> Option<String> {
+        self.first(path)
+            .map(Self::text)
+            .filter(|text| !text.is_empty())
+    }
+
+    pub(crate) fn text(self) -> String {
+        unescape(self.inner.trim())
+    }
+
+    pub(crate) fn attribute(self, name: &str) -> Option<&'a str> {
+        let mut rest = self.attributes;
+        loop {
+            let (key, after) = rest.split_once('=')?;
+            let after = after.trim_start();
+            let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let (value, left) = after[1..].split_once(quote)?;
+            if key.trim() == name {
+                return Some(value);
+            }
+            rest = left;
+        }
+    }
+}
+
+/// The elements directly in this text. One that is not closed is left out.
+fn children(text: &str) -> Vec<Element<'_>> {
+    let mut found = Vec::new();
+    let mut open: Option<Element<'_>> = None;
+    let (mut depth, mut from) = (0_usize, 0);
+    let mut body = 0;
+    while let Some((start, end)) = next_tag(text, from) {
+        from = end;
+        let tag = &text[start + 1..end - 1];
+        if tag.starts_with('/') {
+            let Some(less) = depth.checked_sub(1) else {
+                break;
+            };
+            depth = less;
+            if depth == 0
+                && let Some(element) = open.take()
+            {
+                found.push(Element {
+                    inner: &text[body..start],
+                    ..element
+                });
+            }
+            continue;
+        }
+        let closed = tag.ends_with('/');
+        if depth == 0 {
+            let tag = tag.trim_end_matches('/');
+            let (name, attributes) = tag
+                .split_once(|c: char| c.is_whitespace())
+                .unwrap_or((tag, ""));
+            let element = Element {
+                name: name.rsplit(':').next().unwrap_or(name),
+                attributes,
+                inner: "",
+            };
+            if closed {
+                found.push(element);
+            } else {
+                open = Some(element);
+                body = end;
+            }
+        }
+        if !closed {
+            depth += 1;
+        }
+    }
+    found
+}
+
+/// Where the next start or end tag begins and ends. A comment, a declaration
+/// and a part written as plain text are stepped over.
+fn next_tag(text: &str, mut from: usize) -> Option<(usize, usize)> {
+    'next: loop {
+        let start = from + text[from..].find('<')?;
+        let rest = &text[start..];
+        for (opens, closes) in [
+            ("<!--", "-->"),
+            ("<![CDATA[", "]]>"),
+            ("<?", "?>"),
+            ("<!", ">"),
+        ] {
+            if let Some(inside) = rest.strip_prefix(opens) {
+                from = start + opens.len() + inside.find(closes)? + closes.len();
+                continue 'next;
+            }
+        }
+        let mut quote = None;
+        for (at, c) in rest.char_indices() {
+            match (quote, c) {
+                (None, '>') => return Some((start, start + at + 1)),
+                (None, '"' | '\'') => quote = Some(c),
+                (Some(open), _) if open == c => quote = None,
+                _ => {}
+            }
+        }
+        return None;
+    }
+}
+
+pub(crate) fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at..];
+        let (decoded, skip) = if let Some(stripped) = after.strip_prefix("&amp;") {
+            ("&", after.len() - stripped.len())
+        } else if let Some(stripped) = after.strip_prefix("&lt;") {
+            ("<", after.len() - stripped.len())
+        } else if let Some(stripped) = after.strip_prefix("&gt;") {
+            (">", after.len() - stripped.len())
+        } else if let Some(stripped) = after.strip_prefix("&quot;") {
+            ("\"", after.len() - stripped.len())
+        } else if let Some(stripped) = after.strip_prefix("&apos;") {
+            ("'", after.len() - stripped.len())
+        } else {
+            out.push('&');
+            rest = &rest[at + 1..];
+            continue;
+        };
+        out.push_str(decoded);
+        rest = &after[skip..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_followed_and_nothing_else_is() {
+        let xml = r#"<?xml version="1.0"?><!-- <a>no</a> --><r>
+            <x:b n='1 > 0' id="two"><a>inner</a></x:b><a/>
+            <![CDATA[<a>no</a>]]><a >own &amp; only</a></r>"#;
+        let root = root(xml).expect("a file");
+        assert_eq!(root.all("a").len(), 2);
+        assert_eq!(root.said("a"), None, "the first one says nothing");
+        assert_eq!(root.all("a")[1].text(), "own & only");
+        assert_eq!(root.said("b/a").as_deref(), Some("inner"));
+        let b = root.first("b").expect("b");
+        assert_eq!(
+            (b.attribute("n"), b.attribute("id")),
+            (Some("1 > 0"), Some("two"))
+        );
+        assert_eq!(b.attribute("d"), None);
+        assert!(root.first("inner").is_none());
+    }
+
+    #[test]
+    fn a_file_cut_short_has_no_element() {
+        assert!(super::root("<r><a>1</a>").is_none());
+        assert!(super::root("</r><r/>").is_none());
+        assert!(super::root("<r a=\"").is_none());
+    }
+}

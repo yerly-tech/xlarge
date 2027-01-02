@@ -9,7 +9,12 @@ fn dec(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
-fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoice, Identity) {
+pub(super) fn paper(
+    profile: &str,
+    kind: &str,
+    registered: bool,
+    withhold: bool,
+) -> (Invoice, Identity) {
     let withheld = if withhold { dec("0.8") } else { Decimal::ZERO };
     let export = profile == "export";
     let vat = if export { Decimal::ZERO } else { dec("2") };

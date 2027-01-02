@@ -6,6 +6,7 @@ mod company;
 mod confirm;
 mod despatch;
 mod gib;
+mod incoming;
 mod lines;
 mod peppol;
 mod places;

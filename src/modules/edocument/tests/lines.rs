@@ -336,6 +336,7 @@ async fn every_kind_of_document_adds_up() -> Result<()> {
                 assert_eq!(Decimal::from(read.net_kurus), kurus(invoice.net), "{told}");
                 assert_eq!(Decimal::from(read.vat_kurus), kurus(invoice.vat), "{told}");
                 for (line, kept) in read.lines.iter().zip(&invoice.lines) {
+                    assert_eq!(line.name, kept.row.description, "{told}");
                     assert_eq!(line.qty, kept.row.qty, "{told}");
                     assert_eq!(Decimal::from(line.net_kurus), kurus(kept.net), "{told}");
                     assert_eq!(Decimal::from(line.vat_kurus), kurus(kept.vat), "{told}");
