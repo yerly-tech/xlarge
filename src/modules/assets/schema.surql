@@ -1,4 +1,4 @@
--- assets, schema version 2 (spec 114, spec 189): the fixed-asset register, its
+-- assets, schema version 5 (spec 114, spec 189): the fixed-asset register, its
 -- categories with their accounts, who holds an asset and since when, and the
 -- months of depreciation told to the books. An asset names its company.
 --
@@ -94,7 +94,7 @@ DEFINE EVENT OVERWRITE fixed_asset_plan_kept_once_posted ON TABLE fixed_asset
          AND ($after.cost != $before.cost OR $after.salvage != $before.salvage
               OR $after.life_months != $before.life_months
               OR $after.acquired_on != $before.acquired_on
-              OR $after.category != $before.category)
+              OR $after.first_month != $before.first_month OR $after.category != $before.category)
          AND array::len(SELECT VALUE id FROM asset_depreciation WHERE asset = $after.id LIMIT 1) > 0
     THEN { THROW '{"code":"assets.posted_already","field":"cost"}' };
 DEFINE EVENT OVERWRITE fixed_asset_version_moves ON TABLE fixed_asset
@@ -145,3 +145,18 @@ DEFINE INDEX OVERWRITE asset_depreciation_once ON asset_depreciation FIELDS asse
 DEFINE EVENT OVERWRITE asset_depreciation_is_kept ON TABLE asset_depreciation
     WHEN $event = "UPDATE" OR $event = "DELETE"
     THEN { THROW '{"code":"assets.posted_kept"}' };
+
+-- No backfill on upgrade. The first automatic run saves its boundary for
+-- pre-existing assets, separately so even retired cards stay untouched.
+DEFINE FIELD OVERWRITE first_month_chosen ON fixed_asset TYPE option<bool>;
+DEFINE FIELD OVERWRITE first_month ON fixed_asset TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])$');
+DEFINE TABLE OVERWRITE asset_review SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE asset ON asset_review TYPE record<fixed_asset> READONLY;
+DEFINE FIELD OVERWRITE cutoff ON asset_review TYPE string READONLY
+    ASSERT string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])$');
+DEFINE FIELD OVERWRITE decision ON asset_review TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['post', 'carried'];
+DEFINE EVENT OVERWRITE asset_review_once ON TABLE asset_review
+    WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND $before.decision != NONE)
+    THEN { THROW '{"code":"assets.stale","field":"version"}' };

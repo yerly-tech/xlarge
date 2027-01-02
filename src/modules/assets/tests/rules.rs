@@ -147,6 +147,7 @@ async fn a_laptop(ready: &Ready, code: &str) -> Result<Asset> {
             name: "Laptop".into(),
             category: "computers".into(),
             acquired_on: "2026-08-20".into(),
+            first_month: None,
             cost: d("12000.00"),
             salvage: None,
             life_months: 36,
@@ -207,6 +208,7 @@ async fn a_months_depreciation_names_the_assets_company() -> Result<()> {
             name: "South laptop".into(),
             category: "computers".into(),
             acquired_on: "2026-08-20".into(),
+            first_month: None,
             cost: d("12000.00"),
             salvage: None,
             life_months: 36,
@@ -238,6 +240,7 @@ async fn an_asset_is_registered_once_by_its_code_and_its_amounts_make_sense() ->
         name: "Desk".into(),
         category: "furniture".into(),
         acquired_on: "2026-08-20".into(),
+        first_month: None,
         cost: d("100"),
         salvage: Some(d("100")),
         life_months: 12,
@@ -333,6 +336,7 @@ async fn a_month_is_posted_once_by_the_plan_and_none_once_retired() -> Result<()
                 note: None,
                 category: None,
                 acquired_on: None,
+                first_month: None,
                 cost: Some(d("13000")),
                 salvage: None,
                 life_months: None,
@@ -351,6 +355,7 @@ async fn a_month_is_posted_once_by_the_plan_and_none_once_retired() -> Result<()
             note: None,
             category: None,
             acquired_on: None,
+            first_month: None,
             cost: None,
             salvage: None,
             life_months: None,
@@ -637,6 +642,7 @@ async fn a_desk(ready: &Ready) -> Result<Asset> {
             name: "Desk".into(),
             category: "computers".into(),
             acquired_on: "2026-08-20".into(),
+            first_month: None,
             cost: d("1000"),
             salvage: None,
             life_months: 3,
@@ -705,5 +711,249 @@ async fn a_month_already_in_the_books_keeps_its_amount_and_the_plan_adds_up() ->
     // Asked again, the month is found there and nothing more is told.
     let again = plan::depreciate(&ready.manager, Depreciating::default()).await?;
     assert_eq!((again.posted, again.already), (0, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_night_catches_up_and_names_the_closed_month() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .db
+        .set_clock(Clock::fixed("2027-01-05T09:00:00Z").expect("test input"));
+    register::create(
+        &ready.manager,
+        NewAsset {
+            code: "LATE".into(),
+            name: "Laptop".into(),
+            category: "computers".into(),
+            acquired_on: "2026-09-20".into(),
+            first_month: None,
+            cost: d("100"),
+            salvage: None,
+            life_months: 3,
+            note: None,
+        },
+    )
+    .await?;
+    ready
+        .handle
+        .conn()
+        .query("CREATE type::record('fiscal_period','2026-10') SET state='closed'")
+        .await?
+        .check()?;
+    let run = plan::depreciate(&ready.manager, Depreciating::default()).await?;
+    assert_eq!(run.posted, 2);
+    let waiting = &serde_json::to_value(run).expect("test input")["waiting"][0];
+    assert_eq!(waiting["code"], "LATE");
+    assert_eq!(waiting["month"], "2026-10");
+    assert_eq!(
+        plan::depreciate(&ready.manager, Depreciating::default())
+            .await?
+            .posted,
+        0
+    );
+    let mut days: Vec<_> = books_due(&ready.handle)
+        .await?
+        .into_iter()
+        .map(|one| one.day)
+        .collect();
+    days.sort();
+    assert_eq!(days, ["2026-11-30", "2026-12-31"]);
+    ready
+        .handle
+        .conn()
+        .query("UPDATE type::record('fiscal_period','2026-10') SET state='open'")
+        .await?
+        .check()?;
+    assert_eq!(
+        plan::depreciate(&ready.manager, Depreciating::default())
+            .await?
+            .posted,
+        1
+    );
+    let due = books_due(&ready.handle).await?;
+    assert_eq!(due.len(), 3);
+    assert!(due.iter().any(|one| one.day == "2026-10-31"));
+    assert_eq!(due.iter().map(|one| one.amount).sum::<Decimal>(), d("100"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_old_register_waits_for_review() -> Result<()> {
+    let ready = ready().await?;
+    ready.handle.conn().query("CREATE fixed_asset:legacy SET code='OLD', name='Desk', category=asset_category:computers, acquired_on='2026-06-01', cost=300dec, life_months=6, created_by=app_user:manager").await?.check()?;
+    let run = plan::depreciate(&ready.manager, Depreciating::default()).await?;
+    assert_eq!(run.posted, 1);
+    assert_eq!(books_due(&ready.handle).await?[0].day, "2026-09-30");
+    let old = register::asset(&ready.manager, "legacy").await?;
+    assert_eq!(old.listed.pending, 2);
+    assert!(old.plan[0].review);
+    assert_eq!(
+        plan::decide(&ready.manager, at(&old), true).await?.posted,
+        2
+    );
+    assert!(plan::decide(&ready.manager, at(&old), false).await.is_err());
+    assert_eq!(
+        plan::depreciate(&ready.manager, Depreciating::default())
+            .await?
+            .posted,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_a_transfer_does_not_repeat_the_opening() -> Result<()> {
+    let ready = ready().await?;
+    let input=serde_json::from_value(serde_json::json!({"code":"TRANSFER","name":"Desk","category":"computers","acquiredOn":"2026-06-01","firstMonth":"2026-09","cost":"300","lifeMonths":6})).expect("transfer");
+    register::create(&ready.manager, input).await?;
+    assert_eq!(
+        plan::depreciate(&ready.manager, Depreciating::default())
+            .await?
+            .posted,
+        1
+    );
+    assert_eq!(
+        plan::depreciate(
+            &ready.manager,
+            Depreciating {
+                month: Some("2026-07".into())
+            }
+        )
+        .await?
+        .posted,
+        0
+    );
+    let due = books_due(&ready.handle).await?;
+    assert_eq!(
+        (due[0].day.as_str(), due[0].amount),
+        ("2026-09-30", d("50"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_accepting_opening_survives_a_second_upgrade() -> Result<()> {
+    let ready = ready().await?;
+    ready.handle.conn().query("CREATE fixed_asset:legacy SET code='OLD', name='Desk', category=asset_category:computers, acquired_on='2026-06-01', cost=300dec, life_months=6, created_by=app_user:manager").await?.check()?;
+    let old = register::asset(&ready.manager, "legacy").await?;
+    plan::decide(&ready.manager, at(&old), false).await?;
+    for _ in 0..2 {
+        xlarge_module_assets::migrate(&ready.handle).await?;
+        plan::depreciate(&ready.manager, Depreciating::default()).await?;
+    }
+    let old = register::asset(&ready.manager, "legacy").await?;
+    assert_eq!(old.listed.pending, 0);
+    assert!(old.plan[0].carried && old.plan[1].carried && old.plan[2].posted);
+    assert_eq!(books_due(&ready.handle).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_correct_purchase_and_transfer() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .db
+        .set_clock(Clock::fixed("2027-01-05T09:00:00Z").expect("fixed"));
+    let ctx = &ready.manager;
+    let input=serde_json::from_value(serde_json::json!({"code":"CORRECT","name":"Desk","category":"computers","acquiredOn":"2026-12-05","cost":"120","lifeMonths":12})).expect("purchase");
+    let id = register::create(ctx, input).await?.listed.row.id;
+    let change = |fields: serde_json::Value| {
+        let mut value = fields;
+        value["id"] = serde_json::json!(id);
+        serde_json::from_value(value).expect("edit")
+    };
+    let moved =
+        register::update(ctx, change(serde_json::json!({"acquiredOn":"2026-03-05"}))).await?;
+    assert_eq!(moved.listed.row.first_month.as_deref(), Some("2026-03"));
+    assert!(moved.plan.iter().all(|m| !m.carried && !m.review));
+    for first in ["2026-09", "2026-07"] {
+        let edited = register::update(ctx, change(serde_json::json!({"firstMonth":first}))).await?;
+        assert_eq!(edited.listed.row.first_month.as_deref(), Some(first));
+    }
+    assert_eq!(
+        plan::depreciate(ctx, Depreciating::default()).await?.posted,
+        6
+    );
+    let posted = register::asset(ctx, &id).await?;
+    assert_eq!(posted.listed.pending, 3);
+    assert_eq!(plan::decide(ctx, at(&posted), true).await?.posted, 3);
+    refused_with(
+        register::update(ctx, change(serde_json::json!({"firstMonth":"2026-04"}))).await,
+        "assets.posted_already",
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_retirement_removes_the_wait() -> Result<()> {
+    let ready = ready().await?;
+    let ctx = &ready.manager;
+    let asset = a_laptop(&ready, "STOP").await?;
+    ready.handle.conn().query("DEFINE TABLE posting_wait SCHEMALESS; CREATE type::record('fiscal_period','2026-09') SET state='closed'").await?.check()?;
+    let run = plan::depreciate(ctx, Depreciating::default()).await?;
+    assert_eq!(run.waiting.len(), 1);
+    register::retire(
+        ctx,
+        Retiring {
+            id: asset.listed.row.id,
+            version: asset.listed.row.version,
+            day: Some("2026-09-01".into()),
+        },
+    )
+    .await?;
+    let ids: Vec<String> = ready
+        .handle
+        .conn()
+        .query("SELECT VALUE document FROM posting_wait")
+        .await?
+        .take(0)?;
+    assert!(ids.is_empty(), "{ids:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_a_typed_month_survives_a_purchase_correction() -> Result<()> {
+    let ready = ready().await?;
+    let ctx = &ready.manager;
+    let input=serde_json::from_value(serde_json::json!({"code":"EXPLICIT","name":"Desk","category":"computers","acquiredOn":"2026-12-05","firstMonth":"2026-12","cost":"120","lifeMonths":12})).expect("purchase");
+    let id = register::create(ctx, input).await?.listed.row.id;
+    let moved = register::update(
+        ctx,
+        serde_json::from_value(serde_json::json!({"id":id,"acquiredOn":"2026-03-05"}))
+            .expect("edit"),
+    )
+    .await?;
+    assert_eq!(moved.listed.row.first_month.as_deref(), Some("2026-12"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_edit_removes_only_obsolete_waits() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .db
+        .set_clock(Clock::fixed("2027-01-05T09:00:00Z").expect("fixed"));
+    let ctx = &ready.manager;
+    ready.handle.conn().query("DEFINE TABLE posting_wait SCHEMALESS; CREATE type::record('fiscal_period','2026-12') SET state='closed'").await?.check()?;
+    for (code, edit) in [
+        ("FIRST", serde_json::json!({"firstMonth":"2027-01"})),
+        ("DATE", serde_json::json!({"acquiredOn":"2026-12-01"})),
+    ] {
+        let input=serde_json::from_value(serde_json::json!({"code":code,"name":"Desk","category":"computers","acquiredOn":"2026-11-01","cost":"120","lifeMonths":12})).expect("asset");
+        let id = register::create(ctx, input).await?.listed.row.id;
+        let run = plan::depreciate(ctx, Depreciating::default()).await?;
+        assert_eq!(run.waiting.len(), 1);
+        let mut change = edit;
+        change["id"] = serde_json::json!(id);
+        register::update(ctx, serde_json::from_value(change).expect("edit")).await?;
+        let waits: Vec<String> = ready
+            .handle
+            .conn()
+            .query("SELECT VALUE document FROM posting_wait")
+            .await?
+            .take(0)?;
+        assert!(waits.is_empty(), "{waits:?}");
+    }
     Ok(())
 }

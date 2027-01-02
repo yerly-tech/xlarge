@@ -32,6 +32,7 @@ import {
   type WireComponent,
 } from "./protocol";
 import { language, loadScreenWords, refusalText, t } from "./i18n";
+import { listAnswer } from "./list-answer";
 import { draftKey, typedInto } from "./checks";
 import type { Draft } from "./components/detail";
 import { asBefore, GRID, draftsOf } from "./drafts";
@@ -1232,7 +1233,8 @@ export function createSurface(
 
   /** The rows under `key`, and where their list now stops — or that it does
    *  not, which is what takes the "more" button away. */
-  function settle(key: string, rows: unknown[], stopped: Stopped | null): void {
+  function settle(key: string, page: Page, stopped: Stopped | null, append = false): void {
+    const rows = listAnswer(atPath(bound, `/${key}`), page, append);
     let model = writeAt(bound, `/${key}`, rows);
     const remaining = { ...((atPath(model, `/${MORE}`) as Record<string, unknown>) ?? {}) };
     if (stopped) remaining[key] = stopped;
@@ -1271,11 +1273,11 @@ export function createSurface(
         return;
       }
       const page = answer.page;
-      const have = (atPath(bound, `/${key}`) as unknown[] | undefined) ?? [];
       settle(
         key,
-        [...have, ...(page.rows ?? [])],
+        page,
         page.nextCursor ? { ...next, cursor: page.nextCursor } : null,
+        true,
       );
     } finally {
       fetching.delete(next);
@@ -1317,7 +1319,7 @@ export function createSurface(
     const page = answer.page;
     settle(
       action,
-      page.rows ?? [],
+      page,
       page.nextCursor ? { action, input, cursor: page.nextCursor } : null,
     );
   }
@@ -1631,7 +1633,7 @@ export function createSurface(
       return;
     }
     const page = answer.page;
-    settle(key, page.rows ?? [], page.nextCursor ? { action, input, cursor: page.nextCursor } : null);
+    settle(key, page, page.nextCursor ? { action, input, cursor: page.nextCursor } : null);
   }
 
   const ctx: RenderContext = {

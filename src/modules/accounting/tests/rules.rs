@@ -103,6 +103,7 @@ fn line(account: &str, debit: Option<&str>, credit: Option<&str>) -> NewLine {
 
 fn an_entry(day: &str, lines: Vec<NewLine>) -> NewEntry {
     NewEntry {
+        year_end: None,
         day: Some(day.into()),
         description: "Opening cash".into(),
         lines,

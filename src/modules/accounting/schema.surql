@@ -1,3 +1,8 @@
+-- accounting, schema version 48: resolve wait alerts with their document.
+-- accounting, schema version 47: one workspace limit across companies.
+-- accounting, schema version 45: closed posting waits and year-end budget exclusions.
+-- accounting, schema version 44: optional closing and opening marks.
+--
 -- accounting, schema version 42 (spec 189): an analytic distribution belongs to
 -- the company of the document it splits. One from before is given it.
 --
@@ -66,6 +71,8 @@ DEFINE FIELD OVERWRITE day ON journal_entry TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE period ON journal_entry TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE year_end ON journal_entry TYPE option<string> READONLY
+    ASSERT $value = NONE OR $value IN ['closing', 'opening', 'initial'];
 DEFINE FIELD OVERWRITE description ON journal_entry TYPE string READONLY
     ASSERT string::len(string::trim($value)) > 0;
 -- Written by hand, posted from a document, adjusted in one ledger, or reversed.
@@ -255,6 +262,8 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
     THEN {
         FOR $line IN $after.lines {
             LET $account = type::record('account', record::id($line.account));
+            LET $balance_sheet = $account.kind IN ['asset','liability','equity'];
+            IF $balance_sheet AND $after.year_end = 'opening' { CONTINUE };
             LET $sign = IF $account.kind IN ['income', 'liability', 'equity']
                 THEN -1dec ELSE 1dec END;
             FOR $hit IN (SELECT id, record::id(budget) AS budget, amount, places,
@@ -273,9 +282,17 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
                     ELSE math::sum(array::map(
                         array::filter($line.analytic ?? [], |$p| <string> $hit.analytic = $p.account),
                         |$p| $p.kurus)) / $scale END;
-                IF $own = 0dec { CONTINUE };
-                LET $flat = array::flatten((SELECT VALUE lines FROM journal_entry
-                    WHERE day >= $hit.first_day AND day <= $hit.last_day
+                -- A transfer out does not replenish the limit. A marked
+                -- charge still uses it, and its reversal undoes that charge.
+                IF $own = 0dec OR ($after.year_end != NONE AND
+                    ($sign * $own > 0dec) != ($after.reverses = NONE)) { CONTINUE };
+                -- The block is workspace-wide. Only the aggregate is used.
+                LET $flat = array::flatten((SELECT VALUE
+                    IF year_end = NONE THEN lines
+                    ELSE IF reverses = NONE THEN array::filter(lines, |$l| $sign * ($l.debit - $l.credit) > 0dec)
+                    ELSE array::filter(lines, |$l| $sign * ($l.debit - $l.credit) < 0dec) END
+                    FROM journal_entry WHERE day >= $hit.first_day AND day <= $hit.last_day
+                      AND (!$balance_sheet OR year_end != 'opening')
                       AND (ledger ?? 'VUK') = 'VUK' AND id != $after.id));
                 LET $mine = array::filter($flat, |$l| $l.account = $line.account);
                 LET $prior_balance = IF $hit.analytic = NONE
@@ -779,6 +796,8 @@ DEFINE EVENT OVERWRITE budget_key_stays ON TABLE budget_key
 DEFINE TABLE OVERWRITE journal_draft SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
 DEFINE FIELD OVERWRITE day ON journal_draft TYPE string
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE year_end ON journal_draft TYPE option<string> READONLY
+    ASSERT $value = NONE OR $value IN ['closing', 'opening', 'initial'];
 DEFINE FIELD OVERWRITE description ON journal_draft TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE journal ON journal_draft TYPE string DEFAULT 'general'
@@ -870,6 +889,23 @@ DEFINE INDEX OVERWRITE accrual_source_once ON accrual_line
 DEFINE EVENT OVERWRITE accrual_line_is_kept ON TABLE accrual_line
     WHEN $event = 'UPDATE' OR $event = 'DELETE'
     THEN { THROW '{"code":"accounting.accrual_line_is_kept"}' };
+
+-- A producer waiting for a closed period keeps a finding by document,
+-- separate from posting_intake until the entry actually becomes due.
+DEFINE TABLE OVERWRITE posting_wait SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE document ON posting_wait TYPE string READONLY;
+DEFINE FIELD OVERWRITE reference ON posting_wait TYPE string;
+DEFINE FIELD OVERWRITE day ON posting_wait TYPE string
+    ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE amount ON posting_wait TYPE decimal ASSERT $value > 0dec;
+DEFINE FIELD OVERWRITE company ON posting_wait TYPE record<company> READONLY;
+
+-- The last financial year selected for this company's statements.
+DEFINE TABLE OVERWRITE statement_year SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE company ON statement_year TYPE record<company> READONLY
+    ASSERT record::id($value) = record::id($this.id);
+DEFINE FIELD OVERWRITE first_month ON statement_year TYPE string
+    ASSERT string::matches($value, '^(0[1-9]|1[012])$');
 
 -- recompute
 -- Seed once on upgrade without modifying history. Legacy groups with

@@ -20,7 +20,7 @@ id = "filter"
 type = "Form"
 parent = "root"
 filters = "table"
-submit_label = "accounting.action.show"
+submit_label = "accounting.action.show_sheet"
 
 [[components]]
 id = "at"
@@ -42,6 +42,37 @@ options = ["VUK", "TFRS_IFRS"]
 option_prefix = "accounting.ledger."
 default = "VUK"
 checks = ["required"]
+
+[[components]]
+id = "first_month"
+type = "Field"
+parent = "filter"
+field = "firstMonth"
+label = "accounting.field.first_month"
+input = "choice"
+options = ["01","02","03","04","05","06","07","08","09","10","11","12"]
+default = { saved = "/sheet/firstMonth", company = "/sheet/company" }
+
+[[components]]
+id = "differences"
+type = "Table"
+parent = "root"
+rows = "/sheet/differences"
+when = "/sheet/differences/0"
+
+[[components.columns]]
+field = "number"
+label = "accounting.field.number"
+
+[[components.columns]]
+field = "difference"
+label = "accounting.field.carry_difference"
+grow = true
+
+[[components.columns]]
+field = "advice"
+label = "accounting.field.note"
+grow = true
 
 [[components]]
 id = "table"
@@ -67,3 +98,31 @@ grow = true
 field = "amount"
 label = "accounting.field.amount"
 format = "money"
+
+[[components]]
+id = "excluded_count"
+type = "Metric"
+parent = "root"
+label = "accounting.field.excluded"
+value = "/sheet/excludedCount"
+
+[[components]]
+id = "excluded"
+type = "Table"
+parent = "root"
+rows = "/sheet/excluded"
+row_action = "screen:accounting.entry"
+
+[[components.columns]]
+field = "number"
+label = "accounting.field.number"
+
+[[components.columns]]
+field = "day"
+label = "accounting.field.day"
+format = "date"
+
+[[components.columns]]
+field = "year_end"
+label = "accounting.field.year_end"
+enum_prefix = "accounting.year_end."

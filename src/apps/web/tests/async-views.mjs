@@ -9,6 +9,7 @@ import * as protocol from "../src/protocol.ts";
 import * as writes from "../src/write-key.ts";
 import { asBefore, draftsOf } from "../src/drafts.ts";
 import { fileShelf } from "../src/files.ts";
+import { listAnswer } from "../src/list-answer.ts";
 
 const { createRoot, createMemo, createSignal, flush, onCleanup } = solid;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -225,7 +226,7 @@ function screen(inputs) {
   return setup("surface.tsx", "  const [surfaceId, setSurfaceId]", "  const view =",
     "apply,ctx,dispatch,model,notice,search,narrow,more,refresh,navigation,surfaceId,told,opening: () => navigating !== 0", {
       writeAt: (model, path, value) => ({ ...model, [path.slice(1)]: value }),
-      ...protocol, ...writes, asBefore, draftsOf, fileShelf, quiet: true, section: () => null,
+      ...protocol, ...writes, asBefore, draftsOf, fileShelf, listAnswer, quiet: true, section: () => null,
       home: () => "screen:home", events: {}, t: (key) => key, workspace: () => null,
       loadScreenWords: async () => {}, isRead: () => true, SIGN_IN: "screen:auth.sign-in",
       EXPORT: "export:", PICKER_PAGE: 200, wayIn: () => "", token: () => null,
@@ -1598,6 +1599,25 @@ test("a failed follow-up read leaves the new comment on the record", async () =>
   flush();
   assert.equal(reads, 2);
   assert.deepEqual(view.model().notes, ["first", "sent"]);
+  view.dispose();
+});
+
+test("more rows of a list leave what the screen reads beside them", async () => {
+  const sent = [];
+  const view = screen({ request: async (_, init) => {
+    sent.push(JSON.parse(init.body).action);
+    return Response.json({ rows: [{ n: 3 }], awaitingApproval: true, rejectedFile: null, nextCursor: null });
+  } });
+  const problems = { rows: [{ n: 2 }], rejectedFile: "file", awaitingApproval: null };
+  for (const message of pageOf({ problems, _more: {
+    problems: { action: "imports.problems", input: { job: "one" }, cursor: "2" } } })) view.apply(message);
+  flush();
+  await view.more("problems");
+  flush();
+  assert.equal(sent[0].name, "imports.problems");
+  assert.deepEqual(sent[0].context, { job: "one", cursor: "2" });
+  assert.deepEqual(view.model().problems, { ...problems, rows: [{ n: 2 }, { n: 3 }] });
+  assert.equal(view.model()._more.problems, undefined);
   view.dispose();
 });
 

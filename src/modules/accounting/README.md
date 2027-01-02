@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 43 |
+| Schema version | 56 |
 
 ## What it holds
 
@@ -55,6 +55,15 @@ the ledger's card on the management overview.
   base posting into a closed month needs both grants. The migration labels an
   existing grant VUK and preserves every other field, so it cannot be granted
   a second time under a different stored ledger value.
+  Schema 44 adds an optional year-end mark to entries and held drafts.
+  In schema 45 a closed depreciation month stays in the ledger check by company and document until reopening. Schema 48 resolves its notice when the wait changes or ends.
+  Schema 55 installs the platform event that settles the reader’s list in the wait transaction.
+  Schema 54 groups new depreciation waits per reader and releases each wait when it changes or ends.
+  Schema 52 keeps the last financial year start month per company for both statements.
+  Schema 49 distinguishes initial balances from carries. Only ordinary entries and initial balances contribute to balances. The sheet groups first-month carries against the preceding year end in each company and ledger. Its first month selects the business year. Earnings include prior distributions and transfers in 570/580/590/591. Both statements list omitted entries.
+  Income and profitability exclude both marks. Schema 47 enforces each
+  blocking budget across the workspace. Schema 53 excludes carried assets, liabilities and equity. A marked charge still consumes
+  the limit. Clearing the account at year end does not restore it.
   Schema 43 stores the last seal and its number on `journal_watermark` for
   each company, ledger and journal. The first posting recovers older chains
   from their links and restores the counts for each year. Every insert moves

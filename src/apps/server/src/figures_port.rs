@@ -47,7 +47,7 @@ async fn of_ledger(ctx: &Ctx, asked: &Ask) -> Result<i64> {
     }
     let codes = chart_codes(ctx).await?;
     let matched = named(&codes, &asked.account)?;
-    let trial = statements::trial_balance(
+    let sums = statements::statement_sums(
         ctx,
         Range {
             from: Some(asked.from.clone()),
@@ -57,18 +57,18 @@ async fn of_ledger(ctx: &Ctx, asked: &Ask) -> Result<i64> {
     )
     .await?;
     let mut sum = Decimal::ZERO;
-    for row in &trial.rows {
-        if row.code.is_empty() {
+    for (account, (debit, credit)) in sums {
+        if account.is_empty() {
             continue;
         }
-        let code = row.code.to_ascii_uppercase();
+        let code = account.to_ascii_uppercase();
         if !matched.iter().any(|one| one == &code) {
             continue;
         }
         let part = match asked.function.as_str() {
-            "DEBIT" => row.debit,
-            "CREDIT" => row.credit,
-            "BALANCE" => row.balance,
+            "DEBIT" => debit,
+            "CREDIT" => credit,
+            "BALANCE" => debit - credit,
             _ => {
                 return Err(AppError::new("formula.bad_call").with("name", asked.function.clone()));
             }

@@ -2402,3 +2402,23 @@ async fn refused_lists_leave_a_typed_product_code_for_a_price_rule() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn year_turn_tiles_keep_first_balances_and_sales() {
+    use xlarge_platform::account_figures::evaluate_tile;
+    let s = Shop::open("accounting").await;
+    for (day, mark, debit, credit, amount) in [
+        ("2026-01-01", "initial", "100", "500", "50"),
+        ("2026-06-01", "ordinary", "100", "600", "10"),
+        ("2026-12-31", "closing", "600", "100", "10"),
+        ("2026-12-31", "closing", "500", "100", "50"),
+        ("2027-01-01", "opening", "100", "500", "60"),
+    ] {
+        s.do_it("accounting.add_simple_entry",json!({"day":day,"description":"Books","yearEnd":mark,"debitAccount":debit,"creditAccount":credit,"amount":amount})).await;
+    }
+    let ctx = s.owner().await;
+    for (code, year, expected) in [("100", 2026, 6000), ("600", 2026, -1000), ("100", 2027, 0)] {
+        let formula = format!(r#"BALANCE("{code}", "{year}-01-01", "{year}-12-31")"#);
+        assert_eq!(evaluate_tile(&ctx, &formula).await.unwrap(), expected);
+    }
+}

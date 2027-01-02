@@ -222,7 +222,6 @@ pub(crate) async fn entries_of_partner(
     entries_of_partner_in(handle, partner, to, LedgerKind::VUK).await
 }
 
-/// A partner's entries in one ledger, to `to` (spec 204).
 pub(crate) async fn entries_of_partner_in(
     handle: &Handle,
     partner: &str,
@@ -330,6 +329,7 @@ pub(crate) async fn add_entry_posted(
         handle,
         &ctx.principal().user,
         Draft {
+            year_end: super::year_end(input.year_end),
             day,
             description,
             source: "manual",
@@ -388,6 +388,7 @@ pub async fn add_simple_entry(ctx: &Ctx, input: crate::model::SimpleEntry) -> Re
     add_entry(
         ctx,
         NewEntry {
+            year_end: input.year_end,
             day: input.day,
             description: input.description,
             lines: vec![

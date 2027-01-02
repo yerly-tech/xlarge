@@ -72,6 +72,9 @@ pub(crate) async fn books(
 ) -> Result<(Decimal, Decimal)> {
     let (mut revenue, mut cost) = (Decimal::ZERO, Decimal::ZERO);
     for entry in ledger::entries_in_ledger(handle, Some(from), to, ledger).await? {
+        if !entry.counts_in_balance() {
+            continue;
+        }
         for line in &entry.lines {
             let code = line.account.as_str();
             if under(code, "600") || under(code, "601") {
@@ -200,7 +203,8 @@ pub async fn profitability_in(
 /// What customers owed at the end of a day: the balance of 120.
 async fn owed_on(handle: &Handle, day: &str) -> Result<Decimal> {
     let mut owed = Decimal::ZERO;
-    for entry in ledger::entries_in(handle, None, day).await? {
+    let entries = ledger::entries_in(handle, None, day).await?;
+    for entry in entries.into_iter().filter(|e| e.counts_in_balance()) {
         for line in &entry.lines {
             if under(&line.account, "120") {
                 owed += line.debit - line.credit;

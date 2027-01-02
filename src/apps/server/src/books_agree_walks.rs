@@ -1409,3 +1409,20 @@ fn invoice_totals(inv: &Value) {
     }
     assert_eq!(sum(rows(&inv["vatByRate"]), "vat"), d(&inv["vat"]));
 }
+
+#[tokio::test]
+async fn year_turn_tax_tags_ignore_the_journal_close() {
+    let y = Year::start().await;
+    y.server
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-12-31T09:00:00Z").expect("fixed"));
+    let partner = y.partner("TRY", "customer").await;
+    let invoice = y
+        .invoice(&partner, "TRY", D::ONE, D::from(100), false)
+        .await;
+    assert!(!invoice.is_null());
+    let before = y.required("invoice.tax_by_tag", json!({})).await;
+    assert!(d(&rows(&before)[0]["vat"]) > D::ZERO);
+    y.required("accounting.add_simple_entry",json!({"day":"2026-12-31","description":"Close VAT","debitAccount":"391","creditAccount":"500","amount":"10","yearEnd":"closing"})).await;
+    assert_eq!(y.required("invoice.tax_by_tag", json!({})).await, before);
+}

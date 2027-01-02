@@ -97,6 +97,17 @@ function laidOut(component: unknown, width: number, registry?: ComponentRegistry
     }];
   }
   if (type === "Card" && width < NARROW) return card(component);
+  // The renderer understands data bindings, but the saved filter also
+  // names the company to send when the person asks again.
+  const fallback = component["default"];
+  if (type === "Field" && isObject(fallback)) {
+    if (typeof fallback["saved"] === "string" && typeof fallback["company"] === "string") {
+      return [{ ...component, default: { "@path": fallback["saved"] }, savedCompany: fallback["company"] }];
+    }
+    if (typeof fallback["yearStartOf"] === "string" && typeof fallback["path"] === "string") {
+      return [{ ...component, default: { "@path": fallback["path"] }, serverStart: true }];
+    }
+  }
   return [table(component, width)];
 }
 

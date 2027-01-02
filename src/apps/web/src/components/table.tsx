@@ -1,5 +1,6 @@
 // A list as a table or a board. Moved out of renderer.tsx (spec 213, 1D).
 
+import { listKey } from "../list-answer";
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, MORE, type Component } from "../protocol";
@@ -337,7 +338,7 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   // their next page. A button rather than rows that arrive as somebody
   // scrolls: a person can see there is more, choose to ask, and reach the
   // bottom of what they have — and a test can press it and count.
-  const key = () => String(p().rows ?? "").replace(/^\//, "");
+  const key = () => listKey(String(p().rows ?? ""));
   const fault = () => props.ctx.listFault(key());
   const hasMore = createMemo(() => atPath(props.ctx.model(), `/${MORE}/${key()}`) != null);
   // The next page asked for: rows stand in for it until the list changes.

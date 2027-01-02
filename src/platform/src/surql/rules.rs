@@ -330,7 +330,11 @@ fn colons_tight(text: &str) -> String {
 ///
 /// The later entries are not named in the spec's list. A secret-shaped field
 /// on each one is why they are here.
-pub const PRIVATE: [&str; 76] = [
+pub const PRIVATE: [&str; 79] = [
+    // Internal state for company statements and depreciation retries.
+    "statement_year",
+    "posting_wait",
+    "asset_review",
     "app_user",
     "session",
     "login_code",

@@ -186,3 +186,4 @@
 "audit.kind.expense_claim" = "Spesenabrechnung"
 "audit.kind.expense_line" = "Ausgabe"
 "erasure.kind.expense_line" = "Ausgabenposition"
+"expense.field.posted_on" = "Buchungsdatum"

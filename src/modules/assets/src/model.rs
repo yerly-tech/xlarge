@@ -58,6 +58,9 @@ pub struct AssetRow {
     pub expense_account: String,
     pub depreciation_account: String,
     pub acquired_on: String,
+    pub first_month: Option<String>,
+    #[serde(skip_serializing)]
+    pub(crate) first_month_chosen: Option<bool>,
     pub cost: Decimal,
     pub salvage: Decimal,
     pub life_months: i64,
@@ -74,6 +77,7 @@ pub struct AssetRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listed {
+    pub pending: usize,
     #[serde(flatten)]
     pub row: AssetRow,
     pub holder_name: Option<String>,
@@ -84,6 +88,8 @@ pub struct Listed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanMonth {
+    pub review: bool,
+    pub carried: bool,
     /// `2026-11`.
     pub month: String,
     pub amount: Decimal,
@@ -119,6 +125,7 @@ pub struct CustodyShown {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
+    pub needs_review: bool,
     #[serde(flatten)]
     pub listed: Listed,
     /// Not `rows`: an answer with rows is read as a list.
@@ -143,6 +150,7 @@ pub struct NewAsset {
     /// The category, by its id or its name.
     pub category: String,
     pub acquired_on: String,
+    pub first_month: Option<String>,
     pub cost: Decimal,
     #[serde(default)]
     pub salvage: Option<Decimal>,
@@ -166,6 +174,7 @@ pub struct AssetChange {
     pub category: Option<String>,
     #[serde(default)]
     pub acquired_on: Option<String>,
+    pub first_month: Option<String>,
     #[serde(default)]
     pub cost: Option<Decimal>,
     #[serde(default)]
@@ -226,10 +235,20 @@ pub struct Depreciating {
     pub month: Option<String>,
 }
 
-/// What a run of depreciation did for one month.
+/// A month left for a later run.
+#[derive(Debug, Clone, Serialize)]
+pub struct Waiting {
+    pub id: String,
+    pub code: String,
+    pub month: String,
+    pub reason: String,
+}
+
+/// What a run of depreciation did through the requested month.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Depreciated {
+    pub waiting: Vec<Waiting>,
     pub month: String,
     pub posted: usize,
     pub already: usize,

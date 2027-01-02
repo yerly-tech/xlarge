@@ -17,6 +17,95 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
 
+/// Coordinate the date of an outbox entry with a concurrent fiscal close.
+/// Periods are workspace-wide. An absent period (also without books) is open.
+/// Bind the requested month as $month and use $month_closed in this transaction.
+pub const CHECK_MONTH: &str = "
+    LET $month_closed = IF schema::table::exists('fiscal_period') {
+        UPSERT type::record('fiscal_period_key', $month) SET at = time::now();
+        (SELECT VALUE state FROM type::record('fiscal_period', $month))[0] = 'closed'
+    } ELSE { false };";
+
+/// Resolve the keys again inside the notification write. A wait can be
+/// settled or corrected after the night job reads its findings.
+pub(crate) const LIVE_WAITS: &str = "
+    SELECT document, day, string::concat(reference, ' (', string::slice(day, 0, 7), ')') AS label
+    FROM posting_wait WHERE company = type::record('company', $company)
+        AND (document IN $keys OR document IN $old) ORDER BY day, document";
+
+/// One running list of the closed months a producer still owes the books.
+pub const WAITS: crate::notify::ItemList = crate::notify::ItemList {
+    rule: "accounting.waits",
+    code: "accounting.alert.waits",
+    more_code: "accounting.alert.more_waits",
+    link: "screen:accounting.findings",
+    level: crate::notify::Level::Danger,
+};
+
+/// The event that takes a settled wait off its readers' notices. The platform
+/// writes it, so no schema file names it: whoever removes what a workspace
+/// carries and this build does not define has to ask here too.
+pub fn wait_notices_rule() -> String {
+    let settle = WAITS.settle(
+        "SELECT VALUE string::concat(reference, ' (', string::slice(day, 0, 7), ')')
+        FROM posting_wait WHERE company = $before.company AND document IN $remaining
+        ORDER BY day, document LIMIT 10",
+    );
+    format!("DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
+        WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND
+            ($before.amount != $after.amount OR $before.day != $after.day OR $before.reference != $after.reference))
+        THEN {{
+            LET $company = record::id($before.company);
+            LET $item = $before.document;
+            {settle}
+            -- Release individual notices created by earlier versions too.
+            LET $key = string::concat('accounting.wait:', $company, ':', $item);
+            UPDATE notification SET read_at = read_at ?? time::now(), rule = NONE
+                WHERE rule = $key AND (company = NONE OR company = $company);
+        }};")
+}
+
+/// Install only after the ledger creates posting_wait. A workspace without
+/// books must not acquire that table merely by installing the platform.
+pub async fn install_wait_notices(handle: &crate::db::Handle) -> Result<()> {
+    crate::schema::apply_when_changed(handle, "books__wait_notices", &wait_notices_rule()).await?;
+    Ok(())
+}
+
+/// Keep one finding while a producer has to retry a closed period. Use
+/// after CHECK_MONTH with the same bindings as statement(). The fiscal
+/// period key serializes reopening, retry and removal of the finding.
+pub const TRACK_WAIT: &str = "
+    IF schema::table::exists('posting_wait') {
+        IF $month_closed {
+            UPSERT type::record('posting_wait', $books_document) SET
+                document = $books_document, reference = $books_reference,
+                day = $books_day, amount = <decimal> $books_amount,
+                company = type::record('company', $books_company);
+        } ELSE {
+            DELETE type::record('posting_wait', $books_document)
+                WHERE company = type::record('company', $books_company);
+        };
+    };";
+
+/// The version-guarded edit has already selected $asset. Keep only waits
+/// for months still present and payable in the corrected plan.
+pub const RECONCILE_WAITS: &str = "
+    IF schema::table::exists('posting_wait') {
+        LET $prefix = string::concat('fixed_asset:', $id, ':');
+        DELETE posting_wait WHERE company = ($asset.company ?? company:the)
+            AND string::starts_with(document, $prefix) AND document NOT IN $due;
+    };";
+
+/// A retirement cancels outstanding depreciation from that month on.
+/// The caller has just retired $asset under the company and version guard.
+pub const RETIRE_WAITS: &str = "
+    IF schema::table::exists('posting_wait') {
+        LET $prefix = string::concat('fixed_asset:', $id, ':');
+        DELETE posting_wait WHERE company = ($asset.company ?? company:the)
+            AND string::starts_with(document, $prefix) AND day >= $retired_month;
+    };";
+
 /// The event: an entry is due in the books.
 pub const DUE: &str = "books.entry_due";
 

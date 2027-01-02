@@ -504,7 +504,9 @@ fn every_label_a_screen_shows_has_words_in_every_language() {
 /// No screen reads `/<key>/rows` of its own query or of one of its reads: the
 /// door keeps an answer's `rows` as the whole of what lands under the key, so
 /// `/<key>/rows` is never there and the table it fills is always empty, and a
-/// `when` beside it on the same answer is never set. It was so for three
+/// `when` beside it on the same answer is never set. (Where a screen reads a
+/// field beside the rows, the door itself sends the table to `/<key>/rows`; the
+/// screen still says `/<key>`.) It was so for three
 /// slots of three specs (091, 094, 110) before this said so; answer
 /// `items` beside other fields instead.
 #[test]
@@ -536,6 +538,76 @@ fn no_screen_reads_rows_inside_an_answer_the_door_keeps_as_its_rows() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A list whose screen also reads a field beside the rows lies under its key
+/// as an object, `{rows, …}`, and the door tells the table where the rows went
+/// and nothing else. So on such a screen only a table may read the list
+/// itself: a picker, a chart or a first row's `when` would find no array.
+#[test]
+fn only_a_table_reads_a_list_that_has_a_field_read_beside_its_rows() {
+    let mut wrong = Vec::new();
+    let mut lists = Vec::new();
+    for (surface, text) in super::surfaces() {
+        let def = xlarge_catalog::SurfaceDef::parse(text).expect("a surface");
+        for read in def.query.iter().chain(&def.reads) {
+            let (list, inside) = (format!("/{}", read.key()), format!("/{}/", read.key()));
+            let (mut beside, mut tables, mut others) = (false, false, Vec::new());
+            for component in &def.components {
+                for (property, value) in &component.properties {
+                    // A place in the list is the list: `/list/0/id`.
+                    let reads_the_list = |path: &str| {
+                        path == list
+                            || path.strip_prefix(&inside).is_some_and(|rest| {
+                                rest.split('/')
+                                    .next()
+                                    .is_some_and(|name| name.parse::<usize>().is_ok())
+                            })
+                    };
+                    match (property.as_str(), value) {
+                        ("rows", toml::Value::String(path))
+                            if component.component_type == xlarge_catalog::component::TABLE
+                                && *path == list =>
+                        {
+                            tables = true;
+                        }
+                        // One record, and not a list's rows.
+                        ("record" | "pair" | "board", _) => {}
+                        ("from", toml::Value::String(from)) if from == read.key() => {
+                            others.push(format!("{surface}: {}.{property}", component.id));
+                        }
+                        (_, toml::Value::String(path)) if reads_the_list(path) => {
+                            others.push(format!("{surface}: {}.{property}", component.id));
+                        }
+                        (_, toml::Value::String(path)) if path.starts_with(&inside) => {
+                            beside = true;
+                        }
+                        ("default", toml::Value::Table(from)) => {
+                            beside |= from.values().any(|path| {
+                                path.as_str().is_some_and(|path| path.starts_with(&inside))
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if beside && tables {
+                lists.push(surface);
+            }
+            if beside {
+                wrong.append(&mut others);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    for named in [
+        "accounting.balance_sheet",
+        "accounting.entries",
+        "accounting.income_statement",
+        "imports.job",
+    ] {
+        assert!(lists.contains(&named), "{named}: {lists:?}");
+    }
 }
 
 /// Every entry a module puts on the month (spec 111) names a read of its own

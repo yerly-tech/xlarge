@@ -7,8 +7,8 @@
 
 [[module]]
 key = "accounting"
-schema_version = 43
-schema_sha256 = "598244704516524203dd922b61ab519a0a90cfd3d0f97b4dc2185c526f545113"
+schema_version = 56
+schema_sha256 = "47b9c45e422dbd94cd734d33f07ac51c2e76c7763e92eca20d393a3ecfa14c37"
 extends_sha256 = "d33969d828d373e43846a5e447071a6ab3b1859bd5026c08cabfc0aaae3b6682"
 
 [[module]]
@@ -19,8 +19,8 @@ extends_sha256 = "ba1cf37d703bb7532828e9dea5b8d66bec5d82ca61e8897700c402a6aa3b39
 
 [[module]]
 key = "assets"
-schema_version = 2
-schema_sha256 = "1b631190ce8ed6ac3c4f42d6f6fa5bda15c985ca0f86fcc4442d606b83559c9e"
+schema_version = 6
+schema_sha256 = "0262f1284f634244a6ef44d2630fb30fd1e8e06e35b20f84918d20cbe3fcc4b0"
 extends_sha256 = "13ce359cac5b0fa235c22b50f331f9e68d98602241a899e1ea6b821eedb0fe4f"
 
 [[module]]
@@ -145,8 +145,8 @@ extends_sha256 = "8cfb310a2ae9622c49c14aacc0219d0e79cf457377336e741f959e719afaba
 
 [[module]]
 key = "expense"
-schema_version = 9
-schema_sha256 = "e84358bae0101e9725f910c59eabfac0824a908e0b34ac4cd07a0bccf2833dce"
+schema_version = 10
+schema_sha256 = "d6c69bf52a3fa6630c4018e47d9a34cd7a0fd750761e8f8ab645e560071e0e56"
 extends_sha256 = "fad97bf4bafc09f1a53af40f273ce082aef1a0a6f473d53383fe97633fd852df"
 
 [[module]]
@@ -169,8 +169,8 @@ extends_sha256 = "f5aa88f5bdfe6abe11fa6451fd5ed42cf836e09334d6d9ff955eb017933dab
 
 [[module]]
 key = "identity"
-schema_version = 138
-schema_sha256 = "4b6ea54293db513cc14adc0e1bdd83c493c06a727d4974a5a76438f7551357e0"
+schema_version = 139
+schema_sha256 = "ea5640067ff5536b2b03c2550bd3cbe1a57faedf896ee898c2d1e06c0fdfdbc9"
 
 [[module]]
 key = "inspection"

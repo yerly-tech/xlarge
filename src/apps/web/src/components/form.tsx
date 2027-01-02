@@ -1,10 +1,11 @@
 // A form, its matrix and variants, the signature from this computer, and a form in steps.
 // Moved out of renderer.tsx (spec 213, 1D).
 
+import { listKey } from "../list-answer";
 import { createEffect, createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, type AppError, type Component } from "../protocol";
-import { draftKey, figureIn, refusals, typedInto, withDefaults } from "../checks";
+import { draftKey, figureIn, refusals, startsItself, typedInto, withDefaults } from "../checks";
 import { refusalText } from "../i18n";
 import { GRID } from "../drafts";
 import { onceFree, typingIn } from "../typing";
@@ -613,7 +614,12 @@ function Form(props: {
             for (const [name, given] of Object.entries(held)) {
               if (given !== undefined && given !== null && given !== "") asked[name] = given;
             }
-            props.ctx.narrow(String(tp.rows ?? "").replace(/^\//, ""), tp.searchAction, asked);
+            // An emptied start is the server's again, and shows its day.
+            for (const field of fields) {
+              const key = draftKey(field);
+              if (startsItself(field) && props.ctx.draft()[key] === "") props.ctx.setDraft(key, undefined);
+            }
+            props.ctx.narrow(listKey(String(tp.rows ?? "")), tp.searchAction, asked);
           }
           return;
         }

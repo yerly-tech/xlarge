@@ -53,7 +53,7 @@ async fn apply_and_reconcile(
 }
 
 /// The events, functions and parameters this build defines in a workspace,
-/// read out of the files the binary carries.
+/// read out of the files the binary carries and the rules the platform writes.
 pub fn defined_by_this_build(product: &dyn Product) -> BTreeSet<(&'static str, String)> {
     // A manifest that does not parse has stopped the build before this; the
     // removal below asks again and stops on it.
@@ -77,7 +77,9 @@ fn taken_back_rules(product: &dyn Product) -> Result<String> {
 fn defined_with(product: &dyn Product, rules: &str) -> BTreeSet<(&'static str, String)> {
     use xlarge_platform::scan::{Token, surql_tokens};
     let word = |token: Option<&Token>, w: &str| matches!(token, Some(Token::Ident(found)) if found.eq_ignore_ascii_case(w));
-    let mut texts = vec![identity::SCHEMA];
+    // Named for a table of the ledger's: without the ledger it defines nothing.
+    let waits = xlarge_platform::books::wait_notices_rule();
+    let mut texts = vec![identity::SCHEMA, &waits];
     texts.extend(product.schema_texts());
     texts.push(rules);
     let mut out = BTreeSet::new();

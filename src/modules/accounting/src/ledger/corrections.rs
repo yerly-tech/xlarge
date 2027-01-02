@@ -17,6 +17,7 @@ use super::{AnalyticBit, Draft, DraftLine, JOURNALS, a_day, by_code, scope, tidy
 
 #[derive(Deserialize, SurrealValue)]
 struct AdjustmentBase {
+    year_end: Option<String>,
     id: String,
     company: String,
     document: Option<String>,
@@ -29,7 +30,7 @@ async fn adjustment_base(handle: &Handle, id: &str) -> Result<AdjustmentBase> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, record::id(company) AS company, document,
+            "SELECT record::id(id) AS id, record::id(company) AS company, year_end, document,
                     journal ?? 'general' AS journal
              FROM type::record('journal_entry', $id)
              WHERE {READ_IN} AND (ledger ?? 'VUK') = 'VUK'
@@ -70,6 +71,7 @@ async fn adjustment_by_key(
 }
 
 struct LedgerAdjustment {
+    year_end: Option<String>,
     day: String,
     description: String,
     reason: String,
@@ -140,7 +142,7 @@ async fn write_ledger_adjustment(
              }});
              CREATE type::record('journal_entry', $id) SET ledger = $ledger,
                  number = $number, day = $day, period = $period,
-                 description = $description, source = $source, journal = $journal,
+                 year_end = $year_end ?? NONE, description = $description, source = $source, journal = $journal,
                  company = type::record('company', $company), reason = $reason,
                  posting = $posting,
                  adjusts = IF ($adjusts ?? NONE) = NONE THEN NONE
@@ -156,6 +158,7 @@ async fn write_ledger_adjustment(
         .bind("seal_amount", seal_amount)
         .bind("id", id.clone())
         .bind("day", draft.day)
+        .bind("year_end", draft.year_end)
         .bind("period", period)
         .bind("description", draft.description)
         .bind("reason", draft.reason)
@@ -290,6 +293,7 @@ pub async fn adjust(ctx: &Ctx, input: NewAdjustment) -> Result<Entry> {
             description: reason.clone(),
             reason,
             posting: posting.clone(),
+            year_end: base.year_end,
             adjusts: Some(base.id),
             reverses: None,
             document: base.document,
@@ -470,6 +474,7 @@ async fn correct_entry(
                 description,
                 reason: reason.ok_or_else(|| AppError::new("field.required").on_field("reason"))?,
                 posting: format!("reversal:{}", found.id),
+                year_end: found.year_end,
                 adjusts: None,
                 reverses: Some(found.id.clone()),
                 document,
@@ -482,6 +487,7 @@ async fn correct_entry(
         .await
     } else {
         let reversal = Draft {
+            year_end: found.year_end,
             day: day.to_string(),
             description,
             source: "reversal",

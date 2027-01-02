@@ -52,6 +52,7 @@
 "dashboards.kind.chart" = "Çizelge"
 "dashboards.kind.list" = "Liste"
 "dashboards.kind.formula" = "Formül"
+"dashboards.help.formula" = "Seçtiğiniz tarih aralığındaki formül o günlerdeki hareketi gösterir, belirli bir günün sonundaki bakiyeyi görmek için bilançoda o tarihi seçin."
 "dashboards.field.formula" = "Formül"
 "dashboards.ready.accounting" = "Muhasebe"
 "dashboards.ready.sales" = "Satış"

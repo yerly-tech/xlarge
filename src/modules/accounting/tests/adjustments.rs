@@ -124,6 +124,7 @@ async fn base(world: &World) -> Result<String> {
     let written = ledger::add_entry(
         &world.accountant,
         NewEntry {
+            year_end: None,
             day: Some("2026-09-10".into()),
             description: "Invoice base".into(),
             lines: vec![
@@ -500,6 +501,7 @@ async fn a_lock_exception_names_one_ledger_and_dual_posting_needs_both() -> Resu
     let paired = ledger::add_entry(
         &world.accountant,
         NewEntry {
+            year_end: None,
             day: Some("2026-09-12".into()),
             description: "Needs both ledgers".into(),
             lines: vec![
