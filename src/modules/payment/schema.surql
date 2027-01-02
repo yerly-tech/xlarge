@@ -1,3 +1,5 @@
+-- payment, schema version 25: index order receipts by document for advance review.
+-- payment, schema version 23: an order keeps every receipt and one open request.
 -- payment, schema version 22: review provider returns and release withdrawn courses.
 -- payment, schema version 21: refund decisions and provider reconciliation.
 -- payment, schema version 20: a payment keeps the balance when a review closes.
@@ -206,11 +208,13 @@ DEFINE FIELD OVERWRITE dealt_by ON payment_transaction TYPE option<record<app_us
     ASSERT ($value != NONE) = ($this.dealt_at != NONE);
 DEFINE FIELD OVERWRITE created_at ON payment_transaction TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON payment_transaction TYPE int DEFAULT 1;
+-- Receipt history for a particular order, including its refunded parts.
+DEFINE INDEX OVERWRITE payment_transaction_by_document ON payment_transaction FIELDS document_id, document_kind;
 DEFINE INDEX OVERWRITE payment_transaction_link ON payment_transaction FIELDS link UNIQUE;
--- An invoice or a withdrawn course releases its place. Earlier links
+-- An invoice, order or withdrawn course releases its place. Earlier links
 -- and provider notices still address the original transaction.
 DEFINE FIELD OVERWRITE document_slot ON payment_transaction TYPE option<string>
-    VALUE IF ($this.document_kind = 'invoice' AND $this.state != 'pending')
+    VALUE IF ($this.document_kind IN ['invoice', 'order'] AND $this.state != 'pending')
           OR ($this.document_kind = 'course' AND $this.taken_back = true) THEN NONE
           ELSE string::concat($this.document_kind, ':', $this.document_id) END;
 DEFINE INDEX OVERWRITE payment_transaction_document ON payment_transaction
@@ -245,6 +249,12 @@ DEFINE EVENT OVERWRITE payment_transaction_refund_matches ON TABLE payment_trans
 -- A partial refund may be finished. A closed cart page can receive late money for review.
 DEFINE EVENT OVERWRITE payment_transaction_moves ON TABLE payment_transaction
     WHEN $event = "UPDATE" AND $before.state != $after.state
+         AND !($before.state = 'failed' AND $after.state = 'done'
+              AND $before.document_kind IN ['order','quote'] AND $after.document_kind='order'
+              AND $after.advance_due=true AND $before.dealt_at=NONE
+              AND (($before.provider='transfer' AND $before.unrecorded='payment.transfer_retired')
+                OR ($before.provider='paytr' AND $after.provider_ref!=NONE
+                    AND type::record('payment_try',$after.provider_ref).unplaced='payment.paytr_closed')))
          AND !($before.state = 'failed' AND $after.state = 'done'
               AND $before.provider = 'iyzico' AND $before.document_kind = 'cart'
               AND string::starts_with($before.document_id, 'closed:')
@@ -400,4 +410,7 @@ DEFINE INDEX OVERWRITE card_charge_once ON card_charge FIELDS idempotency_key UN
 -- Older rows without a company get their place when the company is filled.
 UPDATE payment_transaction SET version += 1
     WHERE company != NONE AND document_slot = NONE
-      AND (document_kind != 'invoice' OR state = 'pending');
+      AND (document_kind NOTINSIDE ['invoice','order'] OR state = 'pending');
+-- Only an open request occupies the order slot. Keep all earlier receipts.
+UPDATE payment_transaction SET version += 1
+    WHERE document_kind = 'order' AND state != 'pending' AND document_slot != NONE;

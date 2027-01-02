@@ -725,6 +725,9 @@ pub async fn confirm(ctx: &Ctx, input: Matching) -> Result<Line> {
         }
         return Err(error);
     }
+    if found.direction == "in" {
+        xlarge_module_invoice::published::refresh_paid_advance(ctx, input.invoice.trim()).await;
+    }
     line(handle, &found.id).await
 }
 
@@ -759,6 +762,11 @@ pub async fn undo(ctx: &Ctx, at: At) -> Result<Line> {
             return Err(err);
         }
         open_again(ctx, &found, None).await?;
+    }
+    if found.direction == "in"
+        && let Some(invoice) = &found.invoice
+    {
+        xlarge_module_invoice::published::refresh_paid_advance(ctx, invoice).await;
     }
     line(handle, &found.id).await
 }

@@ -1,3 +1,5 @@
+-- invoice, schema version 44: a separately confirmed advance can leave
+-- customer credit once, on the invoice originally issued for that payment.
 -- invoice, schema version 43: keep allocated net and taxes on return lines,
 -- VAT and withholding on price note lines and base withholding on notes.
 -- The invoice version orders reversals even when a return was opened
@@ -1064,6 +1066,8 @@ DEFINE FIELD OVERWRITE held ON invoice_payment TYPE decimal COMPUTED {
         - <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE payment = $payment);
 };
 DEFINE INDEX OVERWRITE invoice_payment_of ON invoice_payment FIELDS invoice;
+DEFINE FIELD OVERWRITE reviewed_advance ON invoice_payment TYPE option<record<invoice_down_payment>> READONLY;
+DEFINE INDEX OVERWRITE invoice_reviewed_advance ON invoice_payment FIELDS reviewed_advance UNIQUE;
 DEFINE EVENT OVERWRITE invoice_payment_within_what_is_open ON TABLE invoice_payment
     WHEN $event = "CREATE"
     THEN {
@@ -1073,7 +1077,14 @@ DEFINE EVENT OVERWRITE invoice_payment_within_what_is_open ON TABLE invoice_paym
         IF ($after.invoice.kind ?? 'sale') = 'return' {
             THROW '{"code":"invoice.return_is_not_a_receivable","field":"invoice"}'
         };
-        IF $after.invoice.owed < 0dec {
+        IF $after.reviewed_advance != NONE {
+            IF $after.invoice.kind != 'down_payment'
+                OR $after.reviewed_advance.invoice != $after.invoice
+                OR $after.reviewed_advance.order != $after.invoice.sales_order
+                OR $after.amount * math::pow(10, $after.invoice.places) > $after.reviewed_advance.gross_minor {
+                THROW '{"code":"invoice.pays_more_than_open","field":"amount"}'
+            }
+        } ELSE IF $after.invoice.owed < 0dec {
             THROW '{"code":"invoice.pays_more_than_open","field":"amount"}'
         };
     };
