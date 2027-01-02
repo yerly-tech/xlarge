@@ -470,3 +470,58 @@ fn an_empty_or_negative_line_discount_is_no_refusal() -> Result<()> {
     assert_eq!(refused.field.as_deref(), Some("discount"));
     Ok(())
 }
+
+/// The largest file there is: what the network may answer at once, and what the
+/// door takes as an action, are both this many bytes. Whatever it is filled
+/// with, it is read to its end or refused, in a time that grows with its size
+/// and not with its square. Each shape here is under two seconds in a debug
+/// build; one that went wrong would take minutes.
+#[test]
+fn the_largest_file_of_any_shape_is_read_to_its_end() {
+    let most = xlarge_platform::egress::MOST_BYTES;
+    let filled = |one: &str, before: &str| {
+        let file = plain();
+        let many = one.repeat((most - file.len()) / one.len());
+        file.replacen(before, &format!("{many}{before}"), 1)
+    };
+    let deep = (most - plain().len()) / "<a></a>".len();
+    let deep = ["<a>".repeat(deep), "</a>".repeat(deep)].concat();
+    for (shape, file, lines) in [
+        ("empty elements", filled("<a/>", "<cac:TaxTotal>"), Some(1)),
+        (
+            "empty elements in a line",
+            filled("<a/>", "<cac:Item>"),
+            Some(1),
+        ),
+        (
+            "empty lines",
+            filled("<InvoiceLine/>", "<cac:InvoiceLine>"),
+            Some(149_000),
+        ),
+        (
+            "one in another",
+            plain().replacen("<cac:TaxTotal>", &format!("{deep}<cac:TaxTotal>"), 1),
+            Some(1),
+        ),
+        ("never closed", filled("<a>", "<cac:TaxTotal>"), None),
+        (
+            "comments never closed",
+            filled("<!--", "<cac:TaxTotal>"),
+            None,
+        ),
+        ("comments in a name", filled("<!---->", "North<"), Some(1)),
+        ("entities never closed", filled("&#0", "North<"), Some(1)),
+        ("attributes", filled(" a=''", " currencyID"), Some(1)),
+    ] {
+        assert!(
+            file.len() > most - 20 && file.len() <= most,
+            "{shape}: {}",
+            file.len()
+        );
+        let read = peppol::draft(&file).ok().map(|drafted| drafted.lines.len());
+        match lines {
+            Some(least) => assert!(read.is_some_and(|read| read >= least), "{shape}: {read:?}"),
+            None => assert_eq!(read, None, "{shape}"),
+        }
+    }
+}
