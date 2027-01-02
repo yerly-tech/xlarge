@@ -113,11 +113,14 @@ pub fn definitions() -> Vec<EffectDef> {
             LET $books_reference = $input.reference ?? $input.sku ?? '';
             LET $books_partner = NONE;
             LET $books_company = record::id($move_company);
-            LET $books_amount = math::abs(
-                (SELECT VALUE value FROM stock_move_cost WHERE move = $line)[0] ?? 0dec);
+            -- What was found is worth this, and what is missing cost it, with the
+            -- sign the shelf line has.
+            LET $books_value = (SELECT VALUE value FROM stock_move_cost WHERE move = $line)[0] ?? 0dec;
+            LET $books_amount = IF $to_kind = 'internal' THEN $books_value ELSE 0dec - $books_value END;
             LET $books_lines = SELECT record::id(product) AS product,
                     product.sku AS sku, product.name AS name,
-                    <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost
+                    <string> math::abs(qty) AS qty,
+                    <string> (IF $to_kind = 'internal' THEN value ELSE 0dec - value END) AS cost
                 FROM stock_move_cost WHERE move = $line;
         ",
             stopped: "",

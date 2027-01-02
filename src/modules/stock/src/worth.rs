@@ -26,8 +26,8 @@ pub struct Worth {
     pub name: String,
     /// On every shelf of this company.
     pub qty: Decimal,
-    /// The moving average on that day; none for stock nothing was ever paid
-    /// for.
+    /// The moving average on that day, also of a shelf below zero that
+    /// carries a value; none for stock nothing was ever paid for.
     pub average: Option<Decimal>,
     /// At the moving average: what the books say.
     pub value: Decimal,
@@ -208,7 +208,8 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                     qty: sum.qty,
                     value: sum.value,
                     fifo: sum.fifo,
-                    average: (sum.qty > Decimal::ZERO && sum.qty > sum.unvalued)
+                    average: ((sum.qty > Decimal::ZERO && sum.qty > sum.unvalued)
+                        || (sum.qty < Decimal::ZERO && sum.value < Decimal::ZERO))
                         .then(|| sum.value / sum.qty),
                     unvalued: sum.unvalued,
                 })

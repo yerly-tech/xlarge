@@ -445,6 +445,7 @@ fn move_body(books: &str) -> String {
                  count_checked = $check_count ?? NONE,
                  qty = type::decimal($qty), reason = $reason,
                  value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
+                 carried = $carried ?? NONE,
                  reference = $reference ?? NONE,
                  by = type::record('app_user', $by), moved_on = $on_day,
                  unit = type::record('uom', $unit_id),
@@ -457,6 +458,7 @@ fn move_body(books: &str) -> String {
                  counter_sale = $counter_id ?? NONE,
                  qty = -type::decimal($qty), reason = $reason,
                  value = IF $from_is_a_shelf THEN $paid ELSE NONE END,
+                 arrived = IF $from_is_a_shelf AND $to_is_a_shelf THEN $in_id ELSE NONE END,
                  reference = $reference ?? NONE,
                  by = type::record('app_user', $by), moved_on = $on_day,
                  unit = type::record('uom', $unit_id),
@@ -493,6 +495,9 @@ fn move_body(books: &str) -> String {
              -- Scrap from a shelf into a scrap place is owed to the books at
              -- the shelf line's cost (spec 143). A transfer between shelves,
              -- and a line that cost nothing, post nothing: 153 did not move.
+             -- The cost keeps its sign. What empties a shelf that carries less
+             -- than nothing costs less than nothing, and the same kind posts
+             -- it the other way round.
              LET $books_kind =
                  IF $from_is_a_shelf AND (SELECT VALUE kind FROM $to)[0] = 'customer'
                      THEN $delivery_cost
@@ -509,11 +514,14 @@ fn move_body(books: &str) -> String {
                  LET $books_company = record::id($move_company);
                  LET $books_lines = SELECT record::id(product) AS product,
                          product.sku AS sku, product.name AS name,
-                         <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost
+                         <string> math::abs(qty) AS qty,
+                         <string> (IF $from_is_a_shelf THEN 0dec - value ELSE value END) AS cost
                      FROM stock_move_cost WHERE move = type::record('stock_move', $books_line);
-                 LET $books_amount = math::abs((SELECT VALUE value FROM stock_move_cost
-                     WHERE move = type::record('stock_move', $books_line))[0] ?? 0dec);
-                 IF $books_kind != 'stock.scrap' OR $books_amount > 0dec {{
+                 LET $books_value = (SELECT VALUE value FROM stock_move_cost
+                     WHERE move = type::record('stock_move', $books_line))[0] ?? 0dec;
+                 LET $books_amount = IF $from_is_a_shelf THEN 0dec - $books_value
+                                     ELSE $books_value END;
+                 IF $books_kind != 'stock.scrap' OR $books_amount != 0dec {{
                      {books};
                  }};
              }};"
@@ -758,6 +766,7 @@ fn write_move(reference: &str, books_reference: &str, lot: &str) -> String {
              LET $qty = $m.qty;
              LET $unit_id = $m.unit_id;
              LET $paid_value = $m.paid_value;
+             LET $carried = $m.carried ?? NONE;
              LET $reason = $m.reason;
              LET $reference = {reference};
              LET $rate_currency = $m.rate_currency;
@@ -933,6 +942,7 @@ pub async fn cost(handle: &Handle, sku: &str) -> Result<Cost> {
                  unvalued: <decimal>($held.unvalued ?? 0dec),
                  average: IF $qty = 0dec THEN NONE ELSE $value / $qty END,
                  moving: IF ($held.qty ?? 0dec) > ($held.unvalued ?? 0dec)
+                            OR (($held.qty ?? 0dec) < 0dec AND $held.value < 0dec)
                          THEN $held.value / $held.qty ELSE $last END,
              }};",
         ))

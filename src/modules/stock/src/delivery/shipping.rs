@@ -249,11 +249,12 @@ async fn ship(
              LET $books_reference = $code;
              LET $books_lines = SELECT record::id(product) AS product,
                      product.sku AS sku, product.name AS name,
-                     <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost
+                     <string> math::abs(qty) AS qty, <string> (0dec - value) AS cost
                  FROM stock_move_cost
                  WHERE company = type::record('company', $books_company) AND reference = $code AND reason = 'issue' AND qty < 0dec;
-             LET $books_amount = math::abs(math::sum(SELECT VALUE value FROM stock_move_cost
-                 WHERE company = type::record('company', $books_company) AND reference = $code AND reason = 'issue' AND qty < 0dec));
+             -- With its sign: the last of a shelf can cost less than nothing.
+             LET $books_amount = 0dec - <decimal> math::sum(SELECT VALUE value FROM stock_move_cost
+                 WHERE company = type::record('company', $books_company) AND reference = $code AND reason = 'issue' AND qty < 0dec);
              {books};"
         ))
         .bind("id", id.clone())

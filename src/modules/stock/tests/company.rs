@@ -1963,14 +1963,14 @@ async fn a_person_in_one_company_does_not_count_or_ship_the_other() -> Result<()
     Ok(())
 }
 
-struct CostWorld {
-    handle: Handle,
-    a: Ctx,
-    b: Ctx,
+pub(super) struct CostWorld {
+    pub(super) handle: Handle,
+    pub(super) a: Ctx,
+    pub(super) b: Ctx,
     multi: Ctx,
 }
 
-async fn two_company_costs() -> Result<CostWorld> {
+pub(super) async fn two_company_costs() -> Result<CostWorld> {
     let (db, handle, _owner) = workspace().await?;
     let grant = identity::sign_in(&handle, "owner@acme.test", "a long enough password").await?;
     let token = grant.token;

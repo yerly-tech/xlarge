@@ -18,6 +18,7 @@ mod routes;
 mod rules;
 mod scale;
 mod serials;
+mod short_shelf;
 mod unit_cost;
 mod variants;
 mod warehouses;

@@ -54,6 +54,14 @@ event and an upgrade's catch-up run the same words, held equal by a test.
   the shelf carries all of it, as it carries a landed cost; what an empty
   shelf, or a value that would pass below nought, cannot carry goes on to 621.
   Bills entered before this are not revalued after the fact.
+- A till's sale made without a connection can take a shelf below zero. Such a
+  shelf has an average where it carries a value: what it owes by how many it is
+  short. What a count finds, and goods with no price of their own, come in at
+  it. Goods entered at another price than they were sold at leave the
+  difference on the shelf, and the line that empties it takes the difference
+  out. That cost can be below nought. It reaches the books with its sign, which
+  posts the same kind the other way round, so 153 and the valuation both end at
+  nothing (2027-01-02).
 - 0019's open question — Turkish statutory practice — is now a question with a
   name on it: the method, 621 rather than 770, and 153 against 320 on receipt
   are the accountant's to confirm (M5), built without waiting and revised if

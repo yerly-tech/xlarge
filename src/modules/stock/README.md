@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 65 |
+| Schema version | 66 |
 
 ## What it holds
 
@@ -182,8 +182,15 @@ Granting the module seeds, once ever:
   and a move with no outside end may not carry any
   (`stock.value_belongs_on_a_shelf`, `stock.value_needs_an_outside`). The other
   sign is refused (`stock.value_against_the_quantity`): a receipt of a negative
-  value, or a return of a positive one. Zero is accepted either way. Goods that
-  left for transit at a negative average arrive at the average of their moment.
+  value, or a return of a positive one. Zero is accepted either way. Only a cost
+  the code carries over from another line may have it: a late sale undone, goods
+  made from the last of a shelf, a transfer. Goods that left for transit at a
+  negative average arrive at the average of their moment, unless a late sale
+  once took the product below zero: then they bring the cost they left at.
+- **A shelf below zero has an average where it carries a value**: what it owes
+  by how many it is short. A surplus comes in at it. A cost goes to the books
+  with its sign, so the last of a shelf that was filled at another price than
+  it was sold at leaves the stock account at nothing (ADR 0036).
 - **Consignment is counted and not valued.** A line with an owner keeps its
   own balance and stays out of the moving average and out of what a sales
   order may promise (`stock.consignment_is_not_valued`).

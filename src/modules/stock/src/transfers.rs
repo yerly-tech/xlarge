@@ -449,12 +449,19 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
                             AND qty = -$qty AND average != NONE
                       ORDER BY at, move LIMIT 1)[0]
                  ELSE NONE END;
-                 -- Only with the arriving line's sign. Goods that left at a
-                 -- negative average left at a positive cost, and turned round
-                 -- it is money against the quantity: they arrive with none of
-                 -- their own, at the average of the moment they arrive.
-                 LET $carried = IF $left_at = NONE OR $left_at > 0dec THEN NONE
-                                ELSE -$left_at END;
+                 -- Goods that left at a negative average left at a positive
+                 -- cost. Where a late sale took the product below zero that is
+                 -- the rest of the sale's cost, and it arrives with them: the
+                 -- books were told of no transfer. Otherwise they arrive with
+                 -- none of their own, at the average of that moment.
+                 LET $short_once = IF $left_at > 0dec THEN
+                     (SELECT VALUE id FROM stock_move_cost
+                      WHERE product = $product AND on_hand_qty < 0dec
+                            AND (company ?? type::record('company', 'the')) = $move_company
+                      LIMIT 1)[0]
+                 ELSE NONE END;
+                 LET $carried = IF $left_at = NONE OR ($left_at > 0dec AND $short_once = NONE)
+                                THEN NONE ELSE -$left_at END;
                  CREATE stock_move SET product = $product, lot = $lot, location = $out,
                      company = $move_company,
                      qty = -$qty, reason = 'transit', reference = $code,
@@ -463,7 +470,7 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
                  CREATE stock_move SET product = $product, lot = $lot, location = $in,
                      company = $move_company, guard_slot = $stock_slot,
                      qty = $qty, reason = 'transit', reference = $code,
-                     value = $carried,
+                     value = $carried, carried = true,
                      by = type::record('app_user', $by), moved_on = $today,
                      unit = type::record('uom', $line.unit);
              }};"

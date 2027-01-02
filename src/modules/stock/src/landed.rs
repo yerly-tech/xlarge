@@ -174,9 +174,9 @@ pub async fn add(handle: &Handle, by: &str, today: &str, input: NewLanded) -> Re
             .query(format!(
                 "SELECT record::id(company ?? type::record('company', 'the')) AS company,
                         record::id(product) AS product, qty,
-                        math::abs(value ?? 0dec) AS value, reason, location.kind AS kind,
+                        value ?? 0dec AS value, reason, location.kind AS kind,
                         {{ LET $m = $this.id;
-                          (SELECT VALUE math::abs(value) FROM stock_move_cost
+                          (SELECT VALUE value FROM stock_move_cost
                            WHERE move = $m LIMIT 1)[0] }} AS move_value,
                         {{ LET $p = $this.product;
                           (SELECT VALUE weight_kg FROM stock_item

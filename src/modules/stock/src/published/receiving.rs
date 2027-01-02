@@ -488,9 +488,8 @@ pub async fn unsell_moves(
 }
 
 /// The goods of a [`recorded_sale`] undone, under the key it was recorded by.
-/// Each line comes back at the cost it left at. The average of today would
-/// not do: on a shelf below zero there is none, and the goods would come back
-/// worth nothing. A line the key does not know comes back at the average, as
+/// Each line comes back at the cost it left at, with its sign. The average of
+/// today would not do: goods entered since at another price have moved it. A line the key does not know comes back at the average, as
 /// [`unsell_moves`] brings it.
 pub async fn recorded_return(
     handle: &Handle,
@@ -514,7 +513,7 @@ pub async fn recorded_return(
         .conn()
         .query(format!(
             "SELECT record::id(product) AS product, math::abs(qty) AS qty,
-                    math::abs(value) AS cost
+                    0dec - value AS cost
              FROM stock_move_cost
              WHERE reference = $reference AND reason = 'issue'
                AND move.counter_sale = type::record('stock_counter_sale', [$writer, $counter_key])
@@ -542,6 +541,7 @@ pub async fn recorded_return(
             .position(|one| row["product_id"] == one.product.as_str() && qty == Some(one.qty));
         if let Some(at) = found {
             row["paid_value"] = left.swap_remove(at).cost.to_string().into();
+            row["carried"] = true.into();
         }
     }
     Ok(back)

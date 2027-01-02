@@ -3859,3 +3859,48 @@ async fn one_write_reports_the_batch_day_and_current_restrictions() -> Result<()
     assert_eq!(day_notice, "2027-01-01");
     Ok(())
 }
+
+/// The last B carries eight less than nothing: ten were sold late off five,
+/// and the six that covered them were cheaper. Goods made from it carry that
+/// on, so stock is worth what it was.
+#[tokio::test]
+async fn goods_made_from_the_last_part_of_a_shelf_once_short_carry_its_worth() -> Result<()> {
+    use xlarge_module_stock::published::{Selling, recorded_sale};
+    let world = ready().await?;
+    let day = world.owner.today().date;
+    let by = world.owner.principal().user.clone();
+    let sold = Selling {
+        sku: "B".into(),
+        lot: None,
+        shelf: "STOCK".into(),
+        qty: d("10"),
+        reference: "LATE".into(),
+    };
+    recorded_sale(&world.handle, &by, "late", vec![sold], day, day)
+        .await?
+        .append_to(world.handle.guarded("LET $other_work = true;"))
+        .run()
+        .await?;
+    receive(&world.handle, &by, "B", None, None, "6", "12").await?;
+    product(&world.handle, "SET", "PCS", false).await?;
+    let bill = serde_json::from_value(json!({ "product": "SET", "name": "Set", "yields": "1" }));
+    let bill = making::add_bill(&world.handle, bill.expect("a bill")).await?;
+    let part = json!({ "id": bill.id, "version": bill.version, "product": "B", "qty": "1" });
+    let part = serde_json::from_value(part).expect("a part");
+    making::add_part(&world.handle, part).await?;
+    let asked = serde_json::from_value(json!({ "bill": bill.id, "qty": "1" })).expect("an order");
+    let order = making::make(&world.owner, asked).await?;
+    let order = making::confirm(&world.owner, at(&order)).await?;
+    let order = making::step(&world.owner, at(&order), &["confirmed"], "in_progress").await?;
+    let done = making::complete(&world.owner, completing(&order, None, "0")).await?;
+    assert_eq!(done.row.materials, Some(d("-8.00")));
+    for (sku, qty, worth) in [("B", "0", "0"), ("SET", "1", "-8")] {
+        let now = xlarge_module_stock::actions::cost(&world.handle, sku).await?;
+        assert_eq!(
+            (now.on_hand_qty, now.on_hand_value),
+            (d(qty), d(worth)),
+            "{sku}"
+        );
+    }
+    Ok(())
+}

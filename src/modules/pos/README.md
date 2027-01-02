@@ -90,7 +90,7 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   books told (`counter.cash_back`, `counter.card_back`,
   `counter.transfer_back`). A line the shelf refuses leaves the sale completed.
   Goods come back at the average of their moment; those of a queued sale come
-  back at the cost they left at, as a shelf below zero has no average.
+  back at the cost they left at, whatever was entered since.
   The sale shows when the reversal began and finished. Only older reversals
   without a finish record need a check of the stock moves and books outbox.
   After a minute a manager can finish one in any session, keeping its first

@@ -831,3 +831,49 @@ async fn late_documents_date_repairs() -> Result<()> {
     );
     Ok(())
 }
+
+/// The last seal carries two less than nothing: seven were sold late off two,
+/// and the six that covered them were cheaper. A repair that uses it up posts
+/// that the other way round, and the stock account ends at nothing.
+#[tokio::test]
+async fn the_last_part_of_a_shelf_once_short_is_posted_with_its_sign() -> Result<()> {
+    use xlarge_module_stock::published::{Selling, recorded_sale};
+    let world = ready().await?;
+    let day = world.owner.today().date;
+    let by = world.owner.principal().user.clone();
+    let sold = Selling {
+        sku: "SEAL".into(),
+        lot: None,
+        shelf: "STOCK".into(),
+        qty: d("7"),
+        reference: "LATE".into(),
+    };
+    recorded_sale(&world.handle, &by, "late", vec![sold], day, day)
+        .await?
+        .append_to(world.handle.guarded("LET $other_work = true;"))
+        .run()
+        .await?;
+    receive(&world.handle, &by, "SEAL", "6", "48").await?;
+    let left = xlarge_module_stock::actions::cost(&world.handle, "SEAL").await?;
+    assert_eq!((left.on_hand_qty, left.on_hand_value), (d("1"), d("-2")));
+
+    let order = under_repair(&world).await?;
+    let part = serde_json::from_value(json!({
+        "id": order.id, "version": order.version, "product": "SEAL", "qty": "1",
+        "price": "15", "vat": "KDV20", "chargeable": true
+    }))
+    .expect("a part");
+    let with = orders::add_part(&world.owner, part).await?;
+    let done = orders::repair(&world.owner, at(&with.row)).await?;
+    assert_eq!(done.row.parts_cost, Some(d("-2.00")));
+    let left = xlarge_module_stock::actions::cost(&world.handle, "SEAL").await?;
+    assert_eq!(left.on_hand_value, d("0"));
+    assert_eq!(
+        posted(&world).await?,
+        vec![
+            ("153".to_string(), d("2.00"), d("0")),
+            ("621".to_string(), d("0"), d("2.00")),
+        ]
+    );
+    Ok(())
+}

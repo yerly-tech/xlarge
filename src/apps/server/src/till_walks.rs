@@ -471,3 +471,111 @@ async fn a_late_approval_past_a_closed_month_writes_the_sale_on_one_day() -> Res
     assert!(moved.iter().chain(&booked).all(|day| day == "2027-01-05"));
     Ok(())
 }
+
+/// Ink that costs 10 and sells for 20, and the walk of its shelf through the
+/// doors people use: receipt, stocktake, till and ledger.
+struct Ink {
+    desk: Till,
+    /// What the supplier was paid. Goods entered by hand are not told to the
+    /// books, so it is added to what the stock account holds.
+    paid: rust_decimal::Decimal,
+    session: Value,
+}
+
+impl Ink {
+    async fn open(qty: &str, paid: &str) -> Self {
+        let desk = Till::open().await;
+        let ink = json!({ "sku": "INK", "name": "Ink", "unit": "PCS" });
+        let ink = desk.call("products.create", ink).await;
+        let id = format!("product:{}", ink["id"].as_str().expect("an id"));
+        let price = json!({ "id": id, "price": "20", "vat": "KDV0" });
+        desk.call("sales.set_price", price).await;
+        let goods =
+            json!({ "sku": "INK", "from": "SUPPLIER", "to": "STOCK", "qty": qty, "value": paid });
+        desk.call("stock.receive", goods).await;
+        let session = json!({ "till": desk.till });
+        let session = desk.call("pos.current_session", session).await["id"].clone();
+        let paid = paid.parse().expect("an amount");
+        Self {
+            desk,
+            paid,
+            session,
+        }
+    }
+
+    /// Sold without a connection three hours ago, and sent now.
+    async fn late(&self, qty: &str) {
+        let now = chrono::Utc::now();
+        let sold = now - chrono::Duration::hours(3);
+        let sale = json!({ "key": "ink", "localCode": "L-ink", "cash": "60", "soldAt": sold,
+            "lines": [{ "product": "INK", "qty": qty }] });
+        let queue = json!({ "till": self.desk.till, "tillNow": now, "sales": [sale] });
+        self.desk.call("pos.flush_offline", queue).await;
+    }
+
+    async fn sold(&self, qty: &str, cash: &str) {
+        let sale = json!({ "till": self.desk.till });
+        let sale = self.desk.call("pos.open_sale", sale).await;
+        let line =
+            json!({ "id": sale["id"], "version": sale["version"], "product": "INK", "qty": qty });
+        let sale = self.desk.call("pos.add_line", line).await;
+        let paying = json!({ "id": sale["id"], "version": sale["version"], "cash": cash });
+        self.desk.call("pos.complete", paying).await;
+    }
+
+    async fn counted(&self, qty: &str) {
+        let count = json!({ "place": "STOCK" });
+        let count = self.desk.call("stock.open_count", count).await;
+        let line = json!({ "id": count["id"], "sku": "INK", "place": "STOCK", "counted": qty });
+        self.desk.call("stock.count_line", line).await;
+        let closing = json!({ "id": count["id"] });
+        self.desk.call("stock.close_count", closing).await;
+        for step in self.desk.inbox().await {
+            self.desk.decide(&step, "approved").await;
+        }
+    }
+
+    /// The stock account, the stock list, the cash account and the drawer.
+    async fn stands(&self) -> [String; 4] {
+        self.desk.call("events.drain", json!({})).await;
+        self.desk.call("accounting.post", json!({})).await;
+        let trial = self.desk.call("accounting.trial_balance", json!({})).await;
+        let number = |value: &Value| -> rust_decimal::Decimal {
+            value.as_str().expect("a number").parse().expect("a number")
+        };
+        let account = |code: &str| {
+            let rows = trial["rows"].as_array().expect("rows");
+            let row = rows.iter().find(|row| row["code"] == code);
+            row.map_or(rust_decimal::Decimal::ZERO, |row| number(&row["balance"]))
+        };
+        let cost = self.desk.call("stock.cost", json!({ "sku": "INK" })).await;
+        let worth = self.desk.call("stock.value", json!({})).await;
+        let worth = worth["rows"].as_array().expect("rows").clone();
+        let listed = worth.iter().find(|row| row["sku"] == "INK");
+        let listed = listed.map_or(rust_decimal::Decimal::ZERO, |row| number(&row["value"]));
+        assert_eq!(listed, number(&cost["onHandValue"]));
+        let session = json!({ "id": self.session });
+        let session = self.desk.call("pos.session", session).await;
+        [
+            account("153") + self.paid,
+            listed,
+            account("100"),
+            number(&session["cash"]),
+        ]
+        .map(|amount| amount.normalize().to_string())
+    }
+}
+
+/// One on the shelf and three sold without a connection. The count finds four
+/// and they sell out at the till. Account and list agree all the way.
+#[tokio::test]
+async fn a_short_shelf_is_counted_and_sold_out_at_the_till() {
+    let ink = Ink::open("1", "10").await;
+    assert_eq!(ink.stands().await, ["10", "10", "0", "0"]);
+    ink.late("3").await;
+    assert_eq!(ink.stands().await, ["-20", "-20", "60", "60"]);
+    ink.counted("4").await;
+    assert_eq!(ink.stands().await, ["40", "40", "60", "60"]);
+    ink.sold("4", "80").await;
+    assert_eq!(ink.stands().await, ["0", "0", "140", "140"]);
+}

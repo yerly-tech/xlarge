@@ -174,7 +174,7 @@ async fn production_place(handle: &Handle, company: Option<&str>) -> Result<Stri
 }
 
 /// What the shelf line of a move just made cost, at the moving average of
-/// its moment, as a positive amount.
+/// its moment: above nought, unless the shelf carried less than nothing.
 async fn cost_of_the_shelf_line(
     handle: &Handle,
     moves: &[crate::model::Move],
@@ -189,7 +189,7 @@ async fn cost_of_the_shelf_line(
         .company_read()
         .conn()
         .query(format!(
-            "RETURN math::abs((SELECT VALUE value FROM stock_move_cost
+            "RETURN 0dec - ((SELECT VALUE value FROM stock_move_cost
                  WHERE move = type::record('stock_move', $id){READ_AND})[0] ?? 0dec)",
         ))
         .bind(("id", line.id.clone()))
@@ -216,7 +216,7 @@ pub async fn consumption_move(
 fn add_issue_costs(take: &mut super::SaleMoves) {
     take.statement.push_str(&format!(
             "LET $issued = $moves.map(|$m| type::record('stock_move', $m.out_id));
-             LET $costs = SELECT move, math::abs(value) AS amount FROM stock_move_cost
+             LET $costs = SELECT move, 0dec - value AS amount FROM stock_move_cost
                  WHERE move IN $issued AND company = type::record('company', $only_company) {READ_AND};
              IF array::len($costs) != array::len($issued) {{ THROW '{{\"code\":\"stock.no_shelf_line\"}}' }};
              LET $materials = <decimal>math::sum($costs.amount);"
@@ -348,7 +348,7 @@ pub async fn production_moves(
         add_issue_costs(&mut take);
         statement.push_str(
             "LET $outputs = array::map($outputs, |$row, $i|
-                object::extend($row, {paid_value: $output_values[$i]}));",
+                object::extend($row, {paid_value: $output_values[$i], carried: true}));",
         );
     }
     statement.push_str(&crate::actions::batch_outputs_statement());
