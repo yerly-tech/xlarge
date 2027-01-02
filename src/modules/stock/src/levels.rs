@@ -1,9 +1,9 @@
 //! What is on hand, per product (spec 016): how much the internal shelves
-//! hold, how much of it is held for orders, how much is free, and whether it
-//! has fallen to the product's reorder point. Counted from the ledger's
-//! balances and the reservations every time it is read.
+//! hold, how much of it is held for orders, how much an order could still hold
+//! today, and whether it has fallen to the product's reorder point. Counted
+//! from the ledger's balances and the reservations every time it is read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,8 @@ pub struct Level {
     pub name: String,
     pub on_hand: Decimal,
     pub held: Decimal,
+    /// What an order could hold today, by the rule a hold itself reads: a
+    /// batch past its last day or its removal day is on hand and not free.
     pub free: Decimal,
     /// On its way between two shelves (spec 017): on no shelf, so not free.
     pub in_transit: Decimal,
@@ -70,6 +72,10 @@ struct Shelved {
     // None is the place between two depots, which is every company's: it says
     // which products to ask the moves about, and nothing else.
     company: Option<String>,
+    // A size is held for and sold as itself, and a batch by its last day. Only
+    // read where what is free is asked for.
+    variant: Option<String>,
+    expires_on: Option<String>,
     qty: Decimal,
     // What its emptiest shelf holds: below zero where a till sold goods
     // nobody has entered yet.
@@ -81,6 +87,17 @@ struct Summed {
     product: String,
     sku: String,
     name: String,
+    qty: Decimal,
+}
+
+/// What orders of one company hold of one size.
+#[derive(Debug, Clone, Deserialize, SurrealValue)]
+struct Held {
+    product: String,
+    sku: String,
+    name: String,
+    company: String,
+    variant: Option<String>,
     qty: Decimal,
 }
 
@@ -133,15 +150,32 @@ async fn on_their_way(handle: &Handle, products: Vec<String>) -> Result<Vec<Summ
 }
 
 /// Every product with something on a shelf, held, or a reorder point, by SKU;
-/// one product's when `product` is given.
-pub async fn levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>> {
-    read_levels(handle, product, true).await
+/// one product's when `product` is given. `today` is the workspace's own day.
+pub async fn levels(handle: &Handle, product: Option<&str>, today: &str) -> Result<Vec<Level>> {
+    read_levels(handle, product, Read::Free(today)).await
+}
+
+/// The same products, for a caller that reads what is on hand and not what is
+/// free of it: a product only on its way is one of them.
+pub(crate) async fn on_hand_levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>> {
+    read_levels(handle, product, Read::OnHand).await
 }
 
 /// Reordering only depends on our internal shelves. The public list also
 /// includes products solely held for an order or in transit.
 pub(crate) async fn shelf_levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>> {
-    read_levels(handle, product, false).await
+    read_levels(handle, product, Read::Shelves).await
+}
+
+/// How much of a level is read.
+#[derive(Clone, Copy)]
+enum Read<'a> {
+    /// The shelves and what is kept of the product.
+    Shelves,
+    /// With what is held and on its way.
+    OnHand,
+    /// With what is free on this day too.
+    Free(&'a str),
 }
 
 fn level_queries(one: bool, full: bool) -> String {
@@ -163,13 +197,22 @@ fn level_queries(one: bool, full: bool) -> String {
     } else {
         (format!("{internal}{SHELF_AND}"), company.to_string())
     };
+    let (apart, by) = if full {
+        (
+            "IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
+                IF lot = NONE THEN NONE ELSE lot.expires_on END AS expires_on,",
+            ", variant, expires_on",
+        )
+    } else {
+        ("", "")
+    };
     let mut queries = format!(
         "LET $one = IF $product = NONE THEN NONE ELSE type::record('product', $product) END;
          SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
-                {of} AS company, math::sum(qty) AS qty, math::min(qty) AS lowest
+                {of} AS company, {apart} math::sum(qty) AS qty, math::min(qty) AS lowest
              FROM stock_on_hand
              WHERE {filter} AND {places}
-             GROUP BY product, sku, name, company {timeout};
+             GROUP BY product, sku, name, company {by} {timeout};
          SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
                 reorder_point, version, cas, hazards, storage, shelf_life_days,
                 use_days, removal_days, alert_days, weight_kg, low_since, low_since_in
@@ -178,16 +221,19 @@ fn level_queries(one: bool, full: bool) -> String {
     if full {
         queries.push_str(&format!(
             "SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
+                    record::id(sales_order.company ?? type::record('company', 'the')) AS company,
+                    IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
                     math::sum(qty) AS qty
                  FROM stock_reservation
                  WHERE {filter}{ORDER_AND}
-                 GROUP BY product, sku, name {timeout};"
+                 GROUP BY product, sku, name, company, variant {timeout};"
         ));
     }
     queries
 }
 
-async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Result<Vec<Level>> {
+async fn read_levels(handle: &Handle, product: Option<&str>, read: Read<'_>) -> Result<Vec<Level>> {
+    let full = !matches!(read, Read::Shelves);
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
@@ -199,15 +245,19 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
         .map_err(AppError::from)?;
     let there: Vec<Shelved> = response.take(1).map_err(AppError::from)?;
     let kept: Vec<Kept> = response.take(2)?;
-    let held: Vec<Summed> = if full { response.take(3)? } else { Vec::new() };
+    let held: Vec<Held> = if full { response.take(3)? } else { Vec::new() };
     let travelling = there.iter().filter(|row| row.company.is_none());
-    let travelling = travelling.map(|row| row.product.clone()).collect();
-    let travelling = on_their_way(handle, travelling).await?;
-    let recount: std::collections::BTreeSet<String> = if full {
+    let travelling: BTreeSet<String> = travelling.map(|row| row.product.clone()).collect();
+    let travelling = on_their_way(handle, travelling.into_iter().collect()).await?;
+    let recount: BTreeSet<String> = if full {
         let lines = xlarge_platform::books::recounts(handle).await?;
         lines.into_iter().map(|line| line.product).collect()
     } else {
-        std::collections::BTreeSet::new()
+        BTreeSet::new()
+    };
+    let mut free = match read {
+        Read::Free(today) => free_of_each(&there, &held, &kept, today),
+        Read::Shelves | Read::OnHand => BTreeMap::new(),
     };
     let mut levels: BTreeMap<String, Level> = BTreeMap::new();
     let mut entry = |product: &str, sku: &str, name: &str| -> String {
@@ -238,8 +288,8 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
         product.to_string()
     };
     let mut on_hand: BTreeMap<String, BTreeMap<String, Decimal>> = BTreeMap::new();
-    let mut short = std::collections::BTreeSet::new();
-    let mut holds = BTreeMap::new();
+    let mut short = BTreeSet::new();
+    let mut holds: BTreeMap<String, Decimal> = BTreeMap::new();
     let mut points = BTreeMap::new();
     for row in there {
         if let Some(company) = row.company {
@@ -247,11 +297,12 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
             if row.lowest < Decimal::ZERO {
                 short.insert(key.clone());
             }
-            on_hand.entry(key).or_default().insert(company, row.qty);
+            *on_hand.entry(key).or_default().entry(company).or_default() += row.qty;
         }
     }
     for row in held {
-        holds.insert(entry(&row.product, &row.sku, &row.name), row.qty);
+        let key = entry(&row.product, &row.sku, &row.name);
+        *holds.entry(key).or_default() += row.qty;
     }
     for row in kept {
         let key = entry(&row.product, &row.sku, &row.name);
@@ -267,7 +318,7 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
             level.by_company = on_hand.remove(&level.id).unwrap_or_default();
             level.on_hand = level.by_company.values().sum();
             level.held = holds.get(&level.id).copied().unwrap_or_default();
-            level.free = level.on_hand - level.held;
+            level.free = free.remove(&level.id).unwrap_or_default();
             level.in_transit = on_the_way.get(&level.id).copied().unwrap_or_default();
             if let Some(kept) = points.get(&level.id) {
                 level.reorder_point = kept.reorder_point;
@@ -313,9 +364,52 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
     Ok(rows)
 }
 
+/// What an order could hold of each product on `today`, as
+/// `delivery::reserve_order` works it out: the goods of one company and one size
+/// that may still be shipped, less what that company's orders hold of them.
+/// Nobody takes less than nothing, so goods held before their day passed are
+/// not taken off another company's, or another size's.
+fn free_of_each(
+    there: &[Shelved],
+    held: &[Held],
+    kept: &[Kept],
+    today: &str,
+) -> BTreeMap<String, Decimal> {
+    let removal_days: BTreeMap<&str, Option<i64>> = kept
+        .iter()
+        .map(|row| (row.product.as_str(), row.removal_days))
+        .collect();
+    let mut left: BTreeMap<(&str, &str, Option<&str>), Decimal> = BTreeMap::new();
+    for row in there {
+        let Some(company) = row.company.as_deref() else {
+            continue;
+        };
+        let days = removal_days.get(row.product.as_str()).copied().flatten();
+        if crate::removal::may_ship(row.expires_on.as_deref(), days, today) {
+            *left
+                .entry((&row.product, company, row.variant.as_deref()))
+                .or_default() += row.qty;
+        }
+    }
+    for row in held {
+        *left
+            .entry((&row.product, &row.company, row.variant.as_deref()))
+            .or_default() -= row.qty;
+    }
+    let mut free: BTreeMap<String, Decimal> = BTreeMap::new();
+    for ((product, _, _), qty) in left {
+        *free.entry(product.to_string()).or_default() += qty.max(Decimal::ZERO);
+    }
+    free
+}
+
 /// One product's level, as stock's card on the product's screen shows it.
-pub async fn of_product(handle: &Handle, product: &str) -> Result<Level> {
-    if let Some(level) = levels(handle, Some(product)).await?.into_iter().next() {
+pub async fn of_product(handle: &Handle, product: &str, today: &str) -> Result<Level> {
+    if let Some(level) = levels(handle, Some(product), today)
+        .await?
+        .into_iter()
+        .next()
+    {
         return Ok(level);
     }
     let found = xlarge_module_products::published::by_id(handle, product)
@@ -435,7 +529,7 @@ pub fn hazards_named(text: &str) -> Result<Vec<String>> {
     Ok(found)
 }
 
-pub async fn set_item(handle: &Handle, input: SettingItem) -> Result<Level> {
+pub async fn set_item(handle: &Handle, input: SettingItem, today: &str) -> Result<Level> {
     if let Some(Some(point)) = input.reorder_point
         && point < Decimal::ZERO
     {
@@ -528,7 +622,7 @@ pub async fn set_item(handle: &Handle, input: SettingItem) -> Result<Level> {
         )
         .run()
         .await?;
-    of_product(handle, &input.id).await
+    of_product(handle, &input.id, today).await
 }
 
 /// Tell the managers of every product at or below its reorder point: what the
@@ -711,7 +805,8 @@ pub fn definitions() -> Vec<ActionDef> {
                         }
                         None => None,
                     };
-                    out(&levels(ctx.handle(), product.as_deref()).await?)
+                    let today = ctx.today().to_string();
+                    out(&levels(ctx.handle(), product.as_deref(), &today).await?)
                 })
             },
         },
@@ -726,7 +821,8 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = xlarge_platform::wire::read(input)?;
-                    out(&of_product(ctx.handle(), &at.id).await?)
+                    let today = ctx.today().to_string();
+                    out(&of_product(ctx.handle(), &at.id, &today).await?)
                 })
             },
         },
@@ -759,8 +855,9 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let input: SettingItem = xlarge_platform::wire::read(input)?;
-                    ctx.remember(&of_product(ctx.handle(), &input.id).await?);
-                    out(&set_item(ctx.handle(), input).await?)
+                    let today = ctx.today().to_string();
+                    ctx.remember(&of_product(ctx.handle(), &input.id, &today).await?);
+                    out(&set_item(ctx.handle(), input, &today).await?)
                 })
             },
         },

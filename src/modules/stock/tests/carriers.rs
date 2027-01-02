@@ -430,6 +430,7 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
             alert_days: None,
             weight_kg: Some(Some(d("2"))),
         },
+        "2026-10-02",
     )
     .await?;
 

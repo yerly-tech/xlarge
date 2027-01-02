@@ -281,6 +281,7 @@ async fn removal_days(world: &World, days: i64) -> Result<()> {
             "id": product.id, "removalDays": days
         }))
         .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     Ok(())
@@ -719,12 +720,13 @@ async fn a_product_s_level_counts_what_is_held_and_says_when_it_is_low() -> Resu
     let order = an_order(&world, "6").await?;
     reserve(&world, &order.row.id).await?;
 
-    let all = levels::levels(&world.handle, None).await?;
+    let all = levels::levels(&world.handle, None, "2026-10-02").await?;
     let acid = all.iter().find(|level| level.sku == "ACID").expect("acid");
     // Eighteen on the shelves, the expired batch included: it is still there.
+    // Eight of them may be sold, and six of those are held.
     assert_eq!(acid.on_hand, d("18"));
     assert_eq!(acid.held, d("6"));
-    assert_eq!(acid.free, d("12"));
+    assert_eq!(acid.free, d("2"));
     assert_eq!(acid.state, "none");
     assert!(
         all.iter().all(|level| level.sku != "VISIT"),
@@ -735,6 +737,7 @@ async fn a_product_s_level_counts_what_is_held_and_says_when_it_is_low() -> Resu
         &world.handle,
         serde_json::from_value(serde_json::json!({ "id": acid.id, "reorderPoint": "20" }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     assert_eq!(set.reorder_point, Some(d("20")));
@@ -761,6 +764,7 @@ async fn a_product_s_level_counts_what_is_held_and_says_when_it_is_low() -> Resu
         &world.handle,
         serde_json::from_value(serde_json::json!({ "id": acid.id, "reorderPoint": "0" }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     assert_eq!(levels::tell_low(&world.handle, "2026-10-03").await?, 0);
@@ -768,6 +772,7 @@ async fn a_product_s_level_counts_what_is_held_and_says_when_it_is_low() -> Resu
         &world.handle,
         serde_json::from_value(serde_json::json!({ "id": acid.id, "reorderPoint": "20" }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     assert_eq!(levels::tell_low(&world.handle, "2026-10-04").await?, 1);
@@ -777,6 +782,7 @@ async fn a_product_s_level_counts_what_is_held_and_says_when_it_is_low() -> Resu
         &world.handle,
         serde_json::from_value(serde_json::json!({ "id": acid.id, "reorderPoint": "-1" }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await
     .expect_err("below nought");
@@ -863,6 +869,7 @@ async fn expiring_with_alert(days: i64) -> Result<Vec<String>> {
         &world.handle,
         serde_json::from_value(serde_json::json!({ "id": acid.id, "alertDays": days }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     expiring_codes(&world).await
@@ -1003,6 +1010,7 @@ async fn a_product_carries_its_chemical_identity_and_its_shelf_life_dates_a_batc
             serde_json::json!({ "cas": "7664-93-9", "hazards": "H290, H314",
                                 "storage": "Below 25 °C", "shelfLifeDays": 365 }),
         ),
+        "2026-10-02",
     )
     .await?;
     assert_eq!(item.cas.as_deref(), Some("7664-93-9"));
@@ -1013,6 +1021,7 @@ async fn a_product_carries_its_chemical_identity_and_its_shelf_life_dates_a_batc
     let err = levels::set_item(
         &world.handle,
         set(serde_json::json!({ "shelfLifeDays": 0 })),
+        "2026-10-02",
     )
     .await
     .expect_err("no days");
@@ -1080,6 +1089,7 @@ async fn a_product_warns_use_and_removal_days_before_its_expiry() -> Result<()> 
             "id": acid, "useDays": 10, "removalDays": 5, "alertDays": 90
         }))
         .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     assert_eq!(item.use_days, Some(10));
@@ -1097,6 +1107,7 @@ async fn a_product_warns_use_and_removal_days_before_its_expiry() -> Result<()> 
         &world.handle,
         serde_json::from_value(serde_json::json!({ "id": acid, "alertDays": -1 }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await
     .expect_err("before the expiry day");
@@ -1105,6 +1116,7 @@ async fn a_product_warns_use_and_removal_days_before_its_expiry() -> Result<()> 
         &world.handle,
         serde_json::from_value(serde_json::json!({ "id": acid, "alertDays": 0 }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     let today_only = batches::expiring(&world.handle, "2026-10-02").await?;
@@ -2845,6 +2857,128 @@ async fn goods_day_expired_batches_are_not_free() -> Result<()> {
     only_the_good_ones_are_free(&with_lot_c("2026-09-01", "4").await?).await
 }
 
+/// What the list of goods on hand says of one product: on hand, held and free.
+async fn on_the_list(world: &World, sku: &str) -> Result<[Decimal; 3]> {
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::levels::definitions())?;
+    let rows = registry
+        .call(
+            &world.ctx,
+            "stock.levels",
+            serde_json::json!({ "sku": sku }),
+        )
+        .await?;
+    Ok(["onHand", "held", "free"].map(|key| d(rows[0][key].as_str().expect("a number"))))
+}
+
+/// What the list calls free is what an order then holds: a batch past its last
+/// day or its removal day is on hand and not free, and a batch is good on its
+/// last day.
+#[tokio::test]
+async fn what_the_list_calls_free_is_what_an_order_can_hold() -> Result<()> {
+    for (expiry, removal, free) in [
+        ("2026-10-01", None, "8"),
+        ("2026-10-02", None, "12"),
+        ("2026-10-20", None, "12"),
+        ("2026-10-20", Some(20), "8"),
+    ] {
+        let world = with_lot_c(expiry, "4").await?;
+        if let Some(days) = removal {
+            removal_days(&world, days).await?;
+        }
+        let case = format!("{expiry} {removal:?}");
+        let listed = on_the_list(&world, "ACID").await?;
+        assert_eq!(listed, [d("12"), d("0"), d(free)], "{case}");
+        let order = an_order(&world, "100").await?;
+        let held = reserve(&world, &order.row.id).await?;
+        assert_eq!(held.lines[0].reserved, d(free), "{case}");
+        let listed = on_the_list(&world, "ACID").await?;
+        assert_eq!(listed, [d("12"), d(free), d("0")], "{case}");
+    }
+    Ok(())
+}
+
+/// The day is the workspace's own. An hour before midnight in Istanbul the
+/// batch may still be sold; half an hour after it may not, and it is still the
+/// day before in London. Goods held before that day leave nothing free, not
+/// less than nothing.
+#[tokio::test]
+async fn a_batch_stops_being_free_at_the_workspace_s_own_midnight() -> Result<()> {
+    let world = with_lot_c("2026-10-01", "4").await?;
+    let at = |instant: &str| {
+        world
+            ._db
+            .set_clock(Clock::fixed(instant).expect("an instant"))
+    };
+    at("2026-10-01T20:00:00Z");
+    assert_eq!(on_the_list(&world, "ACID").await?[2], d("12"));
+    let order = an_order(&world, "10").await?;
+    reserve(&world, &order.row.id).await?;
+    assert_eq!(on_the_list(&world, "ACID").await?[2], d("2"));
+    at("2026-10-01T21:30:00Z");
+    assert_eq!(
+        on_the_list(&world, "ACID").await?,
+        [d("12"), d("10"), d("0")]
+    );
+    Ok(())
+}
+
+/// A size is held for and sold as itself: one whose held batch has passed its
+/// day takes nothing from what is free of another.
+#[tokio::test]
+async fn a_size_past_its_day_takes_nothing_from_what_is_free_of_another() -> Result<()> {
+    let world = ready().await?;
+    let (_, medium) = sized_product(&world, "SIZED", "M").await?;
+    receive_sized(&world, "SIZED", None, "3", "R-DEFAULT").await?;
+    xlarge_module_stock::actions::find_or_create_lot(
+        &world.handle,
+        NewLot {
+            sku: "SIZED".into(),
+            code: "M-1".into(),
+            produced_on: None,
+            expires_on: Some("2026-10-02".into()),
+        },
+    )
+    .await?;
+    xlarge_module_stock::actions::receive_with_serials(
+        &world.handle,
+        &world.keeper,
+        Moving {
+            sku: "SIZED".into(),
+            lot: Some("M-1".into()),
+            from: "SUPPLIER".into(),
+            to: "STOCK".into(),
+            qty: d("5"),
+            unit: None,
+            value: Some(d("10")),
+            reference: Some("R-M".into()),
+        },
+        None,
+        "2026-08-01",
+        Some(medium.clone()),
+    )
+    .await?;
+    assert_eq!(
+        on_the_list(&world, "SIZED").await?,
+        [d("8"), d("0"), d("8")]
+    );
+    let order = sized_order(&world, "SIZED", Some(&medium), "9").await?;
+    let held = reserve(&world, &order.row.id).await?;
+    assert_eq!(held.lines[0].reserved, d("5"));
+    assert_eq!(
+        on_the_list(&world, "SIZED").await?,
+        [d("8"), d("5"), d("3")]
+    );
+    world
+        ._db
+        .set_clock(Clock::fixed("2026-10-03T09:00:00Z").expect("an instant"));
+    assert_eq!(
+        on_the_list(&world, "SIZED").await?,
+        [d("8"), d("5"), d("3")]
+    );
+    Ok(())
+}
+
 /// A batch past its removal day is not shipped either.
 #[tokio::test]
 async fn goods_day_batches_past_removal_are_not_free() -> Result<()> {
@@ -2972,12 +3106,13 @@ async fn goods_day_night_repairs_daily_totals() -> Result<()> {
 async fn goods_day_a_failed_comparison_still_tells_what_is_low() -> Result<()> {
     use xlarge_module_stock::levels;
     let world = ready().await?;
-    let all = levels::levels(&world.handle, None).await?;
+    let all = levels::levels(&world.handle, None, "2026-10-02").await?;
     let acid = all.iter().find(|level| level.sku == "ACID").expect("acid");
     levels::set_item(
         &world.handle,
         serde_json::from_value(serde_json::json!({ "id": acid.id, "reorderPoint": "20" }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     for sku in ["AAA", "ZZZ"] {

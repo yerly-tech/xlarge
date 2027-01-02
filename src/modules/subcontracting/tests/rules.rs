@@ -733,6 +733,7 @@ async fn a_send_skips_a_batch_on_its_removal_day() -> Result<()> {
     xlarge_module_stock::levels::set_item(
         &shop.handle,
         serde_json::from_value(json!({ "id": product.id, "removalDays": 7 })).expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     let order = orders::create(

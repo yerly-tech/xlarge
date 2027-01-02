@@ -799,7 +799,7 @@ async fn review_a_lot_is_never_guessed_from_the_total() -> Result<()> {
 /// What the stock list says of a product, and what the ledger check finds
 /// below zero.
 async fn shortage(world: &World, sku: &str) -> Result<(String, Vec<String>)> {
-    let state = xlarge_module_stock::levels::levels(&world.handle, None)
+    let state = xlarge_module_stock::levels::levels(&world.handle, None, "2026-10-02")
         .await?
         .into_iter()
         .find(|level| level.sku == sku)

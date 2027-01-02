@@ -499,6 +499,7 @@ async fn a_component_past_its_removal_day_is_unavailable_for_production() -> Res
         &world.handle,
         serde_json::from_value(json!({ "id": component.id, "removalDays": 90 }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     let draft = an_order(&world, "100").await?;
@@ -1760,6 +1761,7 @@ async fn reorder_at(handle: &Handle, sku: &str, point: &str) -> Result<()> {
         handle,
         serde_json::from_value(json!({ "id": found.id, "reorderPoint": point }))
             .expect("a setting"),
+        "2026-10-02",
     )
     .await
     .map(|_| ())

@@ -140,6 +140,7 @@ async fn weight(world: &World, sku: &str, kg: &str) -> Result<()> {
             alert_days: None,
             weight_kg: Some(Some(d(kg))),
         },
+        "2026-10-02",
     )
     .await?;
     Ok(())

@@ -1315,7 +1315,7 @@ async fn an_upgraded_shelf_keeps_one_on_hand_row_and_the_next_receipt_adds_to_it
     )
     .await?;
 
-    let levels = xlarge_module_stock::levels::levels(&handle, Some("acid")).await?;
+    let levels = xlarge_module_stock::levels::levels(&handle, Some("acid"), "2026-10-02").await?;
     assert_eq!(levels.len(), 1, "{levels:?}");
     assert_eq!(levels[0].on_hand.to_string(), "15", "{levels:?}");
     let rows = acid_rows_at_stock(&handle).await?;
@@ -1352,7 +1352,7 @@ async fn a_stray_on_hand_row_beside_the_named_one_is_folded_into_it() -> Result<
         rows[0].2, "10",
         "the ledger's sum after the upgrade: {rows:?}"
     );
-    let levels = xlarge_module_stock::levels::levels(&handle, Some("acid")).await?;
+    let levels = xlarge_module_stock::levels::levels(&handle, Some("acid"), "2026-10-02").await?;
     assert_eq!(levels[0].on_hand.to_string(), "10", "{levels:?}");
     Ok(())
 }

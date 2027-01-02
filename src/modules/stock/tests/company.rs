@@ -965,7 +965,7 @@ async fn a_transfer_stays_with_its_shelves_company() -> Result<()> {
     assert_eq!(place_qty(&handle, "TRANSIT", &product).await?, d("3"));
     // The place is everybody's, what is on its way is the sender's.
     for (who, way) in [(&south, "3"), (&only_the, "0")] {
-        let seen = levels::levels(who.handle(), Some(&product)).await?;
+        let seen = levels::levels(who.handle(), Some(&product), "2026-10-02").await?;
         let seen: Decimal = seen.iter().map(|level| level.in_transit).sum();
         assert_eq!(seen, d(way));
     }
@@ -1853,7 +1853,7 @@ async fn a_person_in_one_company_does_not_count_or_ship_the_other() -> Result<()
             .any(|row| row.location == "SOUTH-STOCK")
     );
     assert_eq!(
-        levels::levels(only_the.handle(), Some(&product))
+        levels::levels(only_the.handle(), Some(&product), "2026-10-02")
             .await?
             .iter()
             .map(|level| level.on_hand)
@@ -1874,7 +1874,7 @@ async fn a_person_in_one_company_does_not_count_or_ship_the_other() -> Result<()
         d("3")
     );
     assert_eq!(
-        levels::levels(home.handle(), Some(&product))
+        levels::levels(home.handle(), Some(&product), "2026-10-02")
             .await?
             .iter()
             .map(|level| level.on_hand)
@@ -3894,7 +3894,10 @@ async fn a_place_is_asked_for_in_its_warehouse_s_company() -> Result<()> {
         .await?;
     }
 
-    let product = levels::levels(&handle, None).await?.remove(0).id;
+    let product = levels::levels(&handle, None, "2026-10-02")
+        .await?
+        .remove(0)
+        .id;
     assert_eq!(place_qty(&handle, "AAA", &product).await?, d("-1"));
     // Naming it by hand does not put the first company's goods in it.
     let from_it = async |of: &str, to: &str| {
@@ -3991,6 +3994,68 @@ async fn two_with_shelves_in() -> Result<(Db, Handle, Ctx, Ctx, Ctx)> {
     Ok((db, handle, first, south, both))
 }
 
+/// What one company holds of a batch that has passed its day takes nothing from
+/// what another has free: each company's order takes its own goods.
+#[tokio::test]
+async fn what_is_free_is_counted_for_each_company() -> Result<()> {
+    let (db, handle, first, south, both) = two_with_shelves_in().await?;
+    let day = |day: &str| {
+        db.set_clock(
+            xlarge_platform::clock::Clock::fixed(&format!("{day}T09:00:00Z")).expect("an instant"),
+        );
+    };
+    day("2026-12-02");
+    can_sell(&handle).await?;
+    actions::find_or_create_lot(
+        first.handle(),
+        serde_json::from_value(
+            json!({ "sku": "ACID-1", "code": "OLD", "expiresOn": "2026-12-05" }),
+        )
+        .expect("a batch"),
+    )
+    .await?;
+    actions::move_stock(
+        first.handle(),
+        first.actor(),
+        "receipt",
+        serde_json::from_value(json!({
+            "sku": "ACID-1", "lot": "OLD", "from": "SUPPLIER", "to": "STOCK", "qty": "4"
+        }))
+        .expect("a move"),
+        "2026-12-02",
+    )
+    .await?;
+    let buyer = xlarge_module_partners::actions::create(
+        first.handle(),
+        serde_json::from_value(json!({ "name": "A buyer", "kind": "customer" }))
+            .expect("a partner"),
+    )
+    .await?
+    .id;
+    let order = order_for(&first, &buyer, "ACID-1", "7").await?;
+    delivery::reserve_order(first.handle(), &order.row.id, "2026-12-02").await?;
+    let mut registry = Registry::new();
+    registry.add(levels::definitions())?;
+    for (today, free) in [
+        ("2026-12-05", ["2", "20", "22"]),
+        ("2026-12-06", ["0", "20", "20"]),
+    ] {
+        day(today);
+        for ((who, on_hand), free) in [(&first, "9"), (&south, "20"), (&both, "29")]
+            .into_iter()
+            .zip(free)
+        {
+            let rows = registry.call(who, "stock.levels", json!({})).await?;
+            assert_eq!(
+                (&rows[0]["onHand"], &rows[0]["free"]),
+                (&json!(on_hand), &json!(free)),
+                "{today}: {rows}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// What is asked for of the product: how many, or nothing.
 async fn asked_for(who: &Ctx) -> Result<Vec<Decimal>> {
     Ok(reorder::report(who.handle())
@@ -4026,7 +4091,10 @@ async fn a_later_company_s_own_places_do_not_stop_the_first_one_s_work() -> Resu
             .await?;
         assert_eq!(made["warehouse"], json!("SOUTH"), "{made}");
     }
-    let product = levels::levels(&handle, None).await?.remove(0).id;
+    let product = levels::levels(&handle, None, "2026-10-02")
+        .await?
+        .remove(0)
+        .id;
     let buyer = xlarge_module_partners::actions::create(
         first.handle(),
         serde_json::from_value(json!({ "name": "A buyer", "kind": "customer" }))
@@ -4324,10 +4392,11 @@ async fn told_low(handle: &Handle) -> Result<Vec<Vec<String>>> {
 }
 
 async fn reorder_at(handle: &Handle, point: &str) -> Result<()> {
-    let product = &levels::levels(handle, None).await?[0].id;
+    let product = &levels::levels(handle, None, "2026-10-02").await?[0].id;
     levels::set_item(
         handle,
         serde_json::from_value(json!({ "id": product, "reorderPoint": point })).expect("a setting"),
+        "2026-10-02",
     )
     .await?;
     Ok(())
