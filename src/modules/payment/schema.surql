@@ -1,3 +1,4 @@
+-- payment, schema version 25: index order receipts by document for advance review.
 -- payment, schema version 23: an order keeps every receipt and one open request.
 -- payment, schema version 22: review provider returns and release withdrawn courses.
 -- payment, schema version 21: refund decisions and provider reconciliation.

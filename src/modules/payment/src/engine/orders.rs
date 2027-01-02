@@ -290,7 +290,7 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
         && !balance.waiting()
         && (paid == 0
             || (head.advance_minor.is_none() && head.state != "cancelled")
-            || head.state == "confirmed")
+            || (head.state == "confirmed" && balance.collected.len() <= 1))
     {
         return Ok(text);
     } else {
@@ -327,7 +327,8 @@ async fn remaining_instructions(
         // The edit was saved even if its replacement failed. Derive the
         // warning on every read, including the customer's copy of the quote.
         if attempt.state == "pending"
-            && (attempt.currency != head.currency
+            && (head.state != "draft"
+                || attempt.currency != head.currency
                 || head
                     .advance_minor
                     .is_some_and(|amount| amount - paid != attempt.amount_kurus))
