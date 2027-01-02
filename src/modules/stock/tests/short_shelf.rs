@@ -860,6 +860,65 @@ async fn a_shelf_counted_between_a_late_sale_and_its_arrival_is_counted_again() 
     Ok(())
 }
 
+/// The count had the three gone, and they are back: five on the shelf and two in
+/// the books. Undone or not, the shelf is asked for until it is counted.
+#[tokio::test]
+async fn a_late_sale_undone_after_its_count_is_still_asked_for() -> Result<()> {
+    let asked = || (vec!["LATE-1 INK STOCK".to_string()], "recount".to_string());
+    let mut shop = Shop::open().await?;
+    shop.take(&Enter("5", "50")).await?;
+    let sold = Utc::now();
+    shop.take(&Count("2")).await?;
+    shop.late_since("3", sold).await?;
+    shop.take(&Undone(1, "3")).await?;
+    assert_eq!(shop.stands().await?.0, d("20"), "two in the books");
+    assert_eq!(shop.count_again().await?, asked(), "undone");
+    shop.take(&Count("5")).await?;
+    assert_eq!(shop.count_again().await?, (vec![], "none".into()));
+    assert_eq!(shop.stands().await?.0, d("50"));
+    Ok(())
+}
+
+/// The first count's shortage waits for a manager while the shelf is counted
+/// again. Approved after that, it takes the three once more, so the second
+/// count does not answer for the shelf. Refused, it does.
+#[tokio::test]
+async fn a_recount_does_not_answer_for_a_shortage_that_still_waits() -> Result<()> {
+    let asked = || (vec!["LATE-1 INK STOCK".to_string()], "recount".to_string());
+    let quiet = || (vec![], "none".to_string());
+    for decision in ["approved", "rejected"] {
+        let mut shop = Shop::open().await?;
+        shop.take(&Enter("10", "100")).await?;
+        let sold = Utc::now();
+        let manager = shop.manager.take().expect("a manager");
+        shop.take(&Count("7")).await?;
+        shop.late_since("3", sold).await?;
+        assert_eq!(shop.count_again().await?, asked(), "the sale arrived");
+        shop.take(&Count("7")).await?;
+        assert_eq!(shop.count_again().await?, asked(), "the shortage waits");
+        let steps: Vec<String> = shop
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM approval_step WHERE decision = NONE")
+            .await?
+            .take(0)?;
+        assert_eq!(steps.len(), 1, "the second count found what the books say");
+        let effects = xlarge_module_stock::approvals::definitions();
+        xlarge_platform::approval::decide(&manager, &effects, &steps[0], decision).await?;
+        if decision == "rejected" {
+            assert_eq!(shop.count_again().await?, quiet(), "refused");
+            continue;
+        }
+        assert_eq!(shop.stands().await?.0, d("40"), "taken once more");
+        assert_eq!(shop.count_again().await?, asked(), "approved");
+        shop.manager = Some(manager);
+        shop.take(&Count("7")).await?;
+        assert_eq!(shop.count_again().await?, quiet(), "counted again");
+        assert_eq!(shop.stands().await?.0, d("70"));
+    }
+    Ok(())
+}
+
 /// A count that is still open has changed nothing yet, one that is called off
 /// never does, and another shelf's says nothing of this one.
 #[tokio::test]

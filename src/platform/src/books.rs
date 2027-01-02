@@ -440,8 +440,11 @@ pub struct Recount {
 
 /// The late sales whose shelf has to be counted again. One is listed from the
 /// closing of the count it came too late for until a later count of the same
-/// goods there is closed, or the sale is undone. The ledger check names the
-/// sale, the list on hand the product.
+/// goods there is closed. A sale undone is no longer listed, unless that count
+/// had its goods gone: they are back on the shelf and not in the books. A later
+/// count does not answer while the first one's shortage waits for its approval,
+/// or where that came after it: the approval takes the goods once more. The
+/// ledger check names the sale, the list on hand the product.
 pub async fn recounts(handle: &crate::db::Handle) -> Result<Vec<Recount>> {
     let (open, companies) = crate::company::bound(handle);
     let mut response = handle
@@ -455,20 +458,31 @@ pub async fn recounts(handle: &crate::db::Handle) -> Result<Vec<Recount>> {
                         record::id(product) AS product, product.sku AS sku,
                         location.code AS place, moved_on AS day, record::id(company) AS company
                  FROM $lines
-                 WHERE math::sum((SELECT VALUE qty FROM stock_move
-                           WHERE product = $parent.product AND location = $parent.location
-                             AND reference = $parent.reference)) < 0dec
-                   AND (SELECT VALUE id FROM stock_count_line
-                        WHERE product = $parent.product AND location = $parent.location
-                          AND variant = $parent.variant AND lot = $parent.lot
-                          AND counted != NONE AND count.state = 'closed'
-                          AND counted_at > $parent.counter_sale.sold_at
-                          AND counted_at <= $parent.at LIMIT 1)[0] != NONE
-                   AND (SELECT VALUE id FROM stock_count_line
-                        WHERE product = $parent.product AND location = $parent.location
-                          AND variant = $parent.variant AND lot = $parent.lot
-                          AND counted != NONE AND count.state = 'closed'
-                          AND counted_at > $parent.at LIMIT 1)[0] = NONE
+                 WHERE {
+                     LET $sale = $this;
+                     LET $counts = (SELECT counted, book, request, counted_at FROM stock_count_line
+                         WHERE product = $sale.product AND location = $sale.location
+                           AND variant = $sale.variant AND lot = $sale.lot
+                           AND counted != NONE AND count.state = 'closed'
+                           AND counted_at > $sale.counter_sale.sold_at);
+                     LET $early = $counts.filter(|$c| $c.counted_at <= $sale.at);
+                     -- What the early counts asked for, unless it was refused.
+                     LET $asked = (SELECT record::id(id) AS id, state, resolved_at
+                         FROM $early.filter(|$c| $c.request != NONE)
+                             .map(|$c| type::record('approval_request', $c.request))
+                         WHERE state != 'rejected');
+                     LET $gone = $early.filter(|$c| $c.counted < $c.book AND $c.request IN $asked.id);
+                     -- A later count answers once nothing they asked for can
+                     -- still come, or came after it.
+                     LET $again = $counts.filter(|$c| $c.counted_at > $sale.at)
+                         .filter(|$c| array::len($asked.filter(|$r| $r.state = 'pending'
+                             OR $r.resolved_at > $c.counted_at)) = 0);
+                     LET $left = math::sum((SELECT VALUE qty FROM stock_move
+                         WHERE product = $sale.product AND location = $sale.location
+                           AND reference = $sale.reference)) < 0dec;
+                     array::len($early) > 0 AND array::len($again) = 0
+                         AND ($left OR array::len($gone) > 0)
+                 }
              } ELSE { [] }",
         )
         .bind(("xl_open", open))

@@ -166,8 +166,11 @@ Granting the module seeds, once ever:
   written as it is and nothing is put back by itself. The list on hand marks
   the product `recount` and the ledger check lists the sale with its product
   and shelf, from the closing of that count until a later one of the same goods
-  there is closed or the sale is undone (`stock_counter_sale.recount_lines`,
-  read by the platform's `books::recounts`).
+  there is closed (`stock_counter_sale.recount_lines`, read by the platform's
+  `books::recounts`). A sale undone is asked about no more, unless the count
+  had its goods gone: they are on the shelf again and not in the books. A
+  shortage of the first count that is approved after the later one takes the
+  goods once more, so the later one does not answer while it waits.
 - **A product kept in batches moves by batch**, never by its total
   (`stock.lot_required`); a batch belongs to its own product
   (`stock.lot_of_another_product`).
