@@ -127,6 +127,19 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
             company: row.company.filter(|company| !company.is_empty()),
         });
     }
+    for repair in xlarge_platform::books::rebuilt(ctx).await? {
+        out.push(Finding {
+            id: repair.id.clone(),
+            document: format!("audit:{}", repair.id),
+            reference: repair.sku,
+            day: repair.day,
+            severity: "info".into(),
+            kind: "stock_rebuilt".into(),
+            amount: Decimal::ZERO,
+            posted: None,
+            company: Some(repair.company),
+        });
+    }
     out.sort_by(|a, b| {
         (a.severity != "error", &a.day, &a.document).cmp(&(
             b.severity != "error",

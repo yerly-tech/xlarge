@@ -28,7 +28,7 @@ pub(super) struct World {
     pub(super) supplier: String,
 }
 
-fn d(text: &str) -> Decimal {
+pub(super) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
@@ -494,7 +494,19 @@ async fn goods_arrive_in_the_unit_ordered_and_move_the_average() -> Result<()> {
 /// move names the currency, the rate and its day.
 #[tokio::test]
 async fn a_receipt_in_dollars_is_costed_at_its_own_day_s_rate() -> Result<()> {
+    dollar_receipt(false).await
+}
+
+#[tokio::test]
+async fn goods_day_receipt_uses_the_rate_before_the_change() -> Result<()> {
+    dollar_receipt(true).await
+}
+
+async fn dollar_receipt(late: bool) -> Result<()> {
     let world = ready().await?;
+    world.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-12-29T09:00:00Z").expect("fixed December clock"),
+    );
     let today = world.buyer.today().to_string();
     xlarge_module_currency::actions::set_rate(
         &world.handle,
@@ -535,18 +547,43 @@ async fn a_receipt_in_dollars_is_costed_at_its_own_day_s_rate() -> Result<()> {
     let order = orders::get(&world.handle, &order.row.id).await?;
     orders::submit(&world.buyer, at(&order)).await?;
     decide(&world, &world.manager, &order.row.id).await?;
-    orders::receive(
-        &world.buyer,
-        Receiving {
-            id: order.lines[0].id.clone(),
-            qty: d("10"),
-            place: "STOCK".into(),
-            lot: None,
-            produced_on: None,
-            expires_on: None,
-        },
-    )
-    .await?;
+    if late {
+        world.db.advance_days(2);
+        let entered = world.buyer.today().to_string();
+        xlarge_module_currency::actions::set_rate(
+            &world.handle,
+            serde_json::from_value(serde_json::json!({"currency":"USD","day":entered,"rate":"50"}))
+                .expect("USD rate input"),
+            "TRY",
+            &entered,
+            &world.buyer.principal().user,
+        )
+        .await?;
+        let receive = xlarge_module_purchase::actions::definitions()
+            .into_iter()
+            .find(|a| a.name == "purchase.receive")
+            .expect("purchase.receive action");
+        (receive.handler)(
+            world.buyer.clone(),
+            serde_json::json!({
+                "id":order.lines[0].id, "qty":"10","place":"STOCK","movedOn":today
+            }),
+        )
+        .await?;
+    } else {
+        orders::receive(
+            &world.buyer,
+            Receiving {
+                id: order.lines[0].id.clone(),
+                qty: d("10"),
+                place: "STOCK".into(),
+                lot: None,
+                produced_on: None,
+                expires_on: None,
+            },
+        )
+        .await?;
+    }
     let moved: Vec<serde_json::Value> = world
         .handle
         .conn()
@@ -1257,7 +1294,7 @@ async fn received_in_full(world: &World, qty: &str) -> Result<String> {
     Ok(receipts.into_iter().next().expect("its receipt"))
 }
 
-fn sending_back(receipt: &str, qty: &str) -> xlarge_module_purchase::model::NewReturn {
+pub(super) fn sending_back(receipt: &str, qty: &str) -> xlarge_module_purchase::model::NewReturn {
     xlarge_module_purchase::model::NewReturn {
         receipt: receipt.to_string(),
         qty: d(qty),
@@ -1429,6 +1466,7 @@ async fn a_full_return_leaves_nothing_open_on_a_bill_at_another_price() -> Resul
         ("110", Some("0"), "110"),
         ("108.33", Some("21.67"), "130"),
         ("33.37", Some("6.66"), "40.03"),
+        ("0", Some("0"), "0"),
     ] {
         let world = ready().await?;
         let (receipt, bill) = billed_at(&world, "10", Some(net), vat).await?;
@@ -3025,7 +3063,7 @@ async fn billing_follows_the_ordered_quantity_and_a_lock_holds_the_order() -> Re
     Ok(())
 }
 
-async fn post_due(world: &World) -> Result<xlarge_module_accounting::posting::Ran> {
+pub(super) async fn post_due(world: &World) -> Result<xlarge_module_accounting::posting::Ran> {
     let mut response = world
         .handle
         .conn()
@@ -3039,7 +3077,7 @@ async fn post_due(world: &World) -> Result<xlarge_module_accounting::posting::Ra
     xlarge_module_accounting::posting::run(&world.buyer).await
 }
 
-async fn posted_lines(
+pub(super) async fn posted_lines(
     handle: &Handle,
     document: &str,
 ) -> Result<Vec<(String, Decimal, Decimal, Option<String>)>> {
@@ -4323,7 +4361,7 @@ async fn a_service_billed_by_two_people_at_once_keeps_one_bill() -> Result<()> {
 
 /// The ledger beside purchase, and purchase's answers wired into invoice's
 /// ports, as the server mounts them.
-async fn with_the_books(world: &mut World) -> Result<()> {
+pub(super) async fn with_the_books(world: &mut World) -> Result<()> {
     xlarge_module_invoice::purchases::wire(&xlarge_module_purchase::bought::RECEIPTS);
     // Purchase's own bills, by the name the walks of a shared run wire.
     xlarge_module_invoice::intercompany::wire(&crate::intercompany_issued::Meanwhile);
@@ -4349,7 +4387,12 @@ async fn with_the_books(world: &mut World) -> Result<()> {
 
 /// `qty` of acid at `price` ordered in `currency` and received in one go:
 /// its receipt. A dollar is 30 lira on the day it arrives.
-async fn received_in(world: &World, currency: &str, qty: &str, price: &str) -> Result<String> {
+pub(super) async fn received_in(
+    world: &World,
+    currency: &str,
+    qty: &str,
+    price: &str,
+) -> Result<String> {
     let today = world.buyer.today().to_string();
     if currency != "TRY" {
         xlarge_module_currency::actions::set_rate(
@@ -4406,7 +4449,7 @@ async fn received_in(world: &World, currency: &str, qty: &str, price: &str) -> R
 
 /// `qty` of the receipt sent back and its IADE issued at `rate`: the
 /// document the ledger posts.
-async fn sent_back_at(
+pub(super) async fn sent_back_at(
     world: &World,
     receipt: &str,
     qty: &str,
@@ -4414,7 +4457,12 @@ async fn sent_back_at(
 ) -> Result<String> {
     let back = xlarge_module_purchase::returns::send_back(&world.buyer, sending_back(receipt, qty))
         .await?;
-    let id = back.invoice.expect("its invoice");
+    issued_at(world, back.invoice.expect("its invoice"), rate).await
+}
+
+/// The invoice a return wrote, issued at `rate`: the document the ledger
+/// posts.
+pub(super) async fn issued_at(world: &World, id: String, rate: Option<&str>) -> Result<String> {
     let draft = xlarge_module_invoice::invoices::get(&world.handle, &id).await?;
     xlarge_module_invoice::invoices::issue(
         &world.buyer,
@@ -4429,7 +4477,7 @@ async fn sent_back_at(
 }
 
 /// What an account holds over the whole journal, debits less credits.
-async fn balance_of(handle: &Handle, account: &str) -> Result<Decimal> {
+pub(super) async fn balance_of(handle: &Handle, account: &str) -> Result<Decimal> {
     let mut balance = Decimal::ZERO;
     for document in journal_documents(handle).await? {
         for (code, debit, credit, _) in posted_lines(handle, &document).await? {
@@ -4450,6 +4498,204 @@ async fn stock_worth(world: &World) -> Result<Decimal> {
     )
     .await?;
     Ok(total.value)
+}
+
+/// One thing done to ten kilograms bought at 10, after they arrived.
+#[derive(Debug, Clone, Copy)]
+enum Done {
+    /// The supplier's bill for all ten is entered, at the case's price.
+    Billed,
+    Sold(&'static str),
+    /// Sent back naming the bill, and the return invoice issued.
+    Returned(&'static str),
+    /// Sent back under a number nobody entered a bill for.
+    ReturnedUnnamed(&'static str),
+    /// Sent back, its invoice left a draft until `Issued`.
+    Drafted(&'static str),
+    Issued,
+}
+
+/// Ten kilograms received for 100 and billed at 120 or at 80, and some or all
+/// of them sent back, before the bill or after it, naming it or not, with
+/// some sold in between. At the end of each: the stock account is what the
+/// shelves are worth, at the average and first in, first out, and the cost of
+/// goods took the difference the return invoice did not, once.
+#[tokio::test]
+async fn a_return_after_a_dearer_bill_is_booked_once() -> Result<()> {
+    returned_around_a_bill_of("120", 0).await
+}
+
+#[tokio::test]
+async fn a_return_after_a_cheaper_bill_is_booked_once() -> Result<()> {
+    returned_around_a_bill_of("80", 1).await
+}
+
+async fn returned_around_a_bill_of(net: &str, at: usize) -> Result<()> {
+    use Done::{Billed, Drafted, Issued, Returned, ReturnedUnnamed, Sold};
+    // What is done, then the stock account and the cost of goods after a bill
+    // of 120 and after one of 80.
+    type Case = (&'static [Done], [&'static str; 2], [&'static str; 2]);
+    let cases: [Case; 11] = [
+        (&[Billed, Returned("10")], ["0", "0"], ["0", "0"]),
+        (&[Billed, Returned("4")], ["72", "48"], ["0", "0"]),
+        (
+            &[Billed, Returned("4"), Returned("6")],
+            ["0", "0"],
+            ["0", "0"],
+        ),
+        (
+            &[Billed, Sold("4"), Returned("6")],
+            ["0", "0"],
+            ["48", "32"],
+        ),
+        (
+            &[Sold("4"), Billed, Returned("6")],
+            ["0", "0"],
+            ["48", "32"],
+        ),
+        (&[Billed, ReturnedUnnamed("10")], ["0", "0"], ["20", "-20"]),
+        (&[Billed, ReturnedUnnamed("4")], ["80", "40"], ["0", "0"]),
+        (
+            &[Billed, ReturnedUnnamed("4"), Returned("6")],
+            ["0", "0"],
+            ["8", "-8"],
+        ),
+        (&[Returned("10"), Billed], ["0", "0"], ["20", "-20"]),
+        (
+            &[Returned("4"), Billed, Returned("6")],
+            ["0", "0"],
+            ["8", "-8"],
+        ),
+        (&[Drafted("10"), Billed, Issued], ["0", "0"], ["20", "-20"]),
+    ];
+    let mut wrong = Vec::new();
+    for (steps, stock, cost) in cases {
+        let mut world = ready().await?;
+        with_the_books(&mut world).await?;
+        let receipt = received_in(&world, "TRY", "10", "10").await?;
+        let mut draft = None;
+        for step in steps {
+            match *step {
+                Billed => bill_for(&world, &receipt, net).await?,
+                Sold(qty) => delivered(&world, qty).await?,
+                Returned(qty) => {
+                    sent_back_at(&world, &receipt, qty, None).await?;
+                }
+                ReturnedUnnamed(qty) => {
+                    let mut back = sending_back(&receipt, qty);
+                    back.supplier_invoice_number = "ABC2026000000999".into();
+                    let back =
+                        xlarge_module_purchase::returns::send_back(&world.buyer, back).await?;
+                    issued_at(&world, back.invoice.expect("its invoice"), None).await?;
+                }
+                Drafted(qty) => {
+                    draft = xlarge_module_purchase::returns::send_back(
+                        &world.buyer,
+                        sending_back(&receipt, qty),
+                    )
+                    .await?
+                    .invoice;
+                }
+                Issued => {
+                    issued_at(&world, draft.take().expect("a draft"), None).await?;
+                }
+            }
+        }
+        let found = stock_cost_and_shelves(&world).await?;
+        // First in, first out the six left are six tenths of the billed
+        // lot, whatever price the other four went back at.
+        let layers = if d(stock[at]).is_zero() {
+            Decimal::ZERO
+        } else {
+            d(net) * d("0.6")
+        };
+        let wanted = (d(stock[at]), d(cost[at]), d(stock[at]), layers);
+        if found != wanted {
+            wrong.push(format!(
+                "{steps:?} billed at {net}: {found:?}, not {wanted:?}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "153, 621, the shelves at the average and first in, first out:\n{}",
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+/// Dollars bought at 30, billed at another price and sent back: 153 gives up
+/// what the goods came in at, and what the bill moved goes to the cost of
+/// goods once the shelf is empty.
+#[tokio::test]
+async fn a_dollar_return_after_a_bill_at_another_price_leaves_the_books_with_the_shelf()
+-> Result<()> {
+    for (net, parts, stock, cost) in [
+        ("120", ["10", ""], "0", "600"),
+        ("80", ["10", ""], "0", "-600"),
+        ("120", ["4", ""], "2400", "0"),
+        ("120", ["4", "6"], "0", "600"),
+        ("80", ["4", "6"], "0", "-600"),
+    ] {
+        let mut world = ready().await?;
+        with_the_books(&mut world).await?;
+        let receipt = received_in(&world, "USD", "10", "10").await?;
+        bill_for(&world, &receipt, net).await?;
+        for qty in parts.into_iter().filter(|qty| !qty.is_empty()) {
+            sent_back_at(&world, &receipt, qty, Some("30")).await?;
+        }
+        let (books, sold, average, _) = stock_cost_and_shelves(&world).await?;
+        assert_eq!(
+            (books, sold, average),
+            (d(stock), d(cost), d(stock)),
+            "{parts:?} billed at {net}"
+        );
+    }
+    Ok(())
+}
+
+/// The supplier's bill for what one receipt's order brought, under the number
+/// `sending_back` names.
+async fn bill_for(world: &World, receipt: &str, net: &str) -> Result<()> {
+    let order: Option<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(order_line.purchase_order)
+             FROM type::record('purchase_receipt', $receipt)",
+        )
+        .bind(("receipt", receipt.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    billed(world, &order.expect("its order"), "ABC2026000000123", net).await?;
+    Ok(())
+}
+
+/// After a posting run that refused nothing and a check that found nothing:
+/// 153, 621, and the shelves at the average and first in, first out.
+pub(super) async fn stock_cost_and_shelves(
+    world: &World,
+) -> Result<(Decimal, Decimal, Decimal, Decimal)> {
+    let ran = post_due(world).await?;
+    assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+    let again = post_due(world).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0), "{again:?}");
+    let findings = xlarge_module_accounting::check::findings(&world.buyer).await?;
+    assert!(findings.is_empty(), "{findings:?}");
+    let worth = xlarge_module_stock::worth::totals(
+        &world.handle,
+        world.buyer.today().date,
+        world.buyer.timezone(),
+    )
+    .await?;
+    Ok((
+        balance_of(&world.handle, "153").await?,
+        balance_of(&world.handle, "621").await?,
+        worth.value,
+        worth.fifo,
+    ))
 }
 
 /// Dollars bought at 30 and sent back at 40: 320 is debited what the IADE
@@ -4834,6 +5080,39 @@ async fn a_return_keeps_receipt_cost_and_gain_after_purchase_is_off() -> Result<
         purchases::ask(&world.buyer, "2000-01-01", "2099-12-31").await?,
         bought
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_purchase_keeps_the_receipt_and_its_entry_together() -> Result<()> {
+    let world = ready().await?;
+    world.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-12-29T09:00:00Z").expect("fixed test clock"),
+    );
+    let order = an_order(&world, "2", "KG", "12").await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(&world, &world.manager, &order.row.id).await?;
+    world.db.advance_days(4);
+    let receive = xlarge_module_purchase::actions::definitions()
+        .into_iter()
+        .find(|action| action.name == "purchase.receive")
+        .expect("purchase.receive action");
+    (receive.handler)(
+        world.buyer.clone(),
+        serde_json::json!({
+            "id":order.lines[0].id, "place":"STOCK", "qty":"2", "movedOn":"2026-12-30"
+        }),
+    )
+    .await?;
+    let mut response=world.handle.conn().query(
+        "SELECT VALUE received_on FROM purchase_receipt;
+         SELECT VALUE moved_on FROM stock_move WHERE product.sku = 'ACID';
+         SELECT VALUE payload.day FROM _outbox WHERE name = 'books.entry_due' AND payload.kind = 'receipt.stock';"
+    ).await.map_err(AppError::from)?;
+    for (index, n) in [1, 2, 1].into_iter().enumerate() {
+        let days: Vec<String> = response.take(index).map_err(AppError::from)?;
+        assert_eq!(days, vec!["2026-12-30"; n]);
+    }
     Ok(())
 }
 

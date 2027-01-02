@@ -954,7 +954,7 @@ impl Year {
         books
     }
 
-    async fn stock(&mut self, docs: &[Value], books: &mut Books) {
+    async fn stock(&mut self, books: &mut Books) {
         let moves = self.list("stock.moves", json!({})).await;
         for back in self
             .list("pos.sales", json!({}))
@@ -1013,18 +1013,9 @@ impl Year {
             }
             books.account("the", "153", value);
         }
-        // Purchase returns leave at receipt cost. In TRY the ledger credits
-        // the issued return's net at the supplier's billed price.
-        for back in self.list("purchase.returns", json!({})).await {
-            let invoice = docs
-                .iter()
-                .find(|inv| inv["id"] == back["invoice"])
-                .expect("issued return");
-            books.account("the", "153", d(&back["value"]) - d(&invoice["net"]));
-        }
     }
 
-    async fn invoices(&self, expected: &mut Books) -> Vec<Value> {
+    async fn invoices(&self, expected: &mut Books) {
         let mut docs = vec![];
         let mut tags = BTreeMap::<(String, String), (D, D)>::new();
         // One partner per company and currency lets the single-currency
@@ -1130,13 +1121,12 @@ impl Year {
             );
         }
         assert!(tags.is_empty());
-        docs
     }
 
     async fn check(&mut self) {
         self.post().await;
         let mut expected = Books::default();
-        let docs = self.invoices(&mut expected).await;
+        self.invoices(&mut expected).await;
         if !self.bill.is_null() {
             let bill = self
                 .required("purchase.supplier_invoice", json!({"id": self.bill}))
@@ -1161,7 +1151,7 @@ impl Year {
             }
             expected.account("the", "391", -d(&till["vat"]));
         }
-        self.stock(&docs, &mut expected).await;
+        self.stock(&mut expected).await;
         let actual = self.ledger("VUK").await;
         assert_eq!(actual, self.ledger("TFRS_IFRS").await);
         for ((id, _), left) in &expected.partners {
@@ -1253,9 +1243,9 @@ async fn sequence(seed: u64, advance: AdvanceCase) {
     let qty = D::new(draw(1000..4000), 3);
     let price = D::new(draw(1800..3600), 2);
     let first = D::new(draw(4000..15000), 3);
-    // Two of twenty units go back at receipt cost. Keep the remaining
-    // unit cost a multiple of ten so a thousandth costs whole cents.
-    let net = D::from(20 + 180 * draw(1..4));
+    // Two of twenty units go back at the billed price. Keep that unit cost a
+    // multiple of ten so a thousandth costs whole cents.
+    let net = D::from(200 * draw(1..4));
     let mut y = Year::start().await;
     y.buy(net, first).await;
     let usd = y.partner("USD", "customer").await;

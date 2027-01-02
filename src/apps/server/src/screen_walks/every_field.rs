@@ -3412,12 +3412,13 @@ async fn walk_every_field_of_every_form() {
                 opening["context"] = serde_json::json!({"day":"2030-06-05"});
             }
             if about_one {
-                // The shipping form belongs to a confirmed order with a carrier,
+                // Each shipping form belongs to a confirmed order of its own,
                 // and each way to end a request to one that waits: taken back
                 // by whoever asked, refused by whoever decides.
                 let subject = match (surface, submit) {
                     (_, "stock.ship_order") => {
-                        crate::module_walks::forms::order_to_ship(&server, &owner, true).await
+                        let carrier = form_id == "consignment";
+                        crate::module_walks::forms::order_to_ship(&server, &owner, carrier).await
                     }
                     ("approvals.request", _) => {
                         let own = form_id == "withdraw";
@@ -3471,6 +3472,9 @@ async fn walk_every_field_of_every_form() {
                                 Some(words) => serde_json::json!(words),
                                 None => serde_json::json!(example),
                             },
+                            (None, Some("date")) if name == "movedOn" => {
+                                serde_json::json!(crate::module_walks::forms::GOODS_DAY)
+                            }
                             (None, Some("email")) => serde_json::json!("someone@example.com"),
                             // A day and a time still to come, each box of a
                             // form two hours after the one before, so a
@@ -3741,6 +3745,25 @@ async fn walk_every_field_of_every_form() {
             ) {
                 forms += 1;
                 continue;
+            }
+            // The day goods moved is the move's, whatever the answer calls it:
+            // a receipt's lines leave it out, a delivery note says the day it
+            // was shipped on. It is looked for on the last move written.
+            if let Some(at) = fields.iter().position(|(name, _)| name == "movedOn") {
+                let (_, day) = fields.remove(at);
+                let mut response = handle
+                    .conn()
+                    .query(
+                        "SELECT VALUE moved_on FROM stock_move ORDER BY at DESC, id DESC LIMIT 1",
+                    )
+                    .await
+                    .expect("a query");
+                let moved: Vec<String> = response.take(0).expect("the move's day");
+                assert_eq!(
+                    serde_json::json!(moved),
+                    serde_json::json!([day]),
+                    "{surface}"
+                );
             }
             // Most forms answer with the one row they made, so each field is
             // looked for under its own name. A few answer with several — giving

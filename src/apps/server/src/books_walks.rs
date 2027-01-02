@@ -213,3 +213,314 @@ async fn stock_on_the_balance_sheet_is_the_valuation_and_its_cost_reaches_the_in
         "{statement}"
     );
 }
+
+/// History an upgrade must preserve. The supplier's bill adds one cent
+/// across two units. Both deliveries have already reached the journal.
+#[tokio::test]
+async fn goods_day_existing_bill_and_two_deliveries_agree_with_stock() {
+    use serde_json::json;
+    let fixture = ready().await;
+    fixture.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-09-30T09:00:00Z").expect("fixed clock"),
+    );
+    let token = fixture.owner().await;
+    let handle = fixture.db.tenant(&fixture.tenant).await.expect("workspace");
+    handle
+        .conn()
+        .query("DELETE approval_policy WHERE subject IN ['purchase.order', 'stock.issuing']")
+        .await
+        .expect("approval query")
+        .check()
+        .expect("direct purchase approval");
+    let act = async |action: &str, input| call(&fixture, &token, action, input).await;
+    act(
+        "products.create",
+        json!({"sku":"PAPER","name":"Filter paper","unit":"KG"}),
+    )
+    .await;
+    let supplier = act(
+        "partners.create",
+        json!({"name":"Mill","kind":"supplier","taxNumber":"2222222224"}),
+    )
+    .await;
+    let order = act("purchase.create_order", json!({"partner":supplier["id"]})).await;
+    let id = &order["id"];
+    let line = act(
+        "purchase.add_line",
+        json!({"id":id,"product":"PAPER","qty":"2","unitPrice":"10","vatCode":"KDV20A"}),
+    )
+    .await;
+    let now = act("purchase.order", json!({"id":id})).await;
+    act("purchase.submit", json!({"id":id,"version":now["version"]})).await;
+    act(
+        "purchase.receive",
+        json!({"id":line["id"],"qty":"2","place":"STOCK"}),
+    )
+    .await;
+    act(
+        "purchase.enter_invoice",
+        json!({"id":id,"number":"ABC2026000000123","day":"2026-09-30","net":"20.01","vat":"4.00"}),
+    )
+    .await;
+    for reference in ["D1", "D2"] {
+        act(
+            "stock.issue",
+            json!({"sku":"PAPER","from":"STOCK","to":"CUSTOMER","qty":"1","reference":reference}),
+        )
+        .await;
+    }
+    act("events.drain", json!({})).await;
+    let ran = act("accounting.post", json!({})).await;
+    assert!(
+        ran["refused"].as_array().is_some_and(Vec::is_empty),
+        "{ran}"
+    );
+    let mut response = handle.conn().query("SELECT VALUE <string>value FROM stock_move_cost WHERE company = company:the AND product.sku = 'PAPER' AND reason = 'issue'").await.expect("delivery query");
+    let costs: Vec<String> = response.take(0).expect("delivery rows");
+    assert_eq!(costs.len(), 2);
+    let out: rust_decimal::Decimal = costs
+        .iter()
+        .map(|c| -c.parse::<rust_decimal::Decimal>().expect("cost"))
+        .sum();
+    let worth = act("stock.value_total", json!({})).await;
+    let sheet = act("accounting.balance_sheet", json!({})).await;
+    let accounts: Vec<Vec<String>> = handle
+        .conn()
+        .query(
+            "SELECT VALUE lines.account.code FROM journal_entry
+         WHERE company = company:the AND ledger = 'VUK' AND day = '2026-09-30'",
+        )
+        .await
+        .expect("journal query")
+        .take(0)
+        .expect("journal rows");
+    let posted = accounts
+        .iter()
+        .flatten()
+        .filter(|code| *code == "153")
+        .count();
+    assert_eq!(posted, 4);
+    assert_goods_agree(
+        &worth,
+        &sheet,
+        rust_decimal::Decimal::new(2001, 2),
+        out,
+        posted,
+    );
+}
+
+fn assert_goods_agree(
+    worth: &serde_json::Value,
+    sheet: &serde_json::Value,
+    paid: rust_decimal::Decimal,
+    out: rust_decimal::Decimal,
+    posted: usize,
+) {
+    let stock = amount(&worth["value"])
+        .parse::<rust_decimal::Decimal>()
+        .expect("stock amount");
+    assert_eq!(paid, stock + out);
+    let ledger = row_of(sheet, "153")
+        .unwrap_or_else(|| "0".into())
+        .parse::<rust_decimal::Decimal>()
+        .expect("ledger amount");
+    // The journal rounds each line independently in the fixture's currency.
+    let difference = (ledger - stock).abs();
+    let allowance = rust_decimal::Decimal::new(posted.try_into().expect("line count"), 2);
+    eprintln!("153 differs by {difference} across {posted} lines (limit {allowance})");
+    assert!(
+        difference <= allowance,
+        "ledger {ledger}, stock {stock}, paid {paid}, written cost {out}"
+    );
+}
+
+/// Exercise the real stock and accounting actions. All costs before the
+/// late receipt must survive it, even with goods still on their way.
+#[tokio::test]
+async fn goods_day_receipt_after_production_repair_and_dispatch() {
+    use serde_json::json;
+    let server = ready().await;
+    server.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-09-28T09:00:00Z").expect("fixed clock"),
+    );
+    for module in [
+        "repair",
+        "subcontracting",
+        "manufacturing",
+        "stock",
+        "accounting",
+        "purchase",
+        "sales",
+    ] {
+        xlarge_platform::entitlement::grant(&server.db, server.tenant.as_str(), module, None, None)
+            .await
+            .expect("module grant");
+    }
+    let owner = server.owner().await;
+    let handle = server.db.tenant(&server.tenant).await.expect("workspace");
+    handle
+        .conn()
+        .query("DELETE approval_policy WHERE subject = 'purchase.order'")
+        .await
+        .expect("approval query")
+        .check()
+        .expect("direct purchase approval");
+    let act = async |action: &str, input| call(&server, &owner, action, input).await;
+    let at = |row: &serde_json::Value| json!({"id":row["id"],"version":row["version"]});
+    for sku in ["PART", "KIT", "PUMP"] {
+        let p = act(
+            "products.create",
+            json!({"sku":sku,"name":sku,"unit":"PCS"}),
+        )
+        .await;
+        if sku == "PART" {
+            act("sales.set_price",json!({"id":format!("product:{}",p["id"].as_str().expect("part id")),"price":"40","vat":"KDV20"})).await;
+        }
+    }
+    let supplier = act(
+        "partners.create",
+        json!({"name":"Mill","kind":"supplier","taxNumber":"2222222224"}),
+    )
+    .await;
+    let customer = act("partners.create", json!({"name":"Lab","kind":"customer"})).await;
+    let order = async |qty: &str, price: &str| {
+        let order = act("purchase.create_order", json!({"partner":supplier["id"]})).await;
+        let id = &order["id"];
+        let line = act(
+            "purchase.add_line",
+            json!({"id":id,"product":"PART","qty":qty,"unitPrice":price,"vatCode":"KDV20A"}),
+        )
+        .await;
+        let current = act("purchase.order", json!({"id":id})).await;
+        act("purchase.submit", at(&current)).await;
+        line["id"].clone()
+    };
+    let first = order("20", "10").await;
+    let late = order("2", "20").await;
+    act(
+        "purchase.receive",
+        json!({"id":first,"qty":"20","place":"STOCK"}),
+    )
+    .await;
+    server.db.advance_days(1);
+    let receipts: Vec<String> = handle.conn().query(
+        "SELECT VALUE record::id(id) FROM stock_move WHERE company = company:the AND reason = 'receipt' AND qty > 0dec"
+    ).await.expect("receipt query").take(0).expect("receipt rows");
+    let freight = act(
+        "stock.add_landed_cost",
+        json!({"code":"F1","kind":"freight","method":"equal","amount":2000,"moves":receipts}),
+    )
+    .await;
+    act("stock.post_landed_cost", at(&freight)).await;
+    let bill = act(
+        "manufacturing.add_bill",
+        json!({"product":"KIT","name":"Kit","yields":"1"}),
+    )
+    .await;
+    let bill = act(
+        "manufacturing.add_part",
+        json!({"id":bill["id"],"version":bill["version"],"product":"PART","qty":"2"}),
+    )
+    .await;
+    let mut build = act("manufacturing.make", json!({"id":bill["id"],"qty":"1"})).await;
+    for action in [
+        "manufacturing.confirm",
+        "manufacturing.start",
+        "manufacturing.complete",
+    ] {
+        build = act(action, at(&build)).await;
+    }
+    assert_eq!(amount(&build["materials"]), "22");
+    act("manufacturing.unbuild", at(&build)).await;
+    let mut repair = act(
+        "repair.open",
+        json!({"product":"PUMP","partner":customer["id"],"description":"Leaks"}),
+    )
+    .await;
+    for action in ["repair.confirm", "repair.start"] {
+        repair = act(action, at(&repair)).await;
+    }
+    let mut part = at(&repair);
+    part["product"] = json!("PART");
+    part["qty"] = json!("1");
+    let with = act("repair.add_part", part).await;
+    assert_eq!(amount(&with["expectedCost"]), "11");
+    act("repair.repair", at(&with)).await;
+    let painter = act(
+        "subcontracting.register",
+        json!({"partner":supplier["id"],"specialty":"Painting"}),
+    )
+    .await;
+    let sub = act(
+        "subcontracting.create",
+        json!({"subcontractor":painter["id"],"bill":bill["id"],"qty":"1","fee":"5"}),
+    )
+    .await;
+    let sent = act("subcontracting.send", at(&sub)).await;
+    let received = act("subcontracting.receive", at(&sent)).await;
+    assert_eq!(amount(&received["worth"]), "27");
+    act(
+        "stock.add_location",
+        json!({"code":"LAB","name":"Second store","kind":"internal"}),
+    )
+    .await;
+    let transfer = act("stock.new_transfer", json!({"from":"STOCK","to":"LAB"})).await;
+    act(
+        "stock.transfer_line",
+        json!({"id":transfer["id"],"sku":"PART","qty":"2"}),
+    )
+    .await;
+    act("stock.send_transfer", json!({"id":transfer["id"]})).await;
+    let written = async || -> Vec<String> {
+        handle
+            .conn()
+            .query(
+                "SELECT VALUE <string>value FROM stock_move_cost
+            WHERE company = company:the AND reason != 'receipt' ORDER BY at,id",
+            )
+            .await
+            .expect("cost query")
+            .take(0)
+            .expect("written costs")
+    };
+    let before = written().await;
+    server.db.advance_days(1);
+    act(
+        "purchase.receive",
+        json!({"id":late,"qty":"2","place":"STOCK","movedOn":"2026-09-28"}),
+    )
+    .await;
+    assert_eq!(written().await, before);
+    act("stock.receive_transfer", json!({"id":transfer["id"]})).await;
+    act("events.drain", json!({})).await;
+    let run = act("accounting.post", json!({})).await;
+    assert!(
+        run["refused"].as_array().is_some_and(Vec::is_empty),
+        "{run}"
+    );
+    for (day, paid, out) in [
+        ("2026-09-28", 240, 0),
+        ("2026-09-29", 265, 11),
+        ("2026-09-30", 265, 11),
+    ] {
+        let worth = act("stock.value_total", json!({"period":{"to":day}})).await;
+        let sheet = act("accounting.balance_sheet", json!({"at":day})).await;
+        let accounts: Vec<Vec<String>> = handle
+            .conn()
+            .query(
+                "SELECT VALUE lines.account.code FROM journal_entry
+             WHERE company = company:the AND ledger = 'VUK' AND day <= $day",
+            )
+            .bind(("day", day))
+            .await
+            .expect("journal query")
+            .take(0)
+            .expect("journal rows");
+        let lines = accounts
+            .iter()
+            .flatten()
+            .filter(|code| *code == "153")
+            .count();
+        assert_goods_agree(&worth, &sheet, paid.into(), out.into(), lines);
+    }
+}

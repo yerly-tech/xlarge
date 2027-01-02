@@ -120,7 +120,8 @@ pub struct ReturnToSupplier {
 }
 
 /// One line as it was bought: VAT and price as the purchase had them, the
-/// quantity sent back.
+/// quantity sent back. The price never includes the VAT, whatever the
+/// workspace chose for its own prices: the line's net is the quantity times it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReturnLine {
     pub sku: String,

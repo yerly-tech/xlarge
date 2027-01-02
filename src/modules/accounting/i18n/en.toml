@@ -503,3 +503,4 @@
 "accounting.alert.waits" = "Depreciation waiting for a closed month: {items}."
 "accounting.alert.more_waits" = "Depreciation waiting for a closed month: {items} and {more} more."
 "accounting.correct_opening" = "Add the missing account to the opening entry or correct the entry."
+"accounting.finding.stock_rebuilt" = "Daily stock totals rebuilt"

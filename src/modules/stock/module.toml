@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 64
+schema_version = 65
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -223,8 +223,7 @@ quantities = [
   # What a thing in stock is worth (spec 079): the running quantity, value and
   # unpriced quantity of a product, the one row its every move touches (the
   # same reason as above), and what each line at a shelf cost at its moment,
-  # frozen for the books. Derived from the moves, which are never backdated
-  # nor changed, so a moment's cost never moves after it.
+  # frozen for the books. The movement date can precede the entry date.
   "stock_cost.qty", "stock_cost.value", "stock_cost.unvalued",
   "stock_move_cost.qty", "stock_move_cost.value", "stock_move_cost.on_hand_qty",
   "stock_move_cost.on_hand_value", "stock_move_cost.average", "stock_move_cost.unvalued",

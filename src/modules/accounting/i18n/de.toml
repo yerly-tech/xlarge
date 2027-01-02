@@ -503,3 +503,4 @@
 "accounting.alert.waits" = "Ausstehende Abschreibungen für geschlossene Monate: {items}."
 "accounting.alert.more_waits" = "Ausstehende Abschreibungen für geschlossene Monate: {items} und {more} weitere."
 "accounting.correct_opening" = "Ergänzen Sie das fehlende Konto in der Eröffnungsbuchung oder korrigieren Sie die Buchung."
+"accounting.finding.stock_rebuilt" = "Tägliche Bestandswerte neu berechnet"

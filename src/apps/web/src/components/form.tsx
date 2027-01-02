@@ -540,6 +540,8 @@ function Form(props: {
   // A second submit while the first write is in flight is ignored.
   const [sending, setSending] = createSignal(false);
   const once = flightGuard();
+  // A repeat submit answers a count warning only for unchanged goods.
+  let warned: string | undefined;
   // Where the person was when they sent it, before the question it may ask.
   let from: Element | null = null;
   // The variant chosen on a till line. The product box still holds the code
@@ -673,6 +675,11 @@ function Form(props: {
           }
           held.cells = cells;
         }
+        const fingerprint = "movedOn" in held ? JSON.stringify(held) : undefined;
+        if (fingerprint && warned === fingerprint && props.ctx.errors().movedOn?.code === "stock.check_count") {
+          held.countChecked = true;
+        }
+        warned = undefined;
         const sent = once(() =>
           untilAnswered(
             setSending,
@@ -683,7 +690,10 @@ function Form(props: {
         const done = p().answer ? undefined : props.onDone;
         if (sent) {
           void sent.then((through) => {
-            if (!through) return;
+            if (!through) {
+              if (props.ctx.errors().movedOn?.code === "stock.check_count") warned = fingerprint;
+              return;
+            }
             // Saved: what is typed next is typed over that.
             readThen = null;
             done?.();

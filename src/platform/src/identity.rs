@@ -231,8 +231,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// reads rows by their own key, and an upgrade rebuilds no index for it.
 /// 136 ends a waiting request with the record it is about, when somebody who may
 /// change the record takes it back.
-/// 137 clears a departing member's company lists by notification ID.
-pub const SCHEMA_VERSION: u32 = 137;
+/// 138 makes the fiscal calendar available to documents and approvals.
+/// 139 clears a departing member's company lists by notification ID.
+pub const SCHEMA_VERSION: u32 = 139;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

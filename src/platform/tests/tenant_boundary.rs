@@ -1172,6 +1172,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant `db::READ_DEADLINE`, which nothing outside the crate sets; each shelf read carries it",
     ),
     (
+        "modules/stock/src/worth/checkpoint.rs",
+        "timeout",
+        "The stock report and its checkpoint both use db::read_timeout_clause(), built solely from db::READ_DEADLINE. Product, company and timestamp are bound.",
+    ),
+    (
         "modules/stock/src/worth.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \

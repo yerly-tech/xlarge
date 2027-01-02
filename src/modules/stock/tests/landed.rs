@@ -146,6 +146,36 @@ async fn weight(world: &World, sku: &str, kg: &str) -> Result<()> {
 }
 
 #[tokio::test]
+async fn goods_day_freight_belongs_to_the_day_it_reaches_the_books() -> Result<()> {
+    let world = ready().await?;
+    let acid = receipt(&world, "ACID", "10", "1000").await?;
+    let draft = landed::add(
+        &world.handle,
+        &world.keeper,
+        "2026-10-01",
+        NewLanded {
+            code: "F1".into(),
+            kind: "freight".into(),
+            method: "qty".into(),
+            amount: 2000,
+            moves: vec![acid],
+            note: None,
+        },
+    )
+    .await?;
+    landed::post(
+        &world.ctx,
+        At {
+            id: draft.id,
+            version: draft.version,
+        },
+    )
+    .await?;
+    super::rules::conserved(&world.handle, "2026-10-01", 1000, 0, 0).await?;
+    super::rules::conserved(&world.handle, "2026-10-02", 1020, 0, 0).await
+}
+
+#[tokio::test]
 async fn valuation_updates_the_average_before_the_next_move() -> Result<()> {
     let world = ready().await?;
     let acid = receipt(&world, "ACID", "10", "1000").await?;

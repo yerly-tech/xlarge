@@ -36,6 +36,10 @@ fn d(text: &str) -> Decimal {
 /// A laboratory on 2 October 2026 with acid on its shelves in three batches —
 /// one expired — a sampling visit it sells as a service, and a customer.
 async fn ready() -> Result<World> {
+    with_lot_c("2026-09-01", "10").await
+}
+
+async fn with_lot_c(expiry: &str, units: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
@@ -111,7 +115,7 @@ async fn ready() -> Result<World> {
     for (code, expires, qty) in [
         ("A", "2026-12-31", "5"),
         ("B", "2026-11-01", "3"),
-        ("C", "2026-09-01", "10"),
+        ("C", expiry, units),
     ] {
         xlarge_module_stock::actions::find_or_create_lot(
             &handle,
@@ -152,6 +156,10 @@ async fn ready() -> Result<World> {
 
 /// A confirmed order for six of acid and a visit.
 async fn an_order(world: &World, acid: &str) -> Result<Order> {
+    order_with(world, acid, "VISIT").await
+}
+
+async fn order_with(world: &World, acid: &str, extra: &str) -> Result<Order> {
     let order = orders::create(
         &world.ctx,
         NewOrder {
@@ -161,7 +169,7 @@ async fn an_order(world: &World, acid: &str) -> Result<Order> {
         },
     )
     .await?;
-    for (sku, qty) in [("ACID", acid), ("VISIT", "1")] {
+    for (sku, qty) in [("ACID", acid), (extra, "1")] {
         orders::add_line(
             &world.ctx,
             NewLine {
@@ -197,7 +205,8 @@ async fn reserve(world: &World, id: &str) -> Result<delivery::OrderDelivery> {
 
 #[tokio::test]
 async fn a_confirmed_order_holds_what_is_free_and_never_more_than_the_shelves() -> Result<()> {
-    let world = ready().await?;
+    // All eighteen may be shipped: an expired batch is not held for anybody.
+    let world = with_lot_c("2026-12-01", "10").await?;
     let order = an_order(&world, "6").await?;
     let view = reserve(&world, &order.row.id).await?;
     let acid = &view.lines[0];
@@ -2669,5 +2678,422 @@ async fn late_documents_keep_the_shipping_year() -> Result<()> {
         .set_clock(Clock::fixed("2026-12-31T21:30:00Z").expect("instant"));
     let first = despatch::download(&ctx, &note.id).await?;
     assert_eq!(first["printed"]["filename"], "EIR2026000000001.xml");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_delivery_uses_the_requested_day() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "1").await?;
+    world.ctx.db().advance_days(1);
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let result = registry
+        .call(
+            &world.ctx,
+            "stock.ship_order",
+            serde_json::json!({"order":order.row.id, "movedOn":"2026-10-02"}),
+        )
+        .await?;
+    assert_eq!(result["shippedOn"], "2026-10-02");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_delivery_cannot_spend_another_orders_reservation() -> Result<()> {
+    let world = ready().await?;
+    let first = an_order(&world, "18").await?;
+    reserve(&world, &first.row.id).await?;
+    let second = an_order(&world, "1").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let err=registry.call(&world.ctx,"stock.ship_line",serde_json::json!({
+        "line":second.lines[0].row.id,"lot":"A","from":"STOCK","qty":"1","movedOn":"2026-10-01"
+    })).await.expect_err("the first order holds everything");
+    assert_eq!(err.code, "stock.over_reserved");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_shortage_today_names_the_day_and_product() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "6").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let err = registry.call(&world.ctx, "stock.ship_line", serde_json::json!({
+        "line":order.lines[0].row.id,"lot":"A","from":"STOCK","qty":"6","movedOn":"2026-10-01"
+    })).await.expect_err("only five in this batch");
+    assert_eq!(err.code, "stock.negative_on_day");
+    assert!(format!("{err:?}").contains("ACID"));
+    assert!(format!("{err:?}").contains("2026-10-02"));
+    assert!(err.params["place"].contains("STOCK"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_removal_checks_expiry_on_the_shipping_day() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "1").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    registry.call(&world.ctx, "stock.ship_line", serde_json::json!({
+        "line":order.lines[0].row.id,"lot":"C","from":"STOCK","qty":"1","movedOn":"2026-08-31"
+    })).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_own_hold_survives_scrap() -> Result<()> {
+    let world = ready().await?;
+    let first = an_order(&world, "9").await?;
+    let second = an_order(&world, "9").await?;
+    for order in [&first, &second] {
+        reserve(&world, &order.row.id).await?;
+    }
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.keeper,
+        "scrap",
+        Moving {
+            sku: "ACID".into(),
+            lot: Some("B".into()),
+            from: "STOCK".into(),
+            to: "SCRAP".into(),
+            qty: d("2"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-02",
+    )
+    .await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    registry
+        .call(
+            &world.ctx,
+            "stock.ship_line",
+            serde_json::json!({
+                "line":first.lines[0].row.id,"lot":"A","from":"STOCK","qty":"5"
+            }),
+        )
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_partial_hold() -> Result<()> {
+    let world = with_lot_c("2026-12-01", "2").await?;
+    let a = an_order(&world, "6").await?;
+    let b = an_order(&world, "8").await?;
+    reserve(&world, &a.row.id).await?;
+    let offer = reserve(&world, &b.row.id).await?;
+    assert!(offer.partly_held);
+    assert_eq!(offer.lines[0].reserved, d("4"));
+    assert_eq!(offer.picks.iter().map(|p| p.qty).sum::<Decimal>(), d("4"));
+    delivery::ship_order(&world.ctx, &b.row.id).await?;
+    let left = delivery::view(&world.handle, &b.row.id, "2026-10-02").await?;
+    assert_eq!(left.lines[0].to_ship, d("4"));
+    assert!(left.all_held);
+    assert!(!left.shippable);
+    delivery::ship_order(&world.ctx, &a.row.id).await?;
+    Ok(())
+}
+
+/// Eight that may be shipped, all held for one order, and four that may not:
+/// the four are not free, so nobody else takes four of the eight.
+async fn only_the_good_ones_are_free(world: &World) -> Result<()> {
+    let a = an_order(world, "8").await?;
+    let b = an_order(world, "4").await?;
+    let held = reserve(world, &a.row.id).await?;
+    assert_eq!(held.lines[0].reserved, d("8"));
+    let offer = delivery::view(&world.handle, &b.row.id, "2026-10-02").await?;
+    assert!(offer.picks.is_empty(), "{:?}", offer.picks);
+    assert!(offer.all_held);
+    let offer = reserve(world, &b.row.id).await?;
+    assert_eq!(offer.lines[0].reserved, Decimal::ZERO);
+    assert!(offer.picks.is_empty(), "{:?}", offer.picks);
+    let err = delivery::ship_order(&world.ctx, &b.row.id)
+        .await
+        .expect_err("all of it is held");
+    assert_eq!(err.code, "stock.all_held");
+    // Nor by hand, from the batch the first order waits for.
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let by_hand =
+        |line: &str, qty: &str| serde_json::json!({"line":line,"lot":"A","from":"STOCK","qty":qty});
+    let err = registry
+        .call(
+            &world.ctx,
+            "stock.ship_line",
+            by_hand(&b.lines[0].row.id, "1"),
+        )
+        .await
+        .expect_err("held for the first order");
+    assert_eq!(err.code, "stock.over_reserved");
+    assert_eq!(err.params["free"], "0");
+    let note = delivery::ship_order(&world.ctx, &a.row.id).await?;
+    assert_eq!(
+        note.lines.iter().map(|line| line.qty).sum::<Decimal>(),
+        d("8")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_expired_batches_are_not_free() -> Result<()> {
+    only_the_good_ones_are_free(&with_lot_c("2026-09-01", "4").await?).await
+}
+
+/// A batch past its removal day is not shipped either.
+#[tokio::test]
+async fn goods_day_batches_past_removal_are_not_free() -> Result<()> {
+    let world = with_lot_c("2026-10-20", "4").await?;
+    removal_days(&world, 20).await?;
+    only_the_good_ones_are_free(&world).await
+}
+
+#[tokio::test]
+async fn goods_day_two_shippers() -> Result<()> {
+    let world = with_lot_c("2026-12-01", "2").await?;
+    move_b_to_far(&world).await?;
+    let a = an_order(&world, "6").await?;
+    let b = an_order(&world, "8").await?;
+    reserve(&world, &a.row.id).await?;
+    reserve(&world, &b.row.id).await?;
+    let (one, two) = tokio::join!(
+        delivery::ship_order(&world.ctx, &a.row.id),
+        delivery::ship_order(&world.ctx, &b.row.id)
+    );
+    one?;
+    two?;
+    for (id, qty) in [(&a.row.id, "6"), (&b.row.id, "4")] {
+        assert_eq!(
+            delivery::view(&world.handle, id, "2026-10-02").await?.lines[0].shipped,
+            d(qty)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_all_held_still_sends_serial() -> Result<()> {
+    use xlarge_module_stock::{actions, model::KeepingBySerial};
+    let world = with_lot_c("2026-12-01", "2").await?;
+    let a = an_order(&world, "10").await?;
+    reserve(&world, &a.row.id).await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "PUMP".into(),
+            name: "Pump".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: Some("stocked".into()),
+        },
+    )
+    .await?;
+    actions::keep_by_serial(
+        &world.handle,
+        KeepingBySerial {
+            sku: "PUMP".into(),
+            serials: true,
+        },
+    )
+    .await?;
+    actions::receive_with_serials(
+        &world.handle,
+        &world.keeper,
+        Moving {
+            sku: "PUMP".into(),
+            from: "SUPPLIER".into(),
+            to: "STOCK".into(),
+            qty: d("1"),
+            unit: None,
+            lot: None,
+            value: None,
+            reference: None,
+        },
+        Some("S1".into()),
+        "2026-10-02",
+        None,
+    )
+    .await?;
+    let b = order_with(&world, "8", "PUMP").await?;
+    let view = reserve(&world, &b.row.id).await?;
+    assert_eq!(view.picks.len(), 1);
+    assert_eq!(view.picks[0].lot.as_deref(), Some("S1"));
+    delivery::ship_order(&world.ctx, &b.row.id).await?;
+    let left = delivery::view(&world.handle, &b.row.id, "2026-10-02").await?;
+    assert_eq!(left.lines[1].shipped, d("1"));
+    assert!(left.all_held);
+    assert!(!left.shippable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_night_repairs_daily_totals() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    let day = world.ctx.today().date;
+    let before = xlarge_module_stock::worth::on_day(h, day, "UTC").await?;
+    assert_eq!(before[0].qty, d("18"));
+    h.conn()
+        .query(
+            "UPDATE stock_day SET days = $bad WHERE company = company:the AND product.sku = 'ACID'",
+        )
+        .bind((
+            "bad",
+            r#"{"2026-08-01":{"qty":"2","value":"0","fifo":"0","unvalued":"0"}}"#,
+        ))
+        .await?
+        .check()?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    for repaired in [1, 0] {
+        let report = registry
+            .call(&world.ctx, "stock.tell_low", serde_json::json!({}))
+            .await?;
+        assert_eq!(report["rebuilt"], repaired);
+        assert_eq!(
+            xlarge_module_stock::worth::on_day(h, day, "UTC").await?,
+            before
+        );
+    }
+    let logged:Vec<String>=h.conn().query("SELECT VALUE after.sku FROM audit WHERE action='stock.rebuilt_days' AND after.company='the'").await?.take(0)?;
+    assert_eq!(logged, ["ACID"]);
+    Ok(())
+}
+
+/// The comparison of the night fails on one product and says so. The others
+/// are compared, and the managers are told what is low all the same.
+#[tokio::test]
+async fn goods_day_a_failed_comparison_still_tells_what_is_low() -> Result<()> {
+    use xlarge_module_stock::levels;
+    let world = ready().await?;
+    let all = levels::levels(&world.handle, None).await?;
+    let acid = all.iter().find(|level| level.sku == "ACID").expect("acid");
+    levels::set_item(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({ "id": acid.id, "reorderPoint": "20" }))
+            .expect("a setting"),
+    )
+    .await?;
+    for sku in ["AAA", "ZZZ"] {
+        xlarge_module_products::actions::create(
+            &world.handle,
+            xlarge_module_products::model::NewRecord {
+                sku: sku.into(),
+                name: sku.into(),
+                barcode: None,
+                customs_code: None,
+                unit: "KG".into(),
+                kind: None,
+            },
+        )
+        .await?;
+        xlarge_module_stock::actions::move_stock(
+            &world.handle,
+            &world.keeper,
+            "receipt",
+            Moving {
+                sku: sku.into(),
+                lot: None,
+                from: "SUPPLIER".into(),
+                to: "STOCK".into(),
+                qty: d("5"),
+                unit: None,
+                value: None,
+                reference: None,
+            },
+            "2026-10-01",
+        )
+        .await?;
+    }
+    world
+        .handle
+        .conn()
+        .query(
+            "DEFINE EVENT stopped_here ON TABLE stock_day WHEN $after.product.sku = 'ACID'
+             THEN { THROW '{\"code\":\"stock.value_task_failed\"}' };",
+        )
+        .await?
+        .check()?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let failed = registry
+        .call(&world.ctx, "stock.tell_low", serde_json::json!({}))
+        .await
+        .expect_err("the comparison cannot be kept");
+    assert_eq!(failed.code, "stock.value_task_failed");
+    let compared: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "RETURN array::sort(SELECT VALUE product.sku FROM stock_day
+                 WHERE company = company:the);",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(compared, ["AAA", "ZZZ"]);
+    let told: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE params.sku FROM notification
+             WHERE code = 'stock.alert.below_reorder_point'",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(told, ["ACID"]);
+    Ok(())
+}
+
+async fn move_b_to_far(world: &World) -> Result<()> {
+    xlarge_module_stock::actions::add_location(
+        &world.handle,
+        NewLocation {
+            code: "FAR".into(),
+            name: "Far".into(),
+            kind: "internal".into(),
+            issues_to_work: false,
+            parent: Some("STOCK".into()),
+        },
+    )
+    .await?;
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.keeper,
+        "transfer",
+        Moving {
+            sku: "ACID".into(),
+            lot: Some("B".into()),
+            from: "STOCK".into(),
+            to: "FAR".into(),
+            qty: d("3"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-02",
+    )
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_moved_batch_names_current_shelf() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "2").await?;
+    move_b_to_far(&world).await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let err=registry.call(&world.ctx,"stock.ship_line",serde_json::json!({
+        "line":order.lines[0].row.id,"lot":"B","from":"STOCK","qty":"2","movedOn":"2026-10-01"
+    })).await.expect_err("the batch moved to another shelf");
+    assert_eq!(err.params["sku"], "ACID");
+    assert!(err.params["place"].contains("FAR"));
     Ok(())
 }

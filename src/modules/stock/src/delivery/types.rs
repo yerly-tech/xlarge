@@ -76,6 +76,8 @@ pub struct OrderDelivery {
     pub reservable: bool,
     /// Confirmed, with something the shelves can give now.
     pub shippable: bool,
+    pub partly_held: bool,
+    pub all_held: bool,
     /// The pick list needs a weight and parcel count for its carrier.
     pub consignment: bool,
     /// Still a draft, so a shipping line can still be added.

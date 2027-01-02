@@ -31,6 +31,13 @@ pub(crate) fn past_removal(
     (today >= day.as_str()).then_some(day)
 }
 
+/// Whether goods may still be shipped on `today`: no batch, or one neither
+/// expired nor past its removal day. Nothing else is free to promise.
+pub(crate) fn may_ship(expires_on: Option<&str>, removal_days: Option<i64>, today: &str) -> bool {
+    expires_on.is_none_or(|on| on >= today)
+        && past_removal(expires_on, removal_days, today).is_none()
+}
+
 pub(crate) fn removed(lot: &str, day: String) -> AppError {
     AppError::new("stock.batch_past_removal")
         .with("lot", lot)

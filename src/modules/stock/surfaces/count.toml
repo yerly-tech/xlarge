@@ -184,3 +184,10 @@ format = "decimal"
 [[components.columns]]
 field = "unit"
 label = "stock.field.unit"
+
+[[components]]
+id = "approval_day"
+type = "Text"
+parent = "root"
+when = "/count/approvalDay"
+code = "stock.count_approval_day"

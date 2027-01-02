@@ -23,3 +23,5 @@ A purchase order says what you are buying from a supplier. It starts as a draft 
 - A line never receives more than was ordered. A receipt is written once; a wrong one is corrected with a stock movement.
 - Goods of a variant, such as a size, are counted on that variant when they arrive, and a return to the supplier takes them off it. A line on the product itself counts on the product.
 - An order in another currency needs that currency's rate entered first.
+
+Enter the day the goods arrived or leave the date blank for today. A past date needs an open month. If this month is closed, today’s goods still move and the accounting entry waits until it reopens. The supplier’s bill keeps its own date.

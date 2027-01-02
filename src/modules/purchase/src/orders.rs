@@ -50,6 +50,7 @@ pub use changes::{
     withdraw,
 };
 pub use lines::{add_line, line, remove_line, update_line};
+pub(crate) use receiving::receive_on;
 pub use receiving::{late, receive};
 pub use report::analysis;
 pub(crate) use report::last_price;
