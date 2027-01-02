@@ -1,0 +1,1 @@
+- What the list of goods on hand and a product's stock card call free is what an order could hold today. A batch that had expired, or was past its removal day, was counted as free although no order is given it. It is still on hand. Each company and each size is counted for itself, on the workspace's own day, and free is never less than nothing.

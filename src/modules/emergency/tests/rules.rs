@@ -299,6 +299,7 @@ async fn the_crisis_centre_counts_through_each_door_and_colours_by_the_owner() -
         &handle,
         serde_json::from_value(serde_json::json!({ "id": product.id, "reorderPoint": "5" }))
             .expect("a level"),
+        "2026-10-02",
     )
     .await?;
     // invariant 227: only a product at or below its reorder point is

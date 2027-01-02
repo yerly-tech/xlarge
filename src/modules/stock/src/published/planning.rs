@@ -107,7 +107,7 @@ async fn on_hand_named(handle: &Handle, product: &str, variant: &str) -> Result<
 pub async fn plan_levels(handle: &Handle, product: Option<&str>) -> Result<Vec<PlanLevel>> {
     // A single product can exist here solely because it is in transit.
     let levels = if product.is_some() {
-        crate::levels::levels(handle, product).await?
+        crate::levels::on_hand_levels(handle, product).await?
     } else {
         crate::levels::shelf_levels(handle, None).await?
     };

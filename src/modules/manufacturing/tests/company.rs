@@ -367,6 +367,7 @@ async fn two_that_plan() -> Result<(World, Ctx, Ctx)> {
         xlarge_module_stock::levels::set_item(
             &world.handle,
             serde_json::from_value(json!({ "id": id, "reorderPoint": "30" })).expect("a setting"),
+            "2026-10-02",
         )
         .await?;
     }

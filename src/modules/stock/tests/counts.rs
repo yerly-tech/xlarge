@@ -859,7 +859,7 @@ async fn a_transfer_goes_from_draft_to_sent_to_received() -> Result<()> {
     assert_eq!(on_hand(&handle, "ACID", "STOCK").await?, d("6"));
     assert_eq!(on_hand(&handle, "ACID", "TRANSIT").await?, d("4"));
     assert_eq!(on_hand(&handle, "ACID", "LAB").await?, Decimal::ZERO);
-    let level = xlarge_module_stock::levels::levels(&handle, None)
+    let level = xlarge_module_stock::levels::levels(&handle, None, "2026-10-02")
         .await?
         .into_iter()
         .find(|level| level.sku == "ACID")

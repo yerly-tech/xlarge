@@ -142,7 +142,7 @@ impl Shop {
         let lines = books::recounts(self.keeper.handle()).await?;
         let lines = lines.iter();
         let lines = lines.map(|line| format!("{} {} {}", line.sale, line.sku, line.place));
-        let all = levels::levels(self.keeper.handle(), None).await?;
+        let all = levels::levels(self.keeper.handle(), None, "2026-10-02").await?;
         let level = all.into_iter().find(|level| level.sku == self.sku);
         Ok((lines.collect(), level.expect("a level").state))
     }
