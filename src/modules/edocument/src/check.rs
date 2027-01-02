@@ -88,7 +88,7 @@ pub fn check(xml: &str) -> Result<Checked> {
 /// Read an incoming file into the parts a draft keeps. A day after `today`
 /// is refused. A file with no line is refused.
 pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
-    let root = xml::root(xml).ok_or_else(|| AppError::new("edocument.bad_file"))?;
+    let root = xml::invoice(xml, "edocument.bad_file")?;
     let header = header(root)?;
     let day = NaiveDate::parse_from_str(&header.day, "%Y-%m-%d")
         .map_err(|_| AppError::new("edocument.bad_day").on_field("day"))?;
@@ -148,40 +148,41 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
     })
 }
 
+/// Where a party gives a number of its own.
+const NUMBERS: [&str; 4] = [
+    "EndpointID",
+    "PartyIdentification/ID",
+    "PartyTaxScheme/CompanyID",
+    "PartyLegalEntity/CompanyID",
+];
+
 /// The numbers a file gives for its buyer: a tax or an identity number, a
 /// VAT number, an electronic address. Each is of the country the buyer's
 /// address names, where it names one.
 pub(crate) fn buyer_numbers(xml: &str) -> Vec<TaxNumber> {
-    let Some(buyer) = between(
-        xml,
-        "<cac:AccountingCustomerParty>",
-        "</cac:AccountingCustomerParty>",
-    ) else {
+    let Some(buyer) = xml::invoice(xml, "edocument.bad_file")
+        .ok()
+        .and_then(|invoice| invoice.first("AccountingCustomerParty"))
+    else {
         return Vec::new();
     };
-    let country = between(buyer, "<cac:Country>", "</cac:Country>")
-        .and_then(|country| first_text(country, "IdentificationCode"));
-    let mut numbers = Vec::new();
-    for tag in ["<cbc:ID", "<cbc:CompanyID", "<cbc:EndpointID"] {
-        for rest in buyer.split(tag).skip(1) {
-            if let Some((_, text)) = rest.split_once('>')
-                && rest.starts_with(['>', ' '])
-            {
-                let (tag, _) = rest.split_once('>').unwrap_or_default();
-                // The tax authority's two kinds of number say their own country.
-                let turkish = tag.contains("\"VKN\"") || tag.contains("\"TCKN\"");
-                numbers.push(TaxNumber::new(
-                    text.split('<').next().unwrap_or(""),
-                    if turkish {
-                        Some("TR")
-                    } else {
-                        country.as_deref()
-                    },
-                ));
-            }
-        }
-    }
-    numbers
+    let buyer = buyer.first("Party").unwrap_or(buyer);
+    let country = buyer.said("PostalAddress/Country/IdentificationCode");
+    NUMBERS
+        .iter()
+        .flat_map(|path| buyer.all(path))
+        .map(|number| {
+            // The tax authority's two kinds of number say their own country.
+            let scheme = number.attribute("schemeID");
+            let turkish = matches!(scheme.as_deref(), Some("VKN" | "TCKN"));
+            let country = if turkish {
+                Some("TR")
+            } else {
+                country.as_deref()
+            };
+            TaxNumber::new(&number.text(), country)
+        })
+        .collect()
 }
 
 fn header(head: Element<'_>) -> Result<Checked> {
@@ -289,32 +290,4 @@ pub(crate) fn decimal(text: &str) -> Option<Decimal> {
     text.bytes()
         .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'+' | b'-'))
         .then(|| Decimal::from_str(text).ok())?
-}
-
-fn between<'a>(xml: &'a str, start: &str, end: &str) -> Option<&'a str> {
-    let at = xml.find(start)?;
-    let from = &xml[at + start.len()..];
-    let stop = from.find(end)?;
-    Some(&from[..stop])
-}
-
-fn first_text(xml: &str, tag: &str) -> Option<String> {
-    let open = format!("<cbc:{tag}");
-    let at = xml.find(&open)?;
-    let rest = &xml[at + open.len()..];
-    let boundary = rest
-        .chars()
-        .next()
-        .is_some_and(|c| c == '>' || c.is_whitespace() || c == '/');
-    if !boundary {
-        return None;
-    }
-    let gt = rest.find('>')?;
-    if rest.as_bytes().get(gt.wrapping_sub(1)) == Some(&b'/') {
-        return Some(String::new());
-    }
-    let body = &rest[gt + 1..];
-    let close = format!("</cbc:{tag}>");
-    let end = body.find(&close)?;
-    Some(crate::xml::text(&body[..end]))
 }

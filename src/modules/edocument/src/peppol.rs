@@ -475,7 +475,7 @@ pub struct DraftedLine {
 /// around it out, directly under what it is said of.
 pub fn draft(xml: &str) -> Result<Drafted> {
     let refused = |field: &str| AppError::new("edocument.peppol_bad_file").on_field(field);
-    let root = xml::root(xml).ok_or_else(|| AppError::new("edocument.peppol_bad_file"))?;
+    let root = xml::invoice(xml, "edocument.peppol_bad_file")?;
     let supplier = root
         .first("AccountingSupplierParty")
         .ok_or_else(|| AppError::new("edocument.peppol_bad_file"))?;

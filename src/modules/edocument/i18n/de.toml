@@ -12,6 +12,7 @@
 "edocument.not_created" = "Der Entwurf konnte nicht gehalten werden."
 "edocument.stale" = "Jemand anderes hat diesen Entwurf geändert, während Sie ihn bearbeitet haben."
 "edocument.bad_file" = "Diese Datei ist keine UBL-TR-1.2-Rechnung."
+"edocument.many_invoices" = "Diese Datei ist ein Umschlag mit mehr als einer Rechnung. Laden Sie jede Rechnung als eigene Datei."
 "edocument.bad_profile" = "Dieses Profil gehört nicht zu denen, die die Rechnungsdatei schreibt."
 "edocument.bad_type" = "Dieser Rechnungstyp gehört nicht zu denen, die die Rechnungsdatei schreibt."
 "edocument.bad_day" = "Das Rechnungsdatum ist kein Tag oder liegt noch voraus."

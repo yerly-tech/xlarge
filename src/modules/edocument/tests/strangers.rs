@@ -375,3 +375,81 @@ fn a_file_with_a_doctype_is_refused() {
         "<!DOCTYPE a>"
     );
 }
+
+/// The network's envelope has the invoice beside its header, and the Turkish
+/// authority's has it in a package. It is found there and nowhere else.
+#[test]
+fn an_invoice_is_found_in_its_envelope() -> Result<()> {
+    let bare = |file: String| file.split_once("?>").expect("a head").1.to_string();
+    let envelope = |inside: &str| {
+        format!(
+            r#"<?xml version="1.0"?><sh:StandardBusinessDocument xmlns:sh="http://www.unece.org/cefact/namespaces/StandardBusinessDocumentHeader"><sh:StandardBusinessDocumentHeader><sh:HeaderVersion>1.0</sh:HeaderVersion><sh:DocumentIdentification><sh:Type>Invoice</sh:Type></sh:DocumentIdentification></sh:StandardBusinessDocumentHeader>{inside}</sh:StandardBusinessDocument>"#
+        )
+    };
+    let package = |inside: &str| {
+        envelope(&format!(
+            r#"<ef:Package xmlns:ef="http://www.efatura.gov.tr/package-namespace"><Elements><ElementType>INVOICE</ElementType><ElementCount>1</ElementCount><ElementList>{inside}</ElementList></Elements></ef:Package>"#
+        ))
+    };
+    let (european, of) = (bare(plain()), bare(turkish()));
+    for wrapped in [envelope(&european), package(&european)] {
+        assert_eq!(peppol::draft(&wrapped)?, peppol::draft(&european)?);
+    }
+    for wrapped in [envelope(&of), package(&of)] {
+        assert_eq!(
+            read_incoming(&wrapped, today())?,
+            read_incoming(&of, today())?
+        );
+    }
+
+    // Somewhere else in the file it is not the file's invoice.
+    let elsewhere = [
+        format!("<Folder>{of}</Folder>"),
+        envelope(&format!("<Attachment>{of}</Attachment>")),
+        envelope("").replace("<sh:Type>Invoice</sh:Type>", &of),
+        envelope(""),
+    ];
+    for file in elsewhere {
+        let refused = read_incoming(&file, today()).expect_err(&file);
+        assert_eq!(refused.code, "edocument.bad_file");
+        assert!(peppol::draft(&file).is_err());
+    }
+    // The authority's package may hold many. One of them is not the file.
+    let two = package(&format!("{of}{of}"));
+    let refused = read_incoming(&two, today()).expect_err("two invoices");
+    assert_eq!(refused.code, "edocument.many_invoices");
+    assert!(peppol::draft(&package(&format!("{european}{european}"))).is_err());
+    Ok(())
+}
+
+/// The company a file is addressed to is found in the envelope too, whatever
+/// letters the sender has for the two namespaces.
+#[tokio::test]
+async fn a_buyer_is_read_with_any_prefix() -> Result<()> {
+    let handle = ready().await?;
+    handle
+        .conn()
+        .query("CREATE company:south SET name = 'South', tax_number = '2222222228'")
+        .await?
+        .check()?;
+    let buyer = r#"<cac:AccountingCustomerParty><cac:Party><cac:PartyTaxScheme><cbc:CompanyID>2222222228</cbc:CompanyID><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme></cac:Party></cac:AccountingCustomerParty><cac:TaxTotal>"#;
+    let named = |number: &str| {
+        bill("North", "DE111111111", number, "2026-12-01").replacen("<cac:TaxTotal>", buyer, 1)
+    };
+    let other = named("B-2").replace("cac:", "a:").replace("cbc:", "b:");
+    let none = named("B-3").replace("cac:", "").replace("cbc:", "");
+    let here = "any-prefix";
+    waits(vec![
+        sent("B-1", "north", here, named("B-1")),
+        sent("B-2", "north", here, other),
+        sent("B-3", "north", here, none),
+    ]);
+    network::receive_from(&handle, &to(here)).await?;
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE record::id(company) FROM account_peppol ORDER BY document_id")
+        .await?;
+    let companies: Vec<String> = response.take(0)?;
+    assert_eq!(companies, ["south", "south", "south"]);
+    Ok(())
+}

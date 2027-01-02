@@ -5,6 +5,8 @@
 //! A name is compared without its prefix, and a path is as `rules` writes one:
 //! `Item/Name`. A file is not refused here for a namespace it did not declare.
 
+use xlarge_platform::error::{AppError, Result};
+
 /// One element: what its start tag says and what is between its two tags.
 #[derive(Clone, Copy)]
 pub(crate) struct Element<'a> {
@@ -21,6 +23,31 @@ pub(crate) fn root(xml: &str) -> Option<Element<'_>> {
     match children(xml)[..] {
         [root] => Some(root),
         _ => None,
+    }
+}
+
+/// The element an invoice travels in, between two access points and between two
+/// integrators of the Turkish authority.
+const ENVELOPE: &str = "StandardBusinessDocument";
+
+/// The two places of an envelope that hold an invoice: beside the header, as
+/// Peppol's has it, and in the authority's package.
+const ENCLOSED: [&str; 2] = ["Invoice", "Package/Elements/ElementList/Invoice"];
+
+/// The file's own invoice, or the one in its envelope. An invoice anywhere else
+/// in a file is an attachment or an example, and `bad` is the answer. The
+/// authority's package may hold many: taking the first would lose the others
+/// without a word, so that is refused and said.
+pub(crate) fn invoice<'a>(xml: &'a str, bad: &str) -> Result<Element<'a>> {
+    let root = root(xml).ok_or_else(|| AppError::new(bad))?;
+    if root.name != ENVELOPE {
+        return Ok(root);
+    }
+    let enclosed: Vec<_> = ENCLOSED.iter().flat_map(|path| root.all(path)).collect();
+    match enclosed[..] {
+        [one] => Ok(one),
+        [] => Err(AppError::new(bad)),
+        _ => Err(AppError::new("edocument.many_invoices")),
     }
 }
 
