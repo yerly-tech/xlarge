@@ -261,9 +261,11 @@ const MOVED: &str = "
     IF reason IN ['transit', 'transfer'] THEN 0dec ELSE value END AS value,
     IF reason IN ['transit', 'transfer'] THEN NONE ELSE unvalued END AS unvalued,
     settled, there, there_value, on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied";
-/// What a line of a landed cost put on the stock value.
+/// What a line of a landed cost put on the stock value: on the goods' own size.
+/// The version before put it on the product, and wrote no `left_already`.
 const LANDED: &str = "
-    IF move.variant = NONE THEN NONE ELSE record::id(move.variant) END AS variant,
+    IF move.variant = NONE OR left_already = NONE THEN NONE
+        ELSE record::id(move.variant) END AS variant,
     <decimal>(amount - (left_already ?? 0))
         / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value";
 
