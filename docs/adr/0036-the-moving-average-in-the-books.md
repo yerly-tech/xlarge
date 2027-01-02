@@ -70,8 +70,9 @@ event and an upgrade's catch-up run the same words, held equal by a test.
   worth nothing. The cost rule works it out and keeps it on the line of the
   goods (`stock_move_cost.settled`), which the value report reads, and the
   write that brings the goods tells the books. Goods on their way between two
-  shelves are not missing. A move between two shelves settles nothing, and a
-  late sale undone brings back what it took. A landed cost that finds none of
+  shelves are not missing. A move between two shelves settles nothing. A late
+  sale undone brings back the pieces covered since at the price of the goods
+  that covered them, and the rest at what the sale took. A landed cost that finds none of
   its goods left, or less, goes on to 621 as a bill's difference does. Where
   nothing was ever below zero no amount changes (2027-01-02).
 - 0019's open question — Turkish statutory practice — is now a question with a

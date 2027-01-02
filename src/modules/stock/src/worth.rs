@@ -81,6 +81,10 @@ struct Change {
     unvalued: Option<Decimal>,
     /// What the goods settled of the sales before them: off the value.
     settled: Option<Decimal>,
+    /// A late sale undone: how many it puts on the shelf, and at what. The
+    /// rest of it was still missing. NONE on every other line.
+    there: Option<Decimal>,
+    there_value: Option<Decimal>,
     /// The line left nothing on the shelf, worth nothing. None of a charge.
     emptied: Option<bool>,
 }
@@ -108,7 +112,21 @@ impl Pool {
     /// division. Its rows stay as they are, and the line that emptied the
     /// shelf takes the rest here. Goods still on their way keep theirs.
     fn apply(&mut self, change: &Change) -> (Decimal, Decimal, Decimal) {
-        let (fifo, unvalued) = self.move_units(change.qty, change.value, change.unvalued);
+        // Of a late sale undone, what was still missing is missing no more.
+        // The rest is there, at a price of its own.
+        let there = change.there.unwrap_or(change.qty);
+        let there_value = change.there_value.unwrap_or(change.value);
+        let missing = change.qty - there;
+        let (mut fifo, mut unvalued) = (Decimal::ZERO, Decimal::ZERO);
+        if !missing.is_zero() {
+            (fifo, unvalued) =
+                self.move_units(missing, change.value - there_value, change.unvalued);
+        }
+        if missing.is_zero() || !there.is_zero() {
+            let more = self.move_units(there, there_value, change.unvalued);
+            fifo += more.0;
+            unvalued += more.1;
+        }
         // The layers have already dropped what the sales before took.
         let mut value = change.value - change.settled.unwrap_or_default();
         self.worth += value;
@@ -242,7 +260,7 @@ const MOVED: &str = "
     IF reason IN ['transit', 'transfer'] THEN 0dec ELSE qty END AS qty,
     IF reason IN ['transit', 'transfer'] THEN 0dec ELSE value END AS value,
     IF reason IN ['transit', 'transfer'] THEN NONE ELSE unvalued END AS unvalued,
-    settled, on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied";
+    settled, there, there_value, on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied";
 /// What a line of a landed cost put on the stock value.
 const LANDED: &str = "
     IF move.variant = NONE THEN NONE ELSE record::id(move.variant) END AS variant,

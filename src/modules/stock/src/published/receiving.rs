@@ -492,9 +492,11 @@ pub async fn unsell_moves(
 }
 
 /// The goods of a [`recorded_sale`] undone, under the key it was recorded by.
-/// Each line comes back at the cost it left at, with its sign. The average of
-/// today would not do: goods entered since at another price have moved it. A line the key does not know comes back at the average, as
-/// [`unsell_moves`] brings it.
+/// As many of them as were covered since come back at the price of the goods
+/// that covered them, the rest at what the sale took for them, with its sign
+/// (`actions::undone_moves_statement`). The average of today would not do: goods
+/// entered since at another price have moved it. A line the key does not know
+/// comes back at the average, as [`unsell_moves`] brings it.
 pub async fn recorded_return(
     handle: &Handle,
     by: &str,
@@ -504,9 +506,9 @@ pub async fn recorded_return(
 ) -> Result<SaleMoves> {
     #[derive(serde::Deserialize, SurrealValue)]
     struct Left {
+        line: String,
         product: String,
         qty: Decimal,
-        cost: Decimal,
     }
     let reference = lines.first().map(|line| line.reference.trim().to_string());
     let mut back = unsell_moves(handle, by, lines, on_day).await?;
@@ -516,8 +518,8 @@ pub async fn recorded_return(
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(product) AS product, math::abs(qty) AS qty,
-                    0dec - value AS cost
+            "SELECT record::id(move) AS line, record::id(product) AS product,
+                    math::abs(qty) AS qty
              FROM stock_move_cost
              WHERE reference = $reference AND reason = 'issue'
                AND move.counter_sale = type::record('stock_counter_sale', [$writer, $counter_key])
@@ -539,15 +541,24 @@ pub async fn recorded_return(
         .filter_map(|(_, rows)| rows.as_array_mut())
         .flatten();
     for row in moves {
-        let qty = row["qty"].as_str().and_then(|qty| qty.parse().ok());
+        let Some(qty) = row["qty"]
+            .as_str()
+            .and_then(|qty| qty.parse::<Decimal>().ok())
+        else {
+            continue;
+        };
+        // The line of that many, or one that a part of comes back.
+        let of = |one: &Left| row["product_id"] == one.product.as_str();
         let found = left
             .iter()
-            .position(|one| row["product_id"] == one.product.as_str() && qty == Some(one.qty));
+            .position(|one| of(one) && one.qty == qty)
+            .or_else(|| left.iter().position(|one| of(one) && one.qty > qty));
         if let Some(at) = found {
-            row["paid_value"] = left.swap_remove(at).cost.to_string().into();
-            row["carried"] = true.into();
+            left[at].qty -= qty;
+            row["undoes"] = left[at].line.as_str().into();
         }
     }
+    back.statement = crate::actions::undone_moves_statement();
     Ok(back)
 }
 

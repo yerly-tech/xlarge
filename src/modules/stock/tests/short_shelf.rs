@@ -709,8 +709,8 @@ async fn a_late_sale_undone_settles_nothing_of_its_own() -> Result<()> {
             vec![],
         ),
         (
-            // The first took nothing, the second its 20. With the first back
-            // there is nothing there, and the 10 it is not worth is settled.
+            // The first took nothing and was covered at 10, the second took
+            // its 30. With the first back at 10 there is nothing there.
             "nothing left",
             vec![
                 (Late("1"), "0"),
@@ -718,7 +718,7 @@ async fn a_late_sale_undone_settles_nothing_of_its_own() -> Result<()> {
                 (Late("3"), "-10"),
                 (Undone(1, "1"), "0"),
             ],
-            vec!["10", "-10"],
+            vec!["10"],
         ),
     ] {
         let mut shop = Shop::open().await?;
@@ -726,6 +726,228 @@ async fn a_late_sale_undone_settles_nothing_of_its_own() -> Result<()> {
         let settled: Vec<Decimal> = settled.into_iter().map(d).collect();
         assert_eq!(shop.settled().await?, settled, "{name}");
     }
+    Ok(())
+}
+
+/// Goods that came after a late sale covered it. Undone, as many of its pieces
+/// as they covered come back at their price, the rest at what the sale took.
+/// Where no sale is left, all that was paid is on the shelf and nothing in cost
+/// of sales, in whatever order the sales are undone.
+#[tokio::test]
+async fn a_late_sale_undone_after_its_goods_came_brings_them_back_at_their_price() -> Result<()> {
+    let six = || vec![(Enter("1", "10"), "10"), (Late("6"), "-50")];
+    let then = |steps: Vec<_>| six().into_iter().chain(steps).collect::<Vec<_>>();
+    // Three sold, two of them covered at 10, three more sold, four came at 12.
+    let mixed = || {
+        vec![
+            (Late("3"), "0"),
+            (Enter("2", "20"), "0"),
+            (Late("3"), "0"),
+            (Enter("4", "48"), "0"),
+        ]
+    };
+    let mix = |steps: Vec<_>| mixed().into_iter().chain(steps).collect::<Vec<_>>();
+    for (name, steps, settled) in [
+        (
+            "nothing was there",
+            vec![
+                (Late("5"), "0"),
+                (Enter("5", "50"), "0"),
+                (Undone(1, "5"), "50"),
+            ],
+            vec!["50"],
+        ),
+        (
+            "one was there",
+            then(vec![(Enter("6", "48"), "8"), (Undone(1, "6"), "58")]),
+            vec!["-10"],
+        ),
+        (
+            "a part had come",
+            then(vec![(Enter("2", "16"), "-30"), (Undone(1, "6"), "26")]),
+            vec!["-4"],
+        ),
+        (
+            "nothing had come",
+            then(vec![(Undone(1, "6"), "10")]),
+            vec![],
+        ),
+        (
+            "at the same price",
+            then(vec![(Enter("5", "50"), "0"), (Undone(1, "6"), "60")]),
+            vec![],
+        ),
+        (
+            // Three back, two of them at 8. Those two cover what the rest of
+            // the sale still misses, and the rest takes them back in turn.
+            "returned in two parts",
+            then(vec![
+                (Enter("2", "16"), "-30"),
+                (Undone(1, "3"), "0"),
+                (Undone(1, "3"), "26"),
+            ]),
+            vec!["-4", "-4"],
+        ),
+        (
+            "two sales",
+            vec![
+                (Late("3"), "0"),
+                (Late("3"), "0"),
+                (Enter("6", "72"), "0"),
+                (Undone(1, "3"), "36"),
+                (Undone(2, "3"), "72"),
+            ],
+            vec!["72"],
+        ),
+        (
+            "two sales, three came",
+            vec![
+                (Late("3"), "0"),
+                (Late("3"), "0"),
+                (Enter("3", "36"), "0"),
+                (Undone(1, "3"), "0"),
+                (Undone(2, "3"), "36"),
+            ],
+            vec!["36", "36"],
+        ),
+        (
+            "three sales, three came",
+            vec![
+                (Late("3"), "0"),
+                (Late("3"), "0"),
+                (Late("3"), "0"),
+                (Enter("3", "36"), "0"),
+                (Undone(2, "3"), "0"),
+                (Undone(1, "3"), "0"),
+                (Undone(3, "3"), "36"),
+            ],
+            vec!["36", "36", "36"],
+        ),
+        (
+            "two prices, the first one first",
+            mix(vec![(Undone(1, "3"), "34"), (Undone(2, "3"), "68")]),
+            vec!["20", "48"],
+        ),
+        (
+            "two prices, the last one first",
+            mix(vec![(Undone(2, "3"), "36"), (Undone(1, "3"), "68")]),
+            vec!["20", "48"],
+        ),
+        (
+            // The first was covered in full before the second was made.
+            "one after the other",
+            vec![
+                (Late("3"), "0"),
+                (Enter("3", "30"), "0"),
+                (Late("3"), "0"),
+                (Enter("3", "60"), "0"),
+                (Undone(1, "3"), "30"),
+                (Undone(2, "3"), "90"),
+            ],
+            vec!["30", "60"],
+        ),
+        (
+            "the first back while the second is missing",
+            vec![
+                (Late("3"), "0"),
+                (Enter("3", "30"), "0"),
+                (Late("3"), "0"),
+                (Undone(1, "3"), "0"),
+                (Undone(2, "3"), "30"),
+            ],
+            vec!["30", "30"],
+        ),
+        (
+            "covered by goods that were on their way",
+            vec![
+                (EnterLab("3", "30"), "30"),
+                (Leaves("3"), "30"),
+                (Late("3"), "30"),
+                (Arrives, "0"),
+                (Undone(1, "3"), "30"),
+            ],
+            vec!["30"],
+        ),
+        (
+            "some on their way and some entered",
+            vec![
+                (EnterLab("3", "30"), "30"),
+                (Leaves("3"), "30"),
+                (Late("8"), "30"),
+                (Enter("5", "60"), "30"),
+                (Arrives, "0"),
+                (Undone(1, "8"), "90"),
+            ],
+            vec!["60", "30"],
+        ),
+        (
+            // The first was sold from goods that were there. Back on the shelf,
+            // they cover the second, and the second brings them back.
+            "sold from the shelf, back while another is missing",
+            vec![
+                (Enter("2", "24"), "24"),
+                (Late("2"), "0"),
+                (Late("1"), "0"),
+                (Undone(1, "2"), "12"),
+                (Undone(2, "1"), "24"),
+            ],
+            vec!["12"],
+        ),
+        (
+            // Goods that came while there was enough covered nothing.
+            "never short",
+            vec![
+                (Enter("10", "100"), "100"),
+                (Late("3"), "70"),
+                (Enter("7", "140"), "210"),
+                (Undone(1, "3"), "240"),
+            ],
+            vec![],
+        ),
+    ] {
+        let mut shop = Shop::open().await?;
+        shop.walks(name, &steps).await?;
+        let (_, list, fifo) = shop.stands().await?;
+        assert_eq!(fifo, list, "{name}: first in, first out");
+        let settled: Vec<Decimal> = settled.into_iter().map(d).collect();
+        assert_eq!(shop.settled().await?, settled, "{name}");
+        // What came back is sold again, and leaves nothing behind.
+        let there: Vec<Decimal> = shop
+            .handle
+            .conn()
+            .query("SELECT VALUE qty FROM stock_cost WHERE product.sku = 'INK'")
+            .await?
+            .take(0)?;
+        let last = there[0].normalize().to_string();
+        shop.walks(name, &[(Sold(&last), "0")]).await?;
+    }
+    Ok(())
+}
+
+/// A line of goods keeps how many missing ones it covered, also where they cost
+/// what the sale had taken and nothing was settled.
+#[tokio::test]
+async fn a_line_keeps_how_many_it_covered() -> Result<()> {
+    let mut shop = Shop::open().await?;
+    let steps = [
+        (Enter("1", "10"), "10"),
+        (Late("6"), "-50"),
+        (Enter("2", "20"), "-30"),
+        (Enter("4", "32"), "8"),
+        (Enter("1", "8"), "16"),
+    ];
+    shop.walks("covered", &steps).await?;
+    let kept: Vec<Option<Decimal>> = shop
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE covered FROM
+                 (SELECT covered, at FROM stock_move_cost
+                  WHERE qty > 0dec AND product.sku = 'INK' ORDER BY at)",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(kept, [None, Some(d("2")), Some(d("3")), None]);
     Ok(())
 }
 

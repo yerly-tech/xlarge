@@ -211,9 +211,10 @@ Granting the module seeds, once ever:
   left is worth its own price, what is still missing keeps its average, and an
   empty product carries nothing. The line keeps it in
   `stock_move_cost.settled`. Every way in does it: a receipt, production, a
-  return, a transfer that arrives. Goods on their way are not missing, a move
-  between two shelves settles nothing, and a late sale undone brings back what
-  it took.
+  return, a transfer that arrives. Goods on their way are not missing, and a
+  move between two shelves settles nothing. A late sale undone brings back the
+  pieces covered since (`stock_move_cost.covered`) at the price of the goods
+  that covered them, and the rest at what the sale took.
 - **Consignment is counted and not valued.** A line with an owner keeps its
   own balance and stays out of the moving average and out of what a sales
   order may promise (`stock.consignment_is_not_valued`).
