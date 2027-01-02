@@ -800,7 +800,7 @@ fn each_move_after(before: &str, reference: &'static str, books_reference: &'sta
 /// entered at the same moment are counted or come after it.
 pub(crate) fn undone_moves_statement() -> String {
     each_move_after(
-        &format!("LET $m = {UNDONE};"),
+        &format!("LET $m = {};", what_comes_back()),
         "$m.reference",
         "$m.books_reference",
     )
@@ -814,66 +814,70 @@ pub(crate) fn undone_moves_statement() -> String {
 /// is missing. Several sales can wait for the same goods. What one of them took
 /// back is off what is left for the next, which then counts from the earliest of
 /// them, so together they bring back what the goods cost and no more.
-const UNDONE: &str = "IF ($m.undoes ?? NONE) = NONE { $m } ELSE {
-    LET $line = type::record('stock_move', $m.undoes);
-    LET $sold = (SELECT at, qty, value, on_hand_qty, product, variant,
-            company ?? type::record('company', 'the') AS company
-        FROM stock_move_cost WHERE move = $line)[0];
-    LET $item = $sold.product;
-    LET $size = $sold.variant;
-    LET $of = $sold.company;
-    LET $sold_at = $sold.at;
-    LET $all_there = (SELECT VALUE at FROM stock_move_cost
-        WHERE product = $item AND variant = $size AND at < $sold_at
-          AND (company ?? type::record('company', 'the')) = $of AND on_hand_qty >= 0dec
-        ORDER BY at DESC LIMIT 1)[0];
-    LET $there_again = (SELECT VALUE at FROM stock_move_cost
-        WHERE product = $item AND variant = $size AND at > $sold_at
-          AND (company ?? type::record('company', 'the')) = $of AND on_hand_qty >= 0dec
-        ORDER BY at LIMIT 1)[0];
-    -- The sales that waited for the same goods and are undone already.
-    LET $undone_before = (SELECT at, qty, freed, freed_value, undoes, undoes.at AS sold_at
-        FROM stock_move_cost
-        WHERE product = $item AND variant = $size AND undoes != NONE
-          AND (company ?? type::record('company', 'the')) = $of)
-        .filter(|$u| ($all_there = NONE OR $u.sold_at > $all_there)
-            AND ($there_again = NONE OR $u.sold_at <= $there_again));
-    LET $from = array::min(array::concat([$sold_at],
-        $undone_before.filter(|$u| $u.at > $sold_at).map(|$u| $u.sold_at)));
-    LET $taken = $undone_before.filter(|$u| $u.at > $from);
-    LET $came = (SELECT covered, IF there > 0dec THEN there_value * covered / there
-                     ELSE value * covered / qty END AS cost
-        FROM stock_move_cost
-        WHERE product = $item AND variant = $size AND covered > 0dec AND at > $from
-          AND ($there_again = NONE OR at <= $there_again)
-          AND (company ?? type::record('company', 'the')) = $of);
-    LET $left = <decimal>math::sum($came.covered) - <decimal>math::sum($taken.freed);
-    LET $left_value = <decimal>math::sum($came.cost) - <decimal>math::sum($taken.freed_value);
-    LET $qty = type::decimal($m.qty);
-    -- What the sale took from goods that were there was never missing. Of a sale
-    -- that comes back in parts it is the last to come.
-    LET $back = <decimal>math::sum((SELECT VALUE qty FROM stock_move_cost
-        WHERE product = $item AND undoes = $line));
-    LET $missed = array::min([0dec - $sold.qty, array::max([0dec - $sold.on_hand_qty, 0dec])]);
-    LET $waited = array::min([$qty, array::max([$missed - $back, 0dec])]);
-    LET $freed = array::min([$waited, array::max([$left, 0dec])]);
-    LET $freed_value = IF $freed = 0dec THEN 0dec
-                       ELSE IF $freed = $left THEN $left_value
-                       ELSE $left_value * $freed / $left END;
-    LET $stood = $qty - $waited;
-    LET $rest = $qty - $freed;
-    LET $rest_value = IF $rest = -$sold.qty THEN 0dec - $sold.value
-                      ELSE $rest * $sold.value / $sold.qty END;
-    object::extend($m, {
-        paid_value: <string>($freed_value + $rest_value), carried: true,
-        undone: {
-            line: $m.undoes, freed: $freed, freed_value: $freed_value,
-            there: $freed + $stood,
-            there_value: $freed_value + (IF $stood = $rest THEN $rest_value
-                                         ELSE $rest_value * $stood / $rest END)
-        }
-    })
-}";
+fn what_comes_back() -> String {
+    format!(
+        "IF ($m.undoes ?? NONE) = NONE {{ $m }} ELSE {{
+            LET $line = type::record('stock_move', $m.undoes);
+            LET $sold = (SELECT at, qty, value, on_hand_qty, product, variant,
+                    company ?? type::record('company', 'the') AS company
+                FROM stock_move_cost WHERE move = $line{READ_AND})[0];
+            LET $item = $sold.product;
+            LET $size = $sold.variant;
+            LET $of = $sold.company;
+            LET $sold_at = $sold.at;
+            LET $all_there = (SELECT VALUE at FROM stock_move_cost
+                WHERE product = $item AND variant = $size AND at < $sold_at
+                  AND (company ?? type::record('company', 'the')) = $of AND on_hand_qty >= 0dec{READ_AND}
+                ORDER BY at DESC LIMIT 1)[0];
+            LET $there_again = (SELECT VALUE at FROM stock_move_cost
+                WHERE product = $item AND variant = $size AND at > $sold_at
+                  AND (company ?? type::record('company', 'the')) = $of AND on_hand_qty >= 0dec{READ_AND}
+                ORDER BY at LIMIT 1)[0];
+            -- The sales that waited for the same goods and are undone already.
+            LET $undone_before = (SELECT at, qty, freed, freed_value, undoes, undoes.at AS sold_at
+                FROM stock_move_cost
+                WHERE product = $item AND variant = $size AND undoes != NONE
+                  AND (company ?? type::record('company', 'the')) = $of{READ_AND})
+                .filter(|$u| ($all_there = NONE OR $u.sold_at > $all_there)
+                    AND ($there_again = NONE OR $u.sold_at <= $there_again));
+            LET $from = array::min(array::concat([$sold_at],
+                $undone_before.filter(|$u| $u.at > $sold_at).map(|$u| $u.sold_at)));
+            LET $taken = $undone_before.filter(|$u| $u.at > $from);
+            LET $came = (SELECT covered, IF there > 0dec THEN there_value * covered / there
+                             ELSE value * covered / qty END AS cost
+                FROM stock_move_cost
+                WHERE product = $item AND variant = $size AND covered > 0dec AND at > $from
+                  AND ($there_again = NONE OR at <= $there_again)
+                  AND (company ?? type::record('company', 'the')) = $of{READ_AND});
+            LET $left = <decimal>math::sum($came.covered) - <decimal>math::sum($taken.freed);
+            LET $left_value = <decimal>math::sum($came.cost) - <decimal>math::sum($taken.freed_value);
+            LET $qty = type::decimal($m.qty);
+            -- What the sale took from goods that were there was never missing. Of a sale
+            -- that comes back in parts it is the last to come.
+            LET $back = <decimal>math::sum((SELECT VALUE qty FROM stock_move_cost
+                WHERE product = $item AND undoes = $line{READ_AND}));
+            LET $missed = array::min([0dec - $sold.qty, array::max([0dec - $sold.on_hand_qty, 0dec])]);
+            LET $waited = array::min([$qty, array::max([$missed - $back, 0dec])]);
+            LET $freed = array::min([$waited, array::max([$left, 0dec])]);
+            LET $freed_value = IF $freed = 0dec THEN 0dec
+                               ELSE IF $freed = $left THEN $left_value
+                               ELSE $left_value * $freed / $left END;
+            LET $stood = $qty - $waited;
+            LET $rest = $qty - $freed;
+            LET $rest_value = IF $rest = -$sold.qty THEN 0dec - $sold.value
+                              ELSE $rest * $sold.value / $sold.qty END;
+            object::extend($m, {{
+                paid_value: <string>($freed_value + $rest_value), carried: true,
+                undone: {{
+                    line: $m.undoes, freed: $freed, freed_value: $freed_value,
+                    there: $freed + $stood,
+                    there_value: $freed_value + (IF $stood = $rest THEN $rest_value
+                                                 ELSE $rest_value * $stood / $rest END)
+                }}
+            }})
+        }}"
+    )
+}
 
 fn check_shelves(rows: &str) -> String {
     let loads = shelf_loads();
