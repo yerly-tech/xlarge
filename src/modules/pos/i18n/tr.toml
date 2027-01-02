@@ -80,6 +80,7 @@
 "pos.card_over_the_total" = "Kart en çok toplamı öder."
 "pos.not_paid" = "{gross} tutarın {short} kadarı daha ödenmeli."
 "pos.not_numbered" = "Satış numaralandırılamadı."
+"pos.bad_sale_day" = "Satışın günü okunamadı."
 "pos.not_completed" = "Yalnız tamamlanmış satış geri alınır."
 "pos.reason_needed" = "Satışın neden geri alındığını yazın."
 "pos.completed" = "Tamamlanmış satış değiştirilmez: geri alın."

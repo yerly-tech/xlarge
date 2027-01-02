@@ -80,6 +80,7 @@
 "pos.card_over_the_total" = "A card pays at most the total."
 "pos.not_paid" = "{short} is still to be paid of {gross}."
 "pos.not_numbered" = "The sale could not be numbered."
+"pos.bad_sale_day" = "The day of the sale could not be read."
 "pos.not_completed" = "Only a completed sale is reversed."
 "pos.reason_needed" = "Say why the sale is reversed."
 "pos.completed" = "A completed sale is not changed: reverse it."

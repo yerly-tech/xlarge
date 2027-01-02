@@ -80,6 +80,7 @@
 "pos.card_over_the_total" = "Eine Karte zahlt höchstens die Summe."
 "pos.not_paid" = "Von {gross} sind noch {short} zu zahlen."
 "pos.not_numbered" = "Der Verkauf konnte nicht nummeriert werden."
+"pos.bad_sale_day" = "Der Tag des Verkaufs konnte nicht gelesen werden."
 "pos.not_completed" = "Nur ein abgeschlossener Verkauf wird rückgängig gemacht."
 "pos.reason_needed" = "Sagen Sie, warum der Verkauf rückgängig gemacht wird."
 "pos.completed" = "Ein abgeschlossener Verkauf wird nicht geändert: machen Sie ihn rückgängig."
