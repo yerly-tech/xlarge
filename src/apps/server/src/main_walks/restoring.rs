@@ -324,6 +324,79 @@ async fn a_restored_takeout_keeps_no_rule_this_build_does_not_define() -> Result
     Ok(())
 }
 
+/// A month that waited and was settled leaves its readers' notices after a
+/// start and after a restore: the rule that does it is the platform's own and
+/// in no schema file, and both remove what they take for a stranger's.
+#[tokio::test]
+async fn a_settled_wait_leaves_the_notice_after_a_start_and_after_a_restore() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision(&db, acme()).await?;
+    let handle = db.tenant_as_server(&TenantId::parse("acme")?).await?;
+    identity::create_user(
+        &handle,
+        identity::NewUser {
+            email: "owner@example.com".into(),
+            name: "Owner".into(),
+            role: identity::Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    let waiting = async |handle: &xlarge_platform::db::Handle| -> Result<Vec<String>> {
+        Ok(handle
+            .conn()
+            .query(
+                "SELECT VALUE params.items FROM notification
+                 WHERE code = 'accounting.alert.waits' AND read_at = NONE",
+            )
+            .await?
+            .take(0)?)
+    };
+    handle
+        .conn()
+        .query(
+            "FOR $code IN ['Desk', 'Van'] {
+                CREATE type::record('posting_wait', $code) SET reference = $code,
+                    day = '2026-12-31', amount = 10dec, company = company:the,
+                    document = string::concat('fixed_asset:', $code, ':2026-12');
+            }",
+        )
+        .await?
+        .check()?;
+    xlarge_platform::books::WAITS
+        .tell_roles(
+            &handle,
+            "the",
+            &[identity::Role::Owner],
+            &[
+                ("fixed_asset:Desk:2026-12", "Desk (2026-12)".into()),
+                ("fixed_asset:Van:2026-12", "Van (2026-12)".into()),
+            ],
+        )
+        .await?;
+    assert_eq!(waiting(&handle).await?, ["Desk (2026-12), Van (2026-12)"]);
+
+    bring_up_to_date(&handle).await?;
+    handle
+        .conn()
+        .query("DELETE posting_wait:Desk")
+        .await?
+        .check()?;
+    assert_eq!(waiting(&handle).await?, ["Van (2026-12)"], "after a start");
+
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    let (back, _) = restore(&db, &store, "back", "Back", &takeout, "acme.xlarge").await?;
+    let back = db.tenant_as_server(&back.id()?).await?;
+    assert_eq!(waiting(&back).await?, ["Van (2026-12)"]);
+    back.conn()
+        .query("DELETE posting_wait:Van")
+        .await?
+        .check()?;
+    assert!(waiting(&back).await?.is_empty(), "after a restore");
+    Ok(())
+}
+
 /// An event a takeout puts on the version table cannot run during the
 /// restore, and a `VALUE` it puts there cannot freeze the workspace.
 ///
