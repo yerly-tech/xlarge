@@ -141,6 +141,7 @@ impl Ctx {
             tenant,
             handle: handle
                 .closed_to(OUTSIDE_A_CALL, read_only.clone())
+                .with_trigger(principal.trigger())
                 .with_origin(principal.account().into_iter().map(str::to_owned).collect()),
             db: db.clone(),
             files: files.clone(),
@@ -184,6 +185,7 @@ impl Ctx {
             tenant,
             handle: handle
                 .closed_to(OUTSIDE_A_CALL, read_only.clone())
+                .with_trigger(principal.trigger())
                 .with_origin(principal.account().into_iter().map(str::to_owned).collect()),
             db: db.clone(),
             files: files.clone(),
@@ -278,6 +280,7 @@ impl Ctx {
         Ok(Self {
             tenant,
             handle: handle
+                .with_trigger(Principal::stranger().trigger())
                 .for_approvals(BTreeSet::new())
                 .closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
@@ -358,7 +361,13 @@ impl Ctx {
         Ok(Self {
             entitled: Arc::new(reachable(&self.workspace, &principal)),
             principal,
-            handle,
+            handle: handle.with_trigger(
+                self.handle
+                    .conn()
+                    .triggered_by
+                    .clone()
+                    .or_else(|| Some(user.to_owned())),
+            ),
             askers: Arc::new(self.set_going_by()),
             requested_at: None,
             delivering: false,
@@ -618,6 +627,30 @@ impl Ctx {
         askers
     }
 
+    /// Reuse only the approval participants for separation of duties.
+    /// The audit list also includes people who configured the work.
+    pub(crate) fn with_approval_chain(mut self, people: Vec<String>) -> Self {
+        self.handle = self
+            .handle
+            .with_approval_chain(Self::asking_accounts(people));
+        self
+    }
+
+    /// A proposal, an import job and an approved write all resume earlier
+    /// work. Keep setup credits separate from the people who must stand aside.
+    pub(crate) fn continuing(&self, askers: Vec<String>, mut participants: Vec<String>) -> Self {
+        participants.extend(self.handle.conn().approval_chain.iter().cloned());
+        self.also_asked_by(askers).with_approval_chain(participants)
+    }
+
+    /// Preserve known accounts even when an older setup has no requester list.
+    pub fn with_missing_history(mut self, missing: bool) -> Self {
+        if missing {
+            self.handle = self.handle.with_unknown_origin(true);
+        }
+        self
+    }
+
     /// The same context for work these people asked for, before whoever had a
     /// hand in it already.
     pub(crate) fn also_asked_by(&self, first: impl IntoIterator<Item = String>) -> Self {
@@ -648,11 +681,17 @@ impl Ctx {
 
     /// Keep the authority and company scope of the pass. Its caller and
     /// anyone who requested the pass are unrelated to the queued write.
-    pub(crate) fn for_delivery(&self, origin: Vec<String>) -> Self {
+    pub(crate) fn for_delivery(&self, origin: Vec<String>, trigger: Option<String>) -> Self {
         Self {
             askers: Default::default(),
             requested_at: None,
             delivering: true,
+            handle: self
+                .handle
+                .clone()
+                .with_approval_chain(Vec::new())
+                .with_unknown_origin(false)
+                .with_trigger(trigger.or_else(|| origin.last().cloned())),
             ..self.clone()
         }
         .also_asked_by(origin)
@@ -764,7 +803,15 @@ impl Ctx {
     /// Workspace scripts carry the setup of their approved version as
     /// well as the run or event that triggered it.
     pub fn as_configured_script(&self, id: &str, grants: Vec<String>, setup: Vec<String>) -> Self {
-        self.as_script(id, grants).also_asked_by(setup)
+        let trigger = self
+            .handle
+            .conn()
+            .triggered_by
+            .clone()
+            .or_else(|| setup.last().cloned());
+        let mut ctx = self.as_script(id, grants).also_asked_by(setup);
+        ctx.handle = ctx.handle.with_trigger(trigger);
+        ctx
     }
 
     /// The same person, with an agent holding the authority (spec 033).
@@ -898,6 +945,7 @@ pub async fn for_a_visitor(db: &Db, tenant: &TenantId) -> Result<Handle> {
         .tenant(tenant)
         .await?
         .closed_to(OUTSIDE_A_CALL, read_only)
+        .with_trigger(Principal::stranger().trigger())
         .for_approvals(BTreeSet::new()))
 }
 

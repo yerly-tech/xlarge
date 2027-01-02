@@ -399,12 +399,17 @@ pub(crate) fn wall_at(table: &str, link: &str) -> Option<String> {
     })
 }
 
+/// Whether a table's own records say their company.
+pub(crate) fn tagged(table: &str) -> bool {
+    TAGGED.contains(&table)
+}
+
 /// The connection [`wall`] is read on. A tagged table is read on the person's
 /// company session. A row reached through its parent stays on the editor: that
 /// session cannot see another company's parent, so the company comes back
 /// empty and the fallback to `company:the` would let the row through.
 pub(crate) fn reading(handle: &Handle, table: &str) -> Handle {
-    if TAGGED.contains(&table) {
+    if tagged(table) {
         handle.company_read()
     } else {
         handle.clone()
@@ -487,6 +492,7 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("approval_step", "request", "approval_request"),
     ("asset_custody", "asset", "fixed_asset"),
     ("asset_depreciation", "asset", "fixed_asset"),
+    ("asset_review", "asset", "fixed_asset"),
     ("calibration", "equipment", "equipment"),
     ("calibration_record", "calibration", "calibration"),
     ("checklist_run_item", "run", "checklist_run"),
@@ -536,6 +542,7 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("pos_table", "till", "pos_till"),
     ("pos_z", "session_id", "pos_session"),
     ("posting_intake", "company", "company"),
+    ("posting_wait", "company", "company"),
     ("purchase_blanket_draw", "order_line", "purchase_order_line"),
     ("purchase_blanket_line", "blanket", "purchase_blanket"),
     ("purchase_debit_note", "company", "company"),
@@ -557,6 +564,7 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("sales_order_line", "sales_order", "sales_order"),
     ("sales_payment_intent", "quote", "quote"),
     ("sales_subscription_period", "sales_order", "sales_order"),
+    ("statement_year", "company", "company"),
     ("stock_count_line", "count", "stock_count"),
     ("stock_delivery", "sales_order", "sales_order"),
     ("stock_delivery_line", "delivery", "stock_delivery"),
@@ -564,6 +572,8 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("stock_landed_cost_line", "landed", "stock_landed_cost"),
     ("stock_location", "warehouse", "stock_warehouse"),
     ("stock_on_hand", "location", "stock_location"),
+    ("stock_counter_sale", "company", "company"),
+    ("stock_day", "company", "company"),
     ("stock_operation_type", "warehouse", "stock_warehouse"),
     ("repair_goods", "repair_order", "repair_order"),
     ("repair_quote", "repair_order", "repair_order"),

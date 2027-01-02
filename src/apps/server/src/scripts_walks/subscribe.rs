@@ -445,4 +445,47 @@ async fn workspace_script_keeps_authors_and_event_origin() {
     received.extend([id(&trigger).await, id(&approver).await]);
     assert_eq!(entries[0].asked_by, Some(received));
     assert_eq!(entries[1].asked_by, Some(setup));
+
+    // A subscription from before version 120 still has an approved script.
+    // Its missing requester must not erase the author or become the drainer.
+    machine
+        .handle()
+        .conn()
+        .query(
+            "DEFINE FIELD OVERWRITE asked_by ON script_subscription TYPE option<array<string>>;
+         UPDATE script_subscription SET asked_by = NONE;",
+        )
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    call(
+        &fixture,
+        &owner,
+        "approvals.add_policy",
+        json!({"subject":"action:products.create","firstStep":"manager"}),
+    )
+    .await;
+    xlarge_platform::event::publish(machine.handle(), "stock.received", json!({"sku":"LEGACY"}))
+        .await
+        .unwrap();
+    call(&fixture, &drain, "events.drain", json!({})).await;
+    let inbox = call(&fixture, &approver, "approvals.inbox", json!({})).await;
+    let label = inbox["rows"][0]["label"]
+        .as_str()
+        .expect("a pending script request");
+    assert!(
+        label.contains("writer@example.com") && !label.contains("drain@example.com"),
+        "{label}"
+    );
+    assert!(
+        ["tr", "en", "de"]
+            .iter()
+            .any(|lang| label.contains(&xlarge_platform::i18n::say(
+                lang,
+                "approvals.unknown_origin",
+                &[]
+            ))),
+        "{label}"
+    );
 }

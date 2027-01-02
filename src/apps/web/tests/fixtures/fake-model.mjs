@@ -103,7 +103,7 @@ function answer(body) {
   return { role: "assistant", content: "The draft quote is ready for you to check." };
 }
 
-createServer((request, response) => {
+const server = createServer((request, response) => {
   if (request.method === "GET" && request.url === "/health") {
     response.writeHead(200, { "content-type": "text/plain" });
     response.end("ok");
@@ -138,4 +138,10 @@ createServer((request, response) => {
       }),
     );
   });
-}).listen(port, "127.0.0.1");
+});
+// Node closes a connection nobody has used for five seconds. The server keeps
+// its connections to a model, and a question sent as one closed was lost: a
+// walk whose steps were some six seconds apart waited for a step that could
+// not come.
+server.keepAliveTimeout = 0;
+server.listen(port, "127.0.0.1");

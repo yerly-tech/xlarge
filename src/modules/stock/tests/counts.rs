@@ -24,7 +24,18 @@ fn d(text: &str) -> Decimal {
 /// A workspace with two people, acid and a base on its shelves, a shelf inside
 /// the warehouse, a second store room, and a manager who decides differences.
 async fn ready() -> Result<(Db, Handle, Ctx, Ctx)> {
-    let db = Db::in_memory().await?;
+    at_clock(xlarge_platform::clock::Clock::System).await
+}
+
+async fn december() -> Result<(Db, Handle, Ctx, Ctx)> {
+    at_clock(
+        xlarge_platform::clock::Clock::fixed("2026-12-30T09:00:00Z").expect("fixed test clock"),
+    )
+    .await
+}
+
+async fn at_clock(clock: xlarge_platform::clock::Clock) -> Result<(Db, Handle, Ctx, Ctx)> {
+    let db = Db::in_memory().await?.with_clock(clock);
     tenant::create(
         &db,
         tenant::NewTenant {
@@ -1717,30 +1728,28 @@ async fn sent_goods_count_before_the_next_departure() -> Result<()> {
         putaway::set_allow_new(&h, &cat.id, rule).await?;
         let error = transfers::send(&keeper, &second).await.unwrap_err();
         assert_eq!(error.code, code);
+        assert_eq!(error.params["place"], "LAB");
+        assert_eq!(error.params["sku"], "BASE");
+        assert_eq!(error.params["next"], "stock.shelf_choose");
         assert_eq!(error.field.as_deref(), Some("to"));
         // turkish-on-purpose: Check the exact advice in all three languages.
         for (language, advice) in [
             (
                 "en",
-                "A transfer is on its way to this shelf. Choose another shelf.",
+                "A transfer to shelf LAB prevents it from taking BASE. Choose another shelf if possible. If you have stock write access, you can change the shelf rule.",
             ),
-            ("tr", "Bu rafa ürün geliyor. Başka bir raf seçin."),
+            (
+                "tr",
+                "LAB rafına ürün geliyor. Bu yüzden BASE bu rafa konamaz. Mümkünse başka bir raf seçin. Stokları düzenleme yetkiniz varsa raf kuralını değiştirebilirsiniz.",
+            ),
             (
                 "de",
-                "Eine Umlagerung zu diesem Regal ist unterwegs. Wählen Sie ein anderes Regal.",
+                "Eine Umlagerung zu Regal LAB verhindert die Einlagerung von BASE. Wählen Sie nach Möglichkeit ein anderes Regal. Mit Schreibrechten für den Bestand können Sie die Regalregel ändern.",
             ),
         ] {
-            assert_eq!(
-                xlarge_platform::i18n::say_from(
-                    xlarge_module_stock::dictionary,
-                    language,
-                    &error.code,
-                    &[]
-                ),
-                advice
-            );
+            assert_eq!(shelf_message(language, &error), advice);
         }
-        assert!(error.params.is_empty());
+        assert_eq!(error.params.len(), 3);
         assert!(transfers::transfer(&h, &second).await?.draft);
         assert_eq!(
             moving(&keeper, "transfer", "BASE", "STOCK", "LAB", "1")
@@ -1821,7 +1830,8 @@ async fn two_dispatches_compete_for_one_empty_shelf() -> Result<()> {
 #[tokio::test]
 async fn rule_changes_share_the_departure_guard() -> Result<()> {
     use xlarge_module_stock::putaway::{self, NewStorageCategory};
-    let (db, h, keeper, _) = ready().await?;
+    // The simulated retry on 31 December must follow the opening receipt.
+    let (db, h, keeper, _) = december().await?;
     let cat = putaway::add_storage_category(
         &h,
         NewStorageCategory {
@@ -1971,10 +1981,11 @@ async fn a_pending_move_must_still_fit_at_approval() -> Result<()> {
         ("empty", "stock.shelf_not_empty"),
     ] {
         putaway::set_allow_new(&h, &cat.id, rule).await?;
-        assert_eq!(
-            approve_everything(&h, &manager).await.unwrap_err().code,
-            code
-        );
+        let refusal = approve_everything(&h, &manager).await.unwrap_err();
+        assert_eq!(refusal.code, code);
+        assert_eq!(refusal.params["place"], "LAB");
+        assert_eq!(refusal.params["sku"], "BASE");
+        assert_eq!(refusal.params["next"], "stock.shelf_approval");
         assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ZERO);
     }
     putaway::set_allow_new(&h, &cat.id, "mixed").await?;
@@ -2151,32 +2162,24 @@ async fn an_issue_approval_explains_the_fixed_shelf_rule() -> Result<()> {
         (
             "empty",
             [
-                "A transfer is on its way to this shelf. The shelf must be empty to accept goods.",
-                "Bu rafa ürün geliyor. Yeni ürün koymak için rafın boş olması gerekiyor.",
-                "Eine Umlagerung zu diesem Regal ist unterwegs. Das Regal muss vor der Einlagerung leer sein.",
+                "Shelf LAB must be empty to take BASE, and a transfer is on its way. The request is still pending. If you have stock write access, you can change the shelf rule. Try approving again when the goods fit.",
+                "BASE için LAB rafının boş olması gerekiyor ama rafa ürün geliyor. Talep hâlâ onay bekliyor. Stokları düzenleme yetkiniz varsa raf kuralını değiştirebilirsiniz. Raf uygun olduğunda yeniden onaylamayı deneyin.",
+                "Regal LAB muss für BASE leer sein. Eine Umlagerung ist bereits unterwegs. Der Antrag wartet weiterhin auf Genehmigung. Mit Schreibrechten für den Bestand können Sie die Regalregel ändern. Versuchen Sie die Genehmigung erneut, sobald die Ware ins Regal darf.",
             ],
         ),
         (
             "same",
             [
-                "A different product is on its way to this shelf. The shelf can hold only one product.",
-                "Bu rafa başka bir ürün geliyor. Bu rafta tek çeşit ürün tutulabilir.",
-                "Ein anderes Produkt ist unterwegs zu diesem Regal. Hier darf nur eine Produktart lagern.",
+                "Shelf LAB holds only one product. The transfer on its way conflicts with BASE. The request is still pending. If you have stock write access, you can change the shelf rule. Try approving again when the goods fit.",
+                "LAB rafına yalnızca tek çeşit ürün konabilir. Yoldaki ürünle BASE aynı rafa konamaz. Talep hâlâ onay bekliyor. Stokları düzenleme yetkiniz varsa raf kuralını değiştirebilirsiniz. Raf uygun olduğunda yeniden onaylamayı deneyin.",
+                "Regal LAB darf nur eine Produktart aufnehmen. Die Ware unterwegs passt nicht mit BASE zusammen. Der Antrag wartet weiterhin auf Genehmigung. Mit Schreibrechten für den Bestand können Sie die Regalregel ändern. Versuchen Sie die Genehmigung erneut, sobald die Ware ins Regal darf.",
             ],
         ),
     ] {
         xlarge_module_stock::putaway::set_allow_new(&h, &cat, rule).await?;
         let error = approve_everything(&h, &manager).await.unwrap_err();
         for (language, expected) in ["en", "tr", "de"].into_iter().zip(messages) {
-            assert_eq!(
-                xlarge_platform::i18n::say_from(
-                    xlarge_module_stock::dictionary,
-                    language,
-                    &error.code,
-                    &[]
-                ),
-                expected
-            );
+            assert_eq!(shelf_message(language, &error), expected);
         }
         assert_eq!(on_hand(&h, "BASE", "STOCK").await?, d("10"));
         assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ZERO);
@@ -2238,5 +2241,217 @@ async fn upgrading_with_a_pending_count_keeps_the_guard_keys() -> Result<()> {
     transfers::receive(&keeper, &transfer).await?;
     assert_eq!(on_hand(&h, "ACID", "LAB").await?, Decimal::ONE);
     assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ONE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_receipt_obeys_the_workspace_calendar() -> Result<()> {
+    let (db, handle, keeper, _) = december().await?;
+    db.advance_days(3);
+    let actions = registry()?;
+    let input = |day| serde_json::json!({"sku":"ACID","from":"SUPPLIER","to":"STOCK","qty":"1","movedOn":day});
+    let err = actions
+        .call(&keeper, "stock.receive", input("2027-01-03"))
+        .await
+        .expect_err("tomorrow");
+    assert_eq!(err.code, "stock.bad_movement_day");
+    actions
+        .call(&keeper, "stock.receive", input("2026-12-31"))
+        .await?;
+    let days: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE moved_on FROM stock_move WHERE moved_on = '2026-12-31'")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(days.len(), 2);
+    handle
+        .conn()
+        .query("CREATE type::record('fiscal_period', '2026-12') SET state = 'closed'")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let err = actions
+        .call(&keeper, "stock.receive", input("2026-12-31"))
+        .await
+        .expect_err("closed");
+    assert_eq!(err.code, "stock.bad_movement_day");
+    let err = actions
+        .call(&keeper, "stock.receive", input("2026-11-30"))
+        .await
+        .expect_err("the balance carried through closed December cannot change");
+    assert_eq!(err.code, "stock.bad_movement_day");
+    Ok(())
+}
+
+/// The day a refusal offers is taken when it is entered: the nearest later one
+/// in an open month, past every month closed since the day that was typed.
+#[tokio::test]
+async fn goods_day_offers_a_day_it_then_accepts() -> Result<()> {
+    let (db, handle, keeper, _) = december().await?;
+    db.advance_days(50);
+    let actions = registry()?;
+    let input = |day: &str| serde_json::json!({"sku":"ACID","from":"SUPPLIER","to":"STOCK","qty":"1","movedOn":day});
+    for (closed, typed, offered) in [
+        ("2026-12", "2026-12-20", "2027-01-01"),
+        ("2027-01", "2026-11-15", "2027-02-01"),
+        ("2027-02", "2026-12-20", "2027-02-18"),
+    ] {
+        handle
+            .conn()
+            .query("CREATE type::record('fiscal_period', $month) SET state = 'closed'")
+            .bind(("month", closed))
+            .await?
+            .check()?;
+        let err = actions
+            .call(&keeper, "stock.receive", input(typed))
+            .await
+            .expect_err("a closed month");
+        assert_eq!(err.code, "stock.bad_movement_day");
+        assert_eq!(err.params["day"], offered, "{closed} closed, {typed} typed");
+        actions
+            .call(&keeper, "stock.receive", input(&err.params["day"]))
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_count_uses_close_unless_the_month_has_closed() -> Result<()> {
+    let (db, handle, keeper, manager) = december().await?;
+    let count = counts::open_count(
+        &keeper,
+        counts::Opening {
+            place: "STOCK".into(),
+        },
+    )
+    .await?;
+    for sku in ["ACID", "BASE"] {
+        counts::count_line(&keeper, counting(&count.id, sku, "STOCK", "12")).await?;
+    }
+    counts::close_count(&keeper, &count.id).await?;
+    db.advance_days(3);
+    let steps: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM approval_step WHERE decision = NONE")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(steps.len(), 2);
+    for (step, day) in steps.iter().zip(["2026-12-30", "2027-01-02"]) {
+        assert_eq!(
+            serde_json::to_value(counts::count(&handle, &count.id).await?).unwrap()["approvalDay"],
+            day == "2027-01-02"
+        );
+        approval::decide(
+            &manager,
+            &xlarge_module_stock::approvals::definitions(),
+            step,
+            "approved",
+        )
+        .await?;
+        let days: Vec<String> = handle
+            .conn()
+            .query(
+                "SELECT VALUE moved_on FROM stock_move
+                    WHERE reason = 'adjustment' AND moved_on = $day",
+            )
+            .bind(("day", day))
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)?;
+        assert_eq!(days.len(), 2);
+        if day == "2026-12-30" {
+            handle
+                .conn()
+                .query("CREATE type::record('fiscal_period', '2026-12') SET state = 'closed'")
+                .await
+                .map_err(AppError::from)?
+                .check()
+                .map_err(AppError::from)?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_crossing_a_count_requires_a_decision() -> Result<()> {
+    let (db, handle, keeper, _) = december().await?;
+    db.advance_days(1);
+    let count = counts::open_count(
+        &keeper,
+        counts::Opening {
+            place: "STOCK".into(),
+        },
+    )
+    .await?;
+    counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "10")).await?;
+    counts::close_count(&keeper, &count.id).await?;
+    db.advance_days(1);
+    let actions = registry()?;
+    let mut input = serde_json::json!({"sku":"ACID","from":"SUPPLIER","to":"STOCK","qty":"1","movedOn":"2026-12-30"});
+    let err = actions
+        .call(&keeper, "stock.receive", input.clone())
+        .await
+        .expect_err("the count might include this receipt");
+    assert_eq!(err.code, "stock.check_count");
+    input["countChecked"] = true.into();
+    actions.call(&keeper, "stock.receive", input).await?;
+    let answers: Vec<bool> = handle.conn().query("SELECT VALUE count_checked FROM stock_move WHERE company = company:the AND moved_on = '2026-12-30' AND count_checked = true AND location.kind = 'internal'").await?.take(0)?;
+    assert_eq!(answers, [true]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_transfer_cannot_silently_accept_a_receipt_date() -> Result<()> {
+    let (_, _, keeper, _) = december().await?;
+    let err=registry()?.call(&keeper,"stock.transfer",serde_json::json!({"sku":"ACID","from":"STOCK","to":"LAB","qty":"1","movedOn":"2026-12-29"})).await.expect_err("a transfer has its own day");
+    assert_eq!(err.code, "stock.transfer_day");
+    Ok(())
+}
+
+// The client translates dictionary keys in parameters before interpolation.
+fn shelf_message(language: &str, error: &AppError) -> String {
+    use xlarge_module_stock::dictionary;
+    use xlarge_platform::i18n::say_from;
+    let next = say_from(dictionary, language, &error.params["next"], &[]);
+    say_from(
+        dictionary,
+        language,
+        &error.code,
+        &[
+            ("place", &error.params["place"]),
+            ("sku", &error.params["sku"]),
+            ("next", &next),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn goods_day_closed_today() -> Result<()> {
+    let (_, h, keeper, _) = december().await?;
+    h.conn()
+        .query("CREATE type::record('fiscal_period','2026-12') SET state='closed'")
+        .await?
+        .check()?;
+    let receive = |day| serde_json::json!({"sku":"ACID","from":"SUPPLIER","to":"STOCK","qty":"1","movedOn":day});
+    let actions = registry()?;
+    actions
+        .call(&keeper, "stock.receive", receive("2026-12-30"))
+        .await?;
+    let err = actions
+        .call(&keeper, "stock.receive", receive("2026-12-29"))
+        .await
+        .expect_err("past");
+    assert_eq!(err.code, "stock.bad_movement_day");
+    // Today is taken, whatever its month. 30 November lies behind it.
+    assert_eq!(err.params["day"], "2026-12-30");
+    actions
+        .call(&keeper, "stock.receive", receive(&err.params["day"]))
+        .await?;
     Ok(())
 }

@@ -1,10 +1,11 @@
 // A form, its matrix and variants, the signature from this computer, and a form in steps.
 // Moved out of renderer.tsx (spec 213, 1D).
 
+import { listKey } from "../list-answer";
 import { createEffect, createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, type AppError, type Component } from "../protocol";
-import { draftKey, figureIn, refusals, typedInto, withDefaults } from "../checks";
+import { draftKey, figureIn, refusals, startsItself, typedInto, withDefaults } from "../checks";
 import { refusalText } from "../i18n";
 import { GRID } from "../drafts";
 import { onceFree, typingIn } from "../typing";
@@ -539,6 +540,8 @@ function Form(props: {
   // A second submit while the first write is in flight is ignored.
   const [sending, setSending] = createSignal(false);
   const once = flightGuard();
+  // A repeat submit answers a count warning only for unchanged goods.
+  let warned: string | undefined;
   // Where the person was when they sent it, before the question it may ask.
   let from: Element | null = null;
   // The variant chosen on a till line. The product box still holds the code
@@ -611,7 +614,12 @@ function Form(props: {
             for (const [name, given] of Object.entries(held)) {
               if (given !== undefined && given !== null && given !== "") asked[name] = given;
             }
-            props.ctx.narrow(String(tp.rows ?? "").replace(/^\//, ""), tp.searchAction, asked);
+            // An emptied start is the server's again, and shows its day.
+            for (const field of fields) {
+              const key = draftKey(field);
+              if (startsItself(field) && props.ctx.draft()[key] === "") props.ctx.setDraft(key, undefined);
+            }
+            props.ctx.narrow(listKey(String(tp.rows ?? "")), tp.searchAction, asked);
           }
           return;
         }
@@ -667,6 +675,11 @@ function Form(props: {
           }
           held.cells = cells;
         }
+        const fingerprint = "movedOn" in held ? JSON.stringify(held) : undefined;
+        if (fingerprint && warned === fingerprint && props.ctx.errors().movedOn?.code === "stock.check_count") {
+          held.countChecked = true;
+        }
+        warned = undefined;
         const sent = once(() =>
           untilAnswered(
             setSending,
@@ -677,7 +690,10 @@ function Form(props: {
         const done = p().answer ? undefined : props.onDone;
         if (sent) {
           void sent.then((through) => {
-            if (!through) return;
+            if (!through) {
+              if (props.ctx.errors().movedOn?.code === "stock.check_count") warned = fingerprint;
+              return;
+            }
             // Saved: what is typed next is typed over that.
             readThen = null;
             done?.();

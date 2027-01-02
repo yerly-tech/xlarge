@@ -1166,7 +1166,7 @@
       "name": "approvals.decide",
       "module": "approvals",
       "summary": "Approve or reject one step of a request",
-      "permission": "approvals.approve",
+      "permission": "approvals.read",
       "kind": "write",
       "confirm": true
     },
@@ -1200,6 +1200,14 @@
       "summary": "Lend one's own approval authority to another person for a range of days",
       "permission": "approvals.approve",
       "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "approvals.mine",
+      "module": "approvals",
+      "summary": "Requests I made or triggered, including recent decisions",
+      "permission": "approvals.read",
+      "kind": "read",
       "confirm": false
     },
     {
@@ -1275,6 +1283,22 @@
       "confirm": false
     },
     {
+      "name": "assets.carried",
+      "module": "assets",
+      "summary": "Confirm that the earlier months are in the opening balances",
+      "permission": "assets.admin",
+      "kind": "write",
+      "confirm": true
+    },
+    {
+      "name": "assets.catch_up",
+      "module": "assets",
+      "summary": "Post the earlier missing months of this asset",
+      "permission": "assets.admin",
+      "kind": "write",
+      "confirm": true
+    },
+    {
       "name": "assets.categories",
       "module": "assets",
       "summary": "The asset categories and their three accounts, those in use first",
@@ -1309,7 +1333,7 @@
     {
       "name": "assets.depreciate",
       "module": "assets",
-      "summary": "Tell the books one month's depreciation of every asset, once per asset and month: the month just ended unless one is named",
+      "summary": "Post depreciation for the named month or all missing ended months",
       "permission": "assets.admin",
       "kind": "write",
       "confirm": false
@@ -9691,6 +9715,14 @@
       "confirm": false
     },
     {
+      "name": "payment.apply_late",
+      "module": "payment",
+      "summary": "Apply a receipt from a closed request to its original order",
+      "permission": "payment.write",
+      "kind": "write",
+      "confirm": false
+    },
+    {
       "name": "payment.ask_iyzico",
       "module": "payment",
       "summary": "Ask iyzico about the payment pages it has not told us the end of",
@@ -9816,6 +9848,14 @@
       "summary": "Review a payment and any use of the purchase before refunding it",
       "permission": "payment.write",
       "kind": "read",
+      "confirm": false
+    },
+    {
+      "name": "payment.resolve_advance",
+      "module": "payment",
+      "summary": "Identify a possible duplicate advance receipt as the same or a separate payment",
+      "permission": "payment.write",
+      "kind": "write",
       "confirm": false
     },
     {

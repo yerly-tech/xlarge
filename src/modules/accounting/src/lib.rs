@@ -274,6 +274,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     )
     .await
     .map_err(|err| err.with("migration", "accounting schema"))?;
+    xlarge_platform::books::install_wait_notices(handle).await?;
     schema::backfill_checked(
         handle,
         &manifest,

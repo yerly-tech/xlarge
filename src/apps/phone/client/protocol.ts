@@ -1,7 +1,9 @@
 /** The wire's own words, as src/catalog/src/lib.rs has them. */
 export const PROTOCOL_VERSION = "1.0";
 export const MEDIA_TYPE = "application/a2ui+json";
-export const CATALOG_ID = "tech.yerly.xlarge/v1";
+/** Our catalog, whatever its version. */
+export const CATALOG = "tech.yerly.xlarge/";
+export const CATALOG_ID = `${CATALOG}v1`;
 /** `/_more/<rows key>` holds the action, its input and the cursor of a list
  *  that has more rows than it sent. */
 export const MORE = "_more";

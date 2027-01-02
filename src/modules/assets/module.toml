@@ -3,7 +3,7 @@ name = "Fixed assets"
 # The area it belongs to (docs/module-contract.md, "What the folder holds").
 group = "commercial"
 edition = "community"
-schema_version = 2
+schema_version = 6
 # Custody is a staff card's.
 depends_on = ["employees"]
 # How many places the workspace's currency has. The answer is the list the
@@ -14,7 +14,7 @@ uses = ["currency"]
 # to wonder whether this module reaches into something.
 [extends]
 schema = []       # fields this module adds to another module's tables
-actions = ["assets.list", "assets.get", "assets.create", "assets.update", "assets.to_repair", "assets.back", "assets.retire", "assets.hand_over", "assets.take_back", "assets.depreciate", "assets.categories", "assets.category", "assets.category_choices", "assets.add_category", "assets.update_category", "assets.archive_category", "assets.restore_category"]
+actions = ["assets.list", "assets.get", "assets.create", "assets.update", "assets.to_repair", "assets.back", "assets.retire", "assets.hand_over", "assets.take_back", "assets.depreciate", "assets.catch_up", "assets.carried", "assets.categories", "assets.category", "assets.category_choices", "assets.add_category", "assets.update_category", "assets.archive_category", "assets.restore_category"]
 hooks = []        # other modules' actions this one runs before or after
 events = []       # domain events this module subscribes to
 approvals = []  # this module's actions that wait on somebody else's yes

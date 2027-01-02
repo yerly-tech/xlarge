@@ -2,8 +2,8 @@
 //! what `screen.open` answers a connector goes through the mask a tool's
 //! answer goes through, at the same level (spec 211 §6 and §9).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 use xlarge_platform::agents::Level;
 use xlarge_platform::context::Ctx;
@@ -147,18 +147,38 @@ async fn a_connector_opening_an_incident_sees_the_health_fields_masked_at_every_
     }
 }
 
-/// What every read of the planted build answers: one row holding every field
-/// any tool of this build masks, each with a value that names it.
-static PLANTED: OnceLock<Value> = OnceLock::new();
+thread_local! {
+    /// What every read of the planted build answers, set for each screen by
+    /// [`plant`]. One for each walk: a test runs on one thread of its own.
+    static PLANTED: RefCell<Value> = const { RefCell::new(Value::Null) };
+}
 
 fn planted(_: Ctx, _: Value) -> ActionResult {
-    Box::pin(async { Ok(PLANTED.get().cloned().unwrap_or_default()) })
+    Box::pin(async { Ok(PLANTED.with_borrow(Value::clone)) })
+}
+
+/// One row holding every field any tool of this build masks, each with a
+/// value that names it, and beside it everything in `beside`: a masked field
+/// as its own value, anything else as rows holding every masked field too.
+fn plant(row: &serde_json::Map<String, Value>, beside: &BTreeSet<String>) {
+    let mut answer = serde_json::Map::new();
+    for name in beside {
+        let value = row.get(name).cloned().unwrap_or_else(|| {
+            let mut inside = row.clone();
+            inside.insert("beside".into(), json!(name));
+            json!([inside])
+        });
+        answer.insert(name.clone(), value);
+    }
+    answer.insert("rows".into(), json!([row]));
+    PLANTED.set(Value::Object(answer));
 }
 
 /// This build with every read answering [`PLANTED`]: the same actions,
 /// screens, masks and lendings, and nothing that depends on a record being
-/// there. Writes stay as they are; opening a screen makes none.
-fn planted_build() -> Registry {
+/// there. Writes stay as they are; opening a screen makes none. With it, the
+/// row every answer holds.
+fn planted_build() -> (Registry, serde_json::Map<String, Value>) {
     let real = modules::registry().expect("a registry");
     let mut registry = Registry::new().with_read_deadline(xlarge_platform::db::TEST_BUDGET);
     registry
@@ -198,16 +218,62 @@ fn planted_build() -> Registry {
         row.insert(field.clone(), json!(format!("planted {field}.")));
     }
     row.insert("id".into(), json!("one"));
-    let _ = PLANTED.set(json!({ "rows": [row] }));
-    registry
+    (registry, row)
+}
+
+/// A screen as the door draws it, with its fills.
+fn screen_of(surface: &str, ctx: &Ctx) -> xlarge_catalog::SurfaceDef {
+    let def = xlarge_catalog::SurfaceDef::parse(modules::surface(surface).expect("a screen"))
+        .expect("a screen's definition");
+    modules::filled(def, Some(ctx)).expect("a filled screen")
+}
+
+/// Every name a screen reads inside what lies under each key, beside `rows`:
+/// of `/problems/rejectedFile`, `rejectedFile` under `problems`.
+fn beside_the_rows(
+    def: &xlarge_catalog::SurfaceDef,
+    reads: &BTreeMap<String, String>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    fn texts<'a>(value: &'a toml::Value, out: &mut Vec<&'a str>) {
+        match value {
+            toml::Value::String(text) => out.push(text),
+            toml::Value::Array(items) => items.iter().for_each(|item| texts(item, out)),
+            toml::Value::Table(table) => table.values().for_each(|item| texts(item, out)),
+            _ => {}
+        }
+    }
+    let mut paths = Vec::new();
+    for component in &def.components {
+        component
+            .properties
+            .values()
+            .for_each(|value| texts(value, &mut paths));
+    }
+    let mut beside: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for key in reads.keys() {
+        for path in &paths {
+            let inside = path
+                .strip_prefix('/')
+                .and_then(|path| path.strip_prefix(key.as_str()))
+                .and_then(|path| path.strip_prefix('/'))
+                .and_then(|path| path.split('/').next());
+            if let Some(name) = inside
+                && name != "rows"
+                && name.parse::<usize>().is_err()
+            {
+                beside
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(name.to_string());
+            }
+        }
+    }
+    beside
 }
 
 /// What each key of a screen's data model was read with, as the door reads
-/// it: the screen with its fills, its query, its other reads, its pickers.
-fn reads_of(surface: &str, ctx: &Ctx) -> BTreeMap<String, String> {
-    let def = xlarge_catalog::SurfaceDef::parse(modules::surface(surface).expect("a screen"))
-        .expect("a screen's definition");
-    let def = modules::filled(def, Some(ctx)).expect("a filled screen");
+/// it: its query, its other reads, its pickers.
+fn reads_of(def: &xlarge_catalog::SurfaceDef) -> BTreeMap<String, String> {
     let mut reads = BTreeMap::new();
     for picker in def.pickers() {
         reads.insert(picker.key, picker.from);
@@ -220,7 +286,8 @@ fn reads_of(surface: &str, ctx: &Ctx) -> BTreeMap<String, String> {
 
 /// **No field a tool masks is on a screen**, whichever screen: every screen
 /// of the build is opened as an outside agent opens it, and each thing in its
-/// data model is what the tool that reads it answers that same agent.
+/// data model is what the tool that reads it answers that same agent: the
+/// rows, and each field the screen reads beside them under its own name.
 #[tokio::test]
 async fn every_screen_shows_an_outside_agent_what_its_tools_show_it() {
     every_screen_at(Level::Masked).await;
@@ -248,7 +315,8 @@ async fn every_screen_at(level: Level) {
     .await
     .expect("the connector's context");
     let handle = fixture.db.tenant(&fixture.tenant).await.expect("a handle");
-    let tools = mcp::Tools::new(planted_build());
+    let (registry, row) = planted_build();
+    let tools = mcp::Tools::new(registry);
     let ask = async |name: &str, arguments: Value| {
         // The hour's calls are another walk's (`connector_rate_walks.rs`).
         handle
@@ -268,10 +336,22 @@ async fn every_screen_at(level: Level) {
             .expect("an answer")
     };
 
+    // What each tool answered, asked again whenever something else is planted.
     let mut told: BTreeMap<String, Value> = BTreeMap::new();
+    let mut lies: Option<BTreeSet<String>> = None;
+    let mut with_more: BTreeSet<String> = BTreeSet::new();
     let mut drawn: BTreeSet<String> = BTreeSet::new();
     let mut wrong: Vec<String> = Vec::new();
     for screen in tools.registry.screens() {
+        let def = screen_of(&screen.id, &ctx);
+        let reads = reads_of(&def);
+        let beside = beside_the_rows(&def, &reads);
+        let names: BTreeSet<String> = beside.values().flatten().cloned().collect();
+        if lies.as_ref() != Some(&names) {
+            plant(&row, &names);
+            told.clear();
+            lies = Some(names);
+        }
         let mut arguments = json!({ "surface": screen.id });
         if screen.needs_record {
             arguments["record"] = json!("one");
@@ -283,7 +363,6 @@ async fn every_screen_at(level: Level) {
         };
         drawn.insert(screen.id.clone());
         let model = model_of(&messages);
-        let reads = reads_of(&screen.id, &ctx);
         for (key, shown) in model.as_object().expect("a model") {
             if key.starts_with('_') {
                 // The door's own: no fingerprint of an unmasked answer.
@@ -298,13 +377,30 @@ async fn every_screen_at(level: Level) {
             if !told.contains_key(action) {
                 let answer = ask(&action.replace('.', "_"), json!({})).await;
                 assert_eq!(answer["result"]["isError"], false, "{action}: {answer}");
-                told.insert(
-                    action.clone(),
-                    answer["result"]["structuredContent"]["data"]["rows"].clone(),
-                );
+                let data = answer["result"]["structuredContent"]["data"].clone();
+                assert_eq!(data["rows"].as_array().map(Vec::len), Some(1), "{answer}");
+                told.insert(action.clone(), data);
             }
-            if *shown != told[action] {
-                wrong.push(format!("{}: {key}, read by {action}", screen.id));
+            let tool = &told[action];
+            // A plain list is its rows. One whose screen reads more of the
+            // answer holds the rows and those fields, each under its name.
+            let Some(fields) = shown.as_object() else {
+                if *shown != tool["rows"] {
+                    wrong.push(format!("{}: {key}, read by {action}", screen.id));
+                }
+                continue;
+            };
+            if fields.get("rows") != Some(&tool["rows"]) {
+                wrong.push(format!("{}: {key}/rows, read by {action}", screen.id));
+            }
+            for (name, value) in fields.iter().filter(|(name, _)| *name != "rows") {
+                if !beside.get(key).is_some_and(|read| read.contains(name)) {
+                    wrong.push(format!("{}: {key}/{name}, which it never reads", screen.id));
+                }
+                if tool.get(name) != Some(value) {
+                    wrong.push(format!("{}: {key}/{name}, read by {action}", screen.id));
+                }
+                with_more.insert(format!("{}: {key}/{name}", screen.id));
             }
         }
         // Nor anywhere else in the message, for what no tool shows.
@@ -329,5 +425,18 @@ async fn every_screen_at(level: Level) {
     );
     for named in ["payroll.run", "employees.card", "ohs.incident"] {
         assert!(drawn.contains(named), "{named} was not drawn: {drawn:?}");
+    }
+    // The walk reached what lies beside a list's rows, not the rows alone.
+    // (The journal's year-end choices are read by its two forms, and an agent
+    // lent only reading is drawn neither.)
+    for named in [
+        "accounting.balance_sheet: sheet/differences",
+        "accounting.income_statement: income/excluded",
+        "imports.job: problems/rejectedFile",
+    ] {
+        assert!(
+            with_more.contains(named),
+            "{named} was not compared: {with_more:?}"
+        );
     }
 }

@@ -185,24 +185,37 @@ pub(crate) fn posted_amount(kept: &Kept, places: u32) -> Decimal {
     }
 }
 
-/// Payments refused because their month was closed (spec 142). The check
-/// lists one while that month stays closed. The run never posts them. Those of
-/// the companies this request sees.
-pub(crate) async fn refused(ctx: &Ctx) -> Result<Vec<Kept>> {
+/// Closed-period findings have no journal entry yet. A refused payment
+/// never posts, while a producer retry removes its own wait atomically.
+#[derive(Deserialize, SurrealValue)]
+pub(crate) struct Refused {
+    pub document: String,
+    pub reference: String,
+    pub day: String,
+    pub amount: Decimal,
+    pub company: Option<String>,
+}
+
+pub(crate) async fn refused(ctx: &Ctx) -> Result<Vec<Refused>> {
     let (open, companies) = company::bound(ctx.handle());
+    const FIELDS: &str =
+        "document, reference, day, amount, record::id(company ?? company:the) AS company";
+    // The table is private. Keep the reader's company predicate on the server connection.
     let mut response = ctx
         .handle()
         .conn()
         .query(format!(
-            "SELECT {KEPT_FIELDS} FROM posting_intake
-             WHERE profile = $profile AND {READ_IN} ORDER BY day, document"
+            "SELECT {FIELDS} FROM posting_intake WHERE profile = $profile AND {READ_IN};
+             SELECT {FIELDS} FROM posting_wait WHERE {READ_IN}"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .bind(("profile", books::kind::SUPPLIER_PAYMENT_REFUSED.to_string()))
         .await
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    let mut rows: Vec<Refused> = response.take(0).map_err(AppError::from)?;
+    rows.append(&mut response.take(1).map_err(AppError::from)?);
+    Ok(rows)
 }
 
 /// Every entry kept for the companies this request sees, as the posting run

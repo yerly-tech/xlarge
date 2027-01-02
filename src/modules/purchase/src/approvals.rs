@@ -37,5 +37,14 @@ pub fn definitions() -> Vec<EffectDef> {
                 version = version + 1
             WHERE state = 'waiting' AND request = $request_id;
         ",
+        // Refused or withdrawn, the order is a draft again, in the same
+        // transaction. Only an order still waiting on this very request: an
+        // older no must not unlock one that was sent again since.
+        stopped: "
+            UPDATE type::record('purchase_order', $input.order) SET
+                state = 'draft', request = NONE,
+                version = version + 1
+            WHERE state = 'waiting' AND request = $request_id;
+        ",
     }]
 }

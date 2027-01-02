@@ -18,8 +18,10 @@ Eine Bestellung sagt, was Sie bei einem Lieferanten kaufen. Sie entsteht als Ent
 ## Gut zu wissen
 - Ein Arbeitsbereich beginnt mit einer Freigabestufe: ab null entscheidet ein Manager. Stufen ändern Sie unter **Freigabestufen** in **System**. Niemand gibt eine eigene Bestellung frei.
 - Ändern sich Preis, Menge, Währung oder Lieferant einer freigegebenen Bestellung, wartet sie erneut auf Freigabe.
-- Eine wartende Bestellung geht mit **Zurück in den Entwurf** zurück. Eine Bestellung wird nie gelöscht; vor dem ersten Eingang wird sie mit **Bestellung stornieren** storniert.
+- Eine wartende Bestellung geht mit **Zurück in den Entwurf** zurück. Eine Bestellung wird nie gelöscht; vor dem ersten Eingang wird sie mit **Bestellung stornieren** storniert. Wer die Bestellung ändern darf, kann beides, auch wenn ein Kollege sie gesendet hat; der Freigabeantrag wird dabei geschlossen.
 - **Bestellung per E-Mail senden** erscheint nach Freigabe, wenn der Lieferant eine E-Mail-Adresse hat. Eine stornierte Bestellung lässt sich nicht entsperren.
 - Eine Position nimmt nie mehr an, als bestellt wurde. Ein Wareneingang wird einmal geschrieben; ein falscher wird mit einer Lagerbewegung korrigiert.
 - Ware einer Variante, etwa einer Größe, wird beim Eingang auf dieser Variante gezählt, und eine Rücksendung an den Lieferanten nimmt sie von dort. Eine Position auf dem Produkt selbst zählt auf dem Produkt.
 - Für eine Bestellung in Fremdwährung muss deren Kurs zuvor eingegeben sein.
+
+Geben Sie den Eingangstag ein oder lassen Sie das Datum für heute frei. Für frühere Tage muss der Monat offen sein. Ist der laufende Monat geschlossen, wird die heutige Warenbewegung erfasst und die Buchung wartet auf die Wiedereröffnung. Das Rechnungsdatum bleibt unverändert.

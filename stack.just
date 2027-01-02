@@ -1221,7 +1221,7 @@ _sides:
 # server's worker.
 [group('web')]
 [doc("The short browser walks every pull request runs (tagged @path)")]
-e2e-path grep="@path":
+e2e-path grep="@path" *flags:
     #!/usr/bin/env bash
     set -uo pipefail
     port="${XLARGE_E2E_PORT:-3001}"
@@ -1231,11 +1231,11 @@ e2e-path grep="@path":
       echo "Run the tests somewhere else: XLARGE_E2E_PORT=3011 just e2e-path"
       exit 1
     fi
-    cd {{web_dir}} && RUST_MIN_STACK=16777216 XLARGE_E2E_PORT="$port" XLARGE_GUARD=testing {{nice}} npx playwright test --grep {{quote(grep)}}
+    cd {{web_dir}} && RUST_MIN_STACK=16777216 XLARGE_E2E_PORT="$port" XLARGE_GUARD=testing {{nice}} npx playwright test --grep {{quote(grep)}} {{flags}}
 
 # ─────────────────────────── phone ───────────────────────────
 
-# The phone app needs nsh 0.11.1 on the machine and the a2ui-nsh renderer at the
+# The phone app needs nsh 0.12.0 on the machine and the a2ui-nsh renderer at the
 # commit in src/apps/phone/a2ui-nsh.rev. CI installs nsh, fetches the renderer,
 # and runs phone-lint, phone-check and phone-test on every change to the app; the other
 # recipes are run by whoever changes it. Only phone-safe and phone-on-disk need

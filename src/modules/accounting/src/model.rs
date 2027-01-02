@@ -100,6 +100,9 @@ impl SurrealValue for LedgerKind {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
+    #[serde(skip)]
+    pub(crate) company: String,
+    pub year_end: Option<String>,
     pub id: String,
     /// `YEV-2026-000001`.
     pub number: String,
@@ -124,6 +127,17 @@ pub struct Entry {
     pub debit: Decimal,
     pub credit: Decimal,
     pub created_by: String,
+}
+
+pub(crate) fn counts_in_balance(mark: Option<&str>) -> bool {
+    matches!(mark, None | Some("initial"))
+}
+
+impl Entry {
+    /// Closing and carry entries repeat movements already in the books.
+    pub(crate) fn counts_in_balance(&self) -> bool {
+        counts_in_balance(self.year_end.as_deref())
+    }
 }
 
 /// A line to write: the account by its code, the partner by id.
@@ -175,6 +189,7 @@ pub struct NewAdjustment {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewEntry {
+    pub year_end: Option<String>,
     #[serde(default)]
     pub day: Option<String>,
     pub description: String,
@@ -272,6 +287,7 @@ pub struct SealReport {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SimpleEntry {
+    pub year_end: Option<String>,
     #[serde(default)]
     pub day: Option<String>,
     pub description: String,

@@ -18,8 +18,15 @@ import { atPath, CHECKS, type AppError, type Component } from "./protocol";
 /** A box's default: what it says, or — written as a path, `/_period/from` —
  *  what the screen holds there (spec 038), so a box can start at the period
  *  the screen was read for. */
-export function defaultOf(props: Record<string, unknown>, model?: unknown): unknown {
+export function defaultOf(props: Record<string, unknown>, model?: unknown, draft?: Record<string, unknown>): unknown {
   const given = props.default;
+  if (given && typeof given === "object" && "saved" in given) return atPath(model, String(given.saved));
+  // The day the server used. It chooses the next one too, when it is asked.
+  if (given && typeof given === "object" && "yearStartOf" in given && "path" in given) return atPath(model, String(given.path));
+  if (given && typeof given === "object" && "monthOf" in given) {
+    const day = draft?.[String(given.monthOf)];
+    return typeof day === "string" ? day.slice(0, 7) : undefined;
+  }
   return typeof given === "string" && given.startsWith("/") ? atPath(model, given) ?? undefined : given;
 }
 
@@ -104,6 +111,12 @@ export function figureIn(draft: Record<string, unknown>, key: string, input: Fig
   return typeof figure === "string" ? figure : { code: "field.ambiguous_number", params: figure };
 }
 
+/** Whether the server chooses this start until somebody types one. */
+export function startsItself(field: Component): boolean {
+  const given = field.properties?.default;
+  return !!given && typeof given === "object" && "yearStartOf" in given;
+}
+
 /**
  * The draft as it is sent: what was typed, and for every box the person left
  * alone, the `default` that box is showing.
@@ -129,8 +142,19 @@ export function withDefaults(
   for (const field of fields) {
     const props = field.properties ?? {};
     const name = String(props.field);
-    // The same reading as below, so what passes the checks is what is sent.
-    const value = draft[draftKey(field)] ?? defaultOf(props, model);
+    // Leave an untouched derived month to the server. Typing that same
+    // month explicitly pins it even if the purchase date later changes.
+    const fallback = props.default;
+    if (fallback && typeof fallback === "object" && "saved" in fallback && "company" in fallback) {
+      sent.company = atPath(model, String(fallback.company));
+      const edit = draft[draftKey(field)];
+      if (edit === undefined || edit === defaultOf(props, model)) continue;
+    }
+    if (fallback && typeof fallback === "object" && "monthOf" in fallback && draft[draftKey(field)] === undefined) continue;
+    // A start nobody typed is the server's to choose: the one in the box
+    // belongs to the last day asked before.
+    if (startsItself(field) && blank(draft[draftKey(field)])) continue;
+    const value = draft[draftKey(field)] ?? defaultOf(props, model, draft);
     if (value !== undefined) sent[name] = value;
     const figure = fieldFigure(field, draft);
     if (typeof figure === "string") sent[name] = figure === "" ? null : figure;
@@ -156,7 +180,7 @@ export function refusals(
   for (const field of fields) {
     const props = field.properties ?? {};
     const name = String(props.field);
-    const value = draft[draftKey(field)] ?? defaultOf(props, model);
+    const value = draft[draftKey(field)] ?? defaultOf(props, model, draft);
     const figure = fieldFigure(field, draft);
     if (typeof figure === "object") {
       refused[name] = { ...figure, field: name };

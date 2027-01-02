@@ -289,6 +289,16 @@ impl Mount {
         all
     }
 
+    /// The platform's rules for the records of this set that wait on an
+    /// approval, which each module applies behind its own file.
+    pub fn taken_back_rules(&self) -> Result<String> {
+        let mut all = String::new();
+        for module in self.carried.iter().chain(&self.modules) {
+            all.push_str(&(module.manifest)()?.taken_back_rules());
+        }
+        Ok(all)
+    }
+
     /// Each carried or mounted module's key, build schema version and own
     /// schema file, so boot can leave a newer module's tables alone.
     pub fn module_schemas(&self) -> Result<Vec<(String, u32, &'static str)>> {

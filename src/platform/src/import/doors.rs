@@ -121,8 +121,9 @@ pub fn definitions(given: Build) -> Vec<ActionDef> {
                     // The file of the rows that did not go in, when the job
                     // handed one back (spec 133).
                     if let Some(id) = asking.job.as_deref() {
-                        answer["rejectedFile"] =
-                            serde_json::json!(job(ctx.handle(), id).await?.rejected_file);
+                        let current = job(ctx.handle(), id).await?;
+                        answer["awaitingApproval"] = (current.awaiting_approval > 0).into();
+                        answer["rejectedFile"] = serde_json::json!(current.rejected_file);
                     }
                     Ok(answer)
                 })

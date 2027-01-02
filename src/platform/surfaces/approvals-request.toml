@@ -19,8 +19,57 @@ type = "Detail"
 parent = "root"
 record = "/request"
 rows = [
+  { field = "state", label = "approvals.field.decision", enum_prefix = "approvals.state." },
+  { field = "reason", label = "approvals.field.reason" },
+  { field = "resolved_at", label = "approvals.field.resolved", format = "datetime" },
   { field = "subject", label = "approvals.field.subject", enum_prefix = "approvals.subject." },
   { field = "requested_by", label = "approvals.field.requested_by" },
   { field = "needs_role", label = "approvals.field.needs_role", enum_prefix = "identity.role." },
   { field = "requested_at", label = "approvals.field.requested_at", format = "datetime" },
 ]
+
+[[components]]
+id = "taken_back"
+type = "Detail"
+parent = "root"
+record = "/request"
+when = "/request/takenBackBy"
+rows = [
+  { field = "taken_back_by", label = "approvals.field.taken_back_by" },
+]
+
+[[components]]
+id = "withdraw"
+type = "Form"
+parent = "root"
+when = "/request/canWithdraw"
+submit = "approvals.decide"
+submit_label = "approvals.action.withdraw"
+context = { step = "/request/id", decision = "rejected" }
+after = "screen:approvals.waiting"
+
+[[components]]
+id = "withdraw_reason"
+type = "Field"
+parent = "withdraw"
+field = "reason"
+label = "approvals.field.reason"
+input = "note"
+
+[[components]]
+id = "reject"
+type = "Form"
+parent = "root"
+when = "/request/canReject"
+submit = "approvals.decide"
+submit_label = "approvals.decision.rejected"
+context = { step = "/request/id", decision = "rejected" }
+after = "screen:approvals.waiting"
+
+[[components]]
+id = "reject_reason"
+type = "Field"
+parent = "reject"
+field = "reason"
+label = "approvals.field.reason"
+input = "note"

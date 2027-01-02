@@ -2,6 +2,7 @@
 
 import { describe, expect, test, type App } from "nsh/test";
 import en from "../client/i18n/en.json";
+import { typedStart } from "../../web/src/list-answer";
 import { FakeServer, screen } from "./fake";
 import { place, xl } from "./steps";
 
@@ -226,4 +227,118 @@ describe("a line that is lost", () => {
     expect(asked(app, "partners.archive")).toBe(1);
     expect(server.rows.every((row) => row["archived"] === false)).toBe(true);
   });
+});
+
+test("Show refreshes the fields beside a list and keeps its original company", async () => {
+  const { app, server } = await signedIn(5);
+  const name = "screen:partners.partner";
+  server.screens.set(name, screen(name, [
+    { component: "Card", children: ["filter", "table", "warnings"] },
+    { id: "filter", component: "Form", filters: "table", children: ["month"], submitLabel: "action.show" },
+    { id: "month", component: "Field", input: "choice", field: "firstMonth", options: ["01", "07"],
+      default: { saved: "/sheet/firstMonth", company: "/sheet/company" } },
+    { id: "table", component: "Table", rows: { "@path": "/sheet/rows" }, searchAction: "partners.list",
+      columns: [{ field: "name", label: "partners.field.name" }] },
+    { id: "warnings", component: "Table", rows: { "@path": "/sheet/differences" },
+      columns: [{ field: "name", label: "partners.field.name" }] },
+  ], { sheet: { rows: [], differences: [], company: "south", firstMonth: "07" } }));
+  let sent: unknown;
+  server.page = (input) => {
+    sent = input;
+    return { rows: [server.rows[2]!], differences: [{ name: "Carry differs" }], firstMonth: "07",
+      company: "south", nextCursor: null };
+  };
+  await app.press("label:Customer 1 of one");
+  const show = "id:partners.partner:filter:submit";
+  await app.waitFor(show);
+  await app.press(show);
+  await app.waitFor("text:Customer 3 of one");
+  expect(sent).toEqual({ company: "south" });
+  expect(app.shows("text:Carry differs")).toBe(true);
+});
+
+test("a first day nobody typed is the server's, and a typed one stays", async () => {
+  const { app, server } = await signedIn(5);
+  const name = "screen:partners.partner";
+  const now = "2026-07-01";
+  server.screens.set(name, screen(name, [
+    { component: "Card", children: ["filter", "table"] },
+    { id: "filter", component: "Form", filters: "table", children: ["from", "to"], submitLabel: "action.show" },
+    { id: "from", component: "Field", input: "date", field: "from", default: { yearStartOf: "to", path: "/income/from" } },
+    // A plain box: what is asked here is what goes out, not how the last day is picked.
+    { id: "to", component: "Field", input: "text", field: "to" },
+    { id: "table", component: "Table", rows: { "@path": "/income/rows" }, searchAction: "partners.list",
+      columns: [{ field: "name", label: "partners.field.name" }] },
+  ], { income: { rows: [], from: now } }));
+  let sent: Record<string, unknown> = {};
+  let shows = 0;
+  // A year that begins in July, chosen here as the server chooses it.
+  server.page = (input) => {
+    sent = input;
+    shows += 1;
+    const to = String(input["to"] || "2027-01-02");
+    const year = Number(to.slice(0, 4)) - (to.slice(5, 7) < "07" ? 1 : 0);
+    return { rows: [{ name: `Shown ${shows}` }], from: input["from"] ?? `${year}-07-01`, nextCursor: null };
+  };
+  const first = "id:partners.partner:from";
+  const last = "id:partners.partner:to";
+  const pick = async (day: string): Promise<void> => {
+    await app.press(`${first}:trigger`);
+    await app.waitFor(`label:${day}`);
+    await app.press(`label:${day}`);
+  };
+  const show = async (day: string): Promise<unknown> => {
+    await app.clear(last);
+    if (day !== "") await app.type(last, day);
+    const next = shows + 1;
+    await app.press("id:partners.partner:filter:submit");
+    await app.waitFor(`text:Shown ${next}`);
+    return sent["from"];
+  };
+  await app.press("label:Customer 1 of one");
+  await app.waitFor("id:partners.partner:filter:submit");
+  // Back, forward, back again, and with no last day at all.
+  for (const day of ["2026-03-31", "2026-08-31", "2026-06-30", ""]) expect(await show(day)).toBe(undefined);
+  await pick("2026-07-15");
+  expect(await show("2026-08-31")).toBe("2026-07-15");
+  expect(await show("2027-09-30")).toBe("2026-07-15");
+  // An emptied one is the server's again.
+  expect(typedStart("", "2026-07-15", "2026-07-15")).toBe(undefined);
+  // The screen opened again starts anew.
+  await app.back();
+  await app.waitFor("label:Customer 1 of one");
+  await app.press("label:Customer 1 of one");
+  await app.waitFor("id:partners.partner:filter:submit");
+  expect(await show("2026-03-31")).toBe(undefined);
+});
+
+test("each card sends only its own payment id and answer", async () => {
+  const { app, server } = await signedIn(2);
+  const other = "screen:partners.partner";
+  server.screens.set(other, screen(other, [
+    { component: "Card", children: ["payments"] },
+    { id: "payments", component: "Table", rows: { "@path": "/payments" },
+      columns: [{ field: "order", label: "partners.field.name" }],
+      buttons: [
+        { action: "payment.resolve_advance", label: "Same", field: "reviewId", input: { same: true } },
+        { action: "payment.resolve_advance", label: "Separate", field: "reviewId", input: { same: false } },
+      ] },
+  ], { payments: [{ order: "First" }, { order: "Second", reviewId: "card" }] }));
+  server.writes.set("payment.resolve_advance", () => {
+    server.screens.set(other, screen(other, [
+      { component: "Card", children: ["empty"] },
+      { id: "empty", component: "Text", code: "No more payments" },
+    ], {}));
+    return { said: { code: "Saved separately" } };
+  });
+  await app.press("label:Customer 1 of one");
+  await app.waitFor("text:Second");
+  expect(app.count("label:Same")).toBe(1);
+  expect(app.layout("label:Separate")!.height).toBeGreaterThan(43);
+  await app.press("label:Separate");
+  await app.waitUntil(() => server.did.length > 0);
+  await app.waitFor("text:No more payments");
+  await app.waitFor("text:Saved separately");
+  expect(app.count("label:Separate")).toBe(0);
+  expect(server.did).toEqual([{ name: "payment.resolve_advance", input: { id: "card", same: false } }]);
 });

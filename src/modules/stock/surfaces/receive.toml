@@ -121,3 +121,11 @@ parent = "root"
 field = "reference"
 label = "stock.field.reference"
 input = "text"
+
+[[components]]
+id = "root_day"
+type = "Field"
+parent = "root"
+field = "movedOn"
+label = "stock.field.moved_on"
+input = "date"

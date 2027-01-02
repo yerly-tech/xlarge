@@ -24,6 +24,7 @@ parent = "root"
 record = "/entry"
 rows = [
   { field = "day", label = "accounting.field.day", format = "date" },
+  { field = "year_end", label = "accounting.field.year_end", enum_prefix = "accounting.year_end." },
   { field = "journal", label = "accounting.field.journal", enum_prefix = "accounting.journal." },
   { field = "source", label = "accounting.field.source", enum_prefix = "accounting.source." },
   { field = "reverses", label = "accounting.field.reverses" },

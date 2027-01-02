@@ -1,0 +1,1 @@
+- The phone shows times in the workspace's time zone, from the first page. If I save a visit for 14:30 in Istanbul, I see 14:30 when I open it again.

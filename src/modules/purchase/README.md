@@ -72,7 +72,9 @@ What the laboratory buys, and what people ask for (spec 019).
   nought, a manager. An approved order whose price, quantity, currency or
   supplier changes waits again at the tier of its new net; one whose note
   changes does not. A waiting order can be taken back to draft; an order is
-  cancelled before anything arrives for it.
+  cancelled before anything arrives for it. Whoever may change the order does
+  both, also for an order a colleague sent, and the approval request ends with
+  it: it says what became of the order and who did it.
 - **Receipts** (`purchase_receipt`): goods arriving for one line of an
   approved order, onto a shelf, into the supplier's batch with its last day,
   through stock's own door — one move out of the supplier's place, in the
@@ -303,7 +305,9 @@ the store's next step, and the order written from it).
 - **Returns** (`purchase_return`), TIA-2026-0001, on `purchase.returns`: some
   or all of one receipt sent back, never more than that receipt still has,
   with a reason and the supplier's own invoice number and day. Stock leaves
-  that receipt's batch at the cost it came in at, prorated. The return writes
+  that receipt's batch at what the return invoice takes off 153: its net in
+  the workspace's own currency, and in another the cost the goods came in at,
+  prorated. The return writes
   an IADE invoice to the supplier, to be issued from the invoice's own screen,
   at the prices and VAT of the supplier's invoice it names when that is entered
   here, and at the order's otherwise.

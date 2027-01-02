@@ -74,11 +74,10 @@ const WRITE_REQUESTS: &str = "
             company = type::record('company', $ask.company),
             action = $ask.action, input = $ask.input,
             reviewed = $ask.reviewed ?? NONE,
-            on_delivery = $ask.on_delivery ?? NONE,
-            -- Who asked for the write this request came out of. NONE for a
-            -- request nobody else had a hand in.
-            asked_before = IF array::len($ask.asked_before) = 0 THEN NONE
-                           ELSE $ask.asked_before.map(|$one| type::record('app_user', $one)) END;
+            approval_chain = $ask.approval_chain, triggered_by = $ask.trigger ?? NONE, automated = $ask.automated ?? NONE,
+            on_delivery = $ask.on_delivery ?? NONE, unknown_origin = $ask.unknown_origin ?? NONE,
+            -- An explicit empty list needs no legacy link recovery.
+            asked_before = $ask.asked_before.map(|$one| type::record('app_user', $one));
         FOR $at IN $ask.steps {
             -- The id is the server's, and sortable (ADR 0007): lexicographic
             -- order is creation order. The inbox pages by it, so what has
@@ -199,6 +198,18 @@ pub struct EffectDef {
     pub summary: &'static str,
     /// The work itself.
     pub body: &'static str,
+    /// What the module lets go of when its request ends without a yes: refused
+    /// by somebody who could decide it, or withdrawn by whoever asked. It runs
+    /// in the transaction that ends the request, so a document never waits on
+    /// a request that is gone. Empty when nothing of the module's waits.
+    ///
+    /// Inside it `$input`, `$about`, `$asker`, `$request_id`, `$decider` (who
+    /// ended it) and `$today` are what they are in `body`; there is no
+    /// `$asked_by`. It names the request in its own `WHERE`, because the
+    /// document may have moved on and be waiting on a newer one. It does not run
+    /// when the document itself is taken back: that write moves the document and
+    /// ends the request with it ([`note_taken_back`]).
+    pub stopped: &'static str,
 }
 
 /// What a decision did.
@@ -212,6 +223,20 @@ pub enum Outcome {
     Rejected,
 }
 
+/// Anyone who can open the card can stop their own request, so a yes asks for
+/// its permission apart. The door's check alone: what the step itself needs is
+/// the database's to refuse, with the reason.
+pub(crate) fn may_say(ctx: &Ctx, decision: &str) -> Result<()> {
+    if decision == "approved"
+        && !crate::permission::allows_for(ctx.principal(), "approvals.approve")
+    {
+        return Err(AppError::forbidden("action.not_allowed")
+            .with("action", "approvals.decide")
+            .with("permission", "approvals.approve"));
+    }
+    Ok(())
+}
+
 /// Attach the request only to the write that performs its effect. A
 /// registry-gated action has a separate call, with its own guards and entry.
 pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> Result<Ctx> {
@@ -221,7 +246,8 @@ pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> R
     }
     let mut prepared =
         if decision == "approved" && gated_write(&asked.subject) != Some(&asked.action) {
-            ctx.also_asked_by(asked.askers.iter().cloned())
+            ctx.continuing(asked.askers.clone(), asked.approval_chain.clone())
+                .with_missing_history(asked.unknown_origin)
         } else {
             ctx.clone()
         };
@@ -254,9 +280,9 @@ pub async fn decide(
     step: &str,
     decision: &str,
 ) -> Result<Outcome> {
-    decide_with_lender(ctx, effects, step, decision)
+    decide_with_lender(ctx, effects, step, decision, None)
         .await
-        .map(|(outcome, _)| outcome)
+        .map(|(outcome, ..)| outcome)
 }
 
 // Return the lender selected for this transaction with its answer. No
@@ -266,7 +292,8 @@ async fn decide_with_lender(
     effects: &[EffectDef],
     step: &str,
     decision: &str,
-) -> Result<(Outcome, Option<String>)> {
+    reason: Option<&str>,
+) -> Result<(Outcome, Option<String>, bool)> {
     // The decider is the session, never something the caller sent. An approval
     // whose approver could be named in the request body is not an approval.
     // A person decides, and the machine is not one.
@@ -345,10 +372,10 @@ async fn decide_with_lender(
     // `stock.moves` then refuses to show it, which is ADR 0011's "no row means
     // denied" broken in the one direction nobody looks.
     //
-    // Only approving. A rejection runs nothing of the module's: it marks the
-    // step and resolves the request, both of them the platform's own rows, so a
-    // manager can still clear work that a lapsed module left waiting. That is
-    // also why the inbox goes on showing it.
+    // Only approving. A rejection does none of the module's work: it marks the
+    // step, resolves the request and lets go of what waited on it
+    // (`EffectDef::stopped`), so a manager can still clear work that a lapsed
+    // module left waiting. That is also why the inbox goes on showing it.
     if decision == "approved"
         && let Some(def) = effect
         && !ctx.may_use(def.action)
@@ -365,7 +392,7 @@ async fn decide_with_lender(
 
     // The work is held to the read-only modules as the action it names is. The
     // refusal leaves the step and the request as they were, so the same yes is
-    // given again once the module is open. A no writes nothing of a module's.
+    // given again once the module is open. A no only lets go of what waited.
     let working = if decision == "approved" {
         ctx.for_approved_work(&asked.action)?
     } else {
@@ -411,10 +438,17 @@ async fn decide_with_lender(
         LET $current = (SELECT VALUE id FROM approval_step
                         WHERE request = $request AND decision = NONE
                         ORDER BY position ASC LIMIT 1)[0];
-        IF $current != $step {{
+        LET $actor = type::record('app_user', $decider_id);
+        -- A withdrawal is for the whole request. Never move a yes or
+        -- a refusal by a decider to a different step.
+        IF $current != $step AND !($decision = 'rejected' AND $s.decision = 'approved'
+            AND $actor IN fn::behind($request)) {{
             THROW '{{\"code\":\"approvals.not_the_current_step\",\"field\":\"step\"}}'
         }};
-        UPDATE type::record('approval_step', $step_id) SET
+        LET $only = $decision = 'approved' AND $actor IN fn::behind($request) AND $actor IN fn::step_choices($request, $step, false, fn::approval_roster()).choices.person;
+        UPDATE type::record('approval_step', record::id($current)) SET
+            reason = $reason ?? NONE,
+            only_decider = $only,
             decided_by = type::record('app_user', $decider_id),
             on_behalf_of = IF ($on_behalf ?? NONE) = NONE THEN NONE
                            ELSE type::record('app_user', $on_behalf) END,
@@ -422,13 +456,24 @@ async fn decide_with_lender(
             decided_at = time::now();
         LET $left = array::len((SELECT VALUE id FROM approval_step
                                 WHERE request = $request AND decision = NONE));
+        -- What a module's own statements are handed, whichever way this ends.
+        LET $about = $r.about;
+        LET $asker = $r.requested_by;
+        LET $request_id = record::id($request);
+        -- A record, like $asker: an effect that writes it into a
+        -- `record<app_user>` field would fail inside the approving
+        -- transaction if it were handed the bare id.
+        LET $decider = type::record('app_user', $decider_id);
         IF $decision = 'rejected' {{
             UPDATE type::record('approval_request', record::id($request)) SET
                 state = 'rejected', resolved_at = time::now();
-            RETURN {{ outcome: 'rejected', left: $left }};
+            -- The module hears of it here, in this transaction, whether the
+            -- request was refused or withdrawn.
+            {stopped}
+            RETURN {{ only: $only, outcome: 'rejected', left: $left }};
         }};
         IF $left > 0 {{
-            RETURN {{ outcome: 'waiting', left: $left }};
+            RETURN {{ only: $only, outcome: 'waiting', left: $left }};
         }};
         UPDATE type::record('approval_request', record::id($request)) SET
             state = 'approved', resolved_at = time::now();
@@ -449,13 +494,6 @@ async fn decide_with_lender(
         -- The names above this line are this function's working, and an effect
         -- that reached for them would break the day they were renamed — with a
         -- 500 inside the approving transaction and no check to say why.
-        LET $about = $r.about;
-        LET $asker = $r.requested_by;
-        LET $request_id = record::id($request);
-        -- A record, like $asker: an effect that writes it into a
-        -- `record<app_user>` field would fail inside the approving
-        -- transaction if it were handed the bare id.
-        LET $decider = type::record('app_user', $decider_id);
         -- Everybody who had a hand in asking, records too, the first to ask
         -- first and without the decider: `Ctx::asked_by` for an effect.
         LET $asked_by = $effect_askers.map(|$one| type::record('app_user', $one));
@@ -474,10 +512,11 @@ async fn decide_with_lender(
         IF $books_kind != NONE AND $books_amount > 0dec {{
             {books};
         }};
-        RETURN {{ outcome: 'approved', left: 0 }};
+        RETURN {{ only: $only, outcome: 'approved', left: 0 }};
         }};
         ",
         effect = effect.map(|def| def.body).unwrap_or(""),
+        stopped = effect.map(|def| def.stopped).unwrap_or(""),
         books = crate::books::statement()
     );
 
@@ -493,7 +532,8 @@ async fn decide_with_lender(
     } else {
         Vec::new()
     };
-    let on_behalf = crate::delegation::lender_for(handle, decider, step).await?;
+    let on_behalf =
+        crate::delegation::lender_for(handle, decider, step, decision == "rejected").await?;
     let lender = match &on_behalf {
         Some(id) => Some(crate::identity::get_by_id(handle, id).await?.email),
         None => None,
@@ -513,6 +553,7 @@ async fn decide_with_lender(
         .bind("mails", crate::mail::configured())
         .bind("today", ctx.today().to_string())
         .bind("decision", decision)
+        .bind("reason", reason.map(str::trim).filter(|s| !s.is_empty()))
         .bind(
             "effect_subject",
             if as_itself {
@@ -525,6 +566,7 @@ async fn decide_with_lender(
         .await?;
     let answer: Option<serde_json::Value> = committed.answer()?;
     let answer = answer.ok_or_else(|| AppError::internal("approvals.not_decided"))?;
+    let only = answer["only"] == true;
     let left = answer["left"].as_u64().unwrap_or(0) as usize;
     match answer["outcome"].as_str() {
         Some("approved") => {
@@ -547,10 +589,10 @@ async fn decide_with_lender(
             {
                 crate::person_account::revoke(handle, about).await?;
             }
-            Ok((Outcome::Approved, lender))
+            Ok((Outcome::Approved, lender, only))
         }
-        Some("rejected") => Ok((Outcome::Rejected, lender)),
-        Some("waiting") => Ok((Outcome::StillWaiting { steps_left: left }, lender)),
+        Some("rejected") => Ok((Outcome::Rejected, lender, only)),
+        Some("waiting") => Ok((Outcome::StillWaiting { steps_left: left }, lender, only)),
         _ => Err(AppError::internal("approvals.not_decided")),
     }
 }
@@ -597,4 +639,103 @@ async fn delegations_cleared_by(
         dropped.extend(crate::identity::delegations_held_for(handle, &about).await?);
     }
     Ok(dropped)
+}
+
+/// The rule behind a module's `[[taken_back]]`
+/// (`manifest::ModuleManifest::schema`): the field the record's own write sets, and
+/// the event that ends the request in that very write.
+///
+/// A change to this text raises the `schema_version` of every module that
+/// declares one, as a change to its own file does.
+pub(crate) fn taken_back_rule(record: &crate::manifest::TakenBackDecl) -> String {
+    let crate::manifest::TakenBackDecl {
+        table,
+        waiting,
+        to,
+        action,
+        permission,
+    } = record;
+    let to = to.join("', '");
+    format!(
+        "
+DEFINE FIELD OVERWRITE taken_back ON {table} TYPE option<object>;
+DEFINE FIELD OVERWRITE taken_back.request ON {table} TYPE option<string>;
+DEFINE FIELD OVERWRITE taken_back.by ON {table} TYPE option<record<app_user>>;
+DEFINE FIELD OVERWRITE taken_back.how ON {table} TYPE option<string>;
+DEFINE EVENT OVERWRITE {table}_ends_its_request ON TABLE {table}
+    WHEN $event != 'DELETE' AND $after.taken_back != NONE
+        AND $after.taken_back != $before.taken_back
+    THEN {{
+        LET $step = fn::record_taken_back($before, $after,
+            $before.state = '{waiting}' AND $after.state IN ['{to}'],
+            '{action}', '{permission}');
+        IF $step != NONE {{
+            UPDATE type::record('approval_step', record::id($step)) SET
+                decision = 'rejected', decided_by = $after.taken_back.by,
+                decided_at = time::now(), taken_back = $after.id,
+                taken_back_as = $after.taken_back.how;
+            UPDATE type::record('approval_request', $after.taken_back.request) SET
+                state = 'rejected', resolved_at = time::now();
+        }};
+    }};
+"
+    )
+}
+
+/// Write the chain's own entry of a request that ended because its record was
+/// taken back or cancelled: which of the two, which record, and by whom. Call it
+/// after the write that moved the record, with the request the record waited on.
+///
+/// The end itself is the database's, in the record's own write (`[[taken_back]]`
+/// in `module.toml`). A request that had already ended gets no second entry, and an entry that
+/// cannot be written does not fail a change already made.
+pub async fn note_taken_back(ctx: &Ctx, request: &str) {
+    if let Err(err) = write_taken_back(ctx, request).await {
+        tracing::error!(request, code = %err.code, "a request taken back has no entry of its own");
+    }
+}
+
+async fn write_taken_back(ctx: &Ctx, request: &str) -> Result<()> {
+    let ended: Vec<serde_json::Value> = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT taken_back_as AS how, request.about AS about, request.subject AS subject
+             FROM approval_step
+             WHERE request = type::record('approval_request', $request)
+                   AND taken_back_as != NONE AND decided_by = type::record('app_user', $by)",
+        )
+        .bind(("request", request.to_owned()))
+        .bind(("by", ctx.actor().to_owned()))
+        .await?
+        .take(0)?;
+    let Some(ended) = ended.into_iter().next() else {
+        return Ok(());
+    };
+    let action = match ended["how"].as_str() {
+        Some("cancelled") => "approvals.cancelled",
+        _ => "approvals.taken_back",
+    };
+    crate::audit::write_asked(
+        ctx.handle(),
+        crate::audit::Record {
+            tenant: ctx.tenant().as_str(),
+            action,
+            principal: ctx.principal(),
+            input: None,
+            before: Some(serde_json::json!({ "state": "pending" })),
+            after: Some(serde_json::json!({
+                "state": ended["how"],
+                "about": ended["about"],
+                "subject": ended["subject"],
+            })),
+            subject: Some(crate::audit::Subject {
+                kind: "approval_request".into(),
+                id: request.to_owned(),
+            }),
+        },
+        &ctx.asked_by(),
+    )
+    .await?;
+    Ok(())
 }

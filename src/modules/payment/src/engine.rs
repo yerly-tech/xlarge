@@ -8,10 +8,14 @@
 //! from it.
 
 mod checkout;
+mod late;
 mod links;
+pub use late::apply_late;
 mod money;
 mod notice;
 mod orders;
+mod review;
+pub use review::resolve_advance;
 mod pages;
 mod paytr;
 mod provider;
@@ -508,6 +512,14 @@ async fn begin_with_key(
     {
         return load(ctx.handle(), &existing).await;
     }
+    if let Some(key) = key
+        && document_kind == "order"
+        && let Ok(previous) = settled(ctx.handle(), key).await
+        && previous.document_kind == "order"
+        && previous.document_id == document_id
+    {
+        return load(ctx.handle(), key).await;
+    }
     let kind = kind_of(provider)?;
     let currency = currency.trim().to_ascii_uppercase();
     ProviderCheck::default()
@@ -864,7 +876,15 @@ async fn refund_with(
                 .await?,
         ),
         ("order" | "quote", Some(payment)) if !payment.is_empty() => {
-            Some(xlarge_module_invoice::published::invoice_of_payment(ctx.handle(), payment).await?)
+            let invoice =
+                xlarge_module_invoice::published::invoice_of_payment(ctx.handle(), payment).await?;
+            if row.document_kind == "order"
+                && invoice.paid > rust_decimal::Decimal::ZERO
+                && !xlarge_module_invoice::published::payment_is_live(ctx.handle(), payment).await?
+            {
+                return Err(AppError::new("payment.refund_replacement").on_field("id"));
+            }
+            Some(invoice)
         }
         _ => None,
     };
@@ -1019,7 +1039,7 @@ async fn write_the_refund(
              state = IF (refunded_kurus + $given) = amount_kurus
                  THEN 'refunded' ELSE 'partly_refunded' END,
              unrecorded = IF dealt_at = NONE THEN $unrecorded ?? NONE ELSE unrecorded END,
-             advance_due = NONE,
+             advance_due = IF advance_due=false THEN false ELSE NONE END,
              refunded_kurus = refunded_kurus + $given,
              version = version + 1
          WHERE version = $version {READ_AND}
@@ -1105,6 +1125,12 @@ async fn finish(ctx: &Ctx, id: &str) -> Result<Attempt> {
 
 async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
     let row = settled(ctx.handle(), id).await?;
+    if matches!(mode, Finish::Delivery)
+        && row.document_kind == "order"
+        && row.invoice_payment.is_some()
+    {
+        orders::reconsider(ctx, &row.document_id).await?;
+    }
     // Money PayTR gave back waits for a person: nothing is made of it here.
     if !row.can_finish {
         return load(ctx.handle(), id).await;
@@ -1171,6 +1197,15 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
             .bind("id", row.id.clone())
             .run()
             .await?;
+    }
+    // The receipt is committed. Recovery retries the order independently
+    // so a failed refresh never invites the payer to pay again.
+    if row.document_kind == "invoice"
+        && !recovering
+        && (paid_already || marked)
+        && let Err(err) = orders::refresh_invoice(ctx, &row.document_id).await
+    {
+        tracing::warn!(payment=%row.id,code=%err.code,"advance refresh deferred");
     }
     if row.document_kind == "credit" {
         match xlarge_module_partners::published::payment::settle_purchase_checked(
@@ -1272,22 +1307,89 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
             err
         }
     })?;
-    xlarge_module_sales::published::settle_prepayment_checked(ctx, &row.document_id, |write| {
-        // For a new advance only the receipt clears the refusal.
-        // A concurrent refund or manual decision writes this same row.
-        write
-            .and(format!(
-                "LET $recorded = (UPDATE type::record('payment_transaction', $prepayment)
+    // Numbering writes the order. Reprice after it, then fence that exact
+    // version in the confirmation write.
+    let order =
+        xlarge_module_sales::published::order_prepay(ctx.handle(), &row.document_id).await?;
+    if order.state == "draft" && order.currency == row.currency {
+        confirm_advance(ctx, &order, &row.id, false).await?;
+    }
+    Ok(invoice)
+}
+
+/// A booked payment can complete an edited draft without a second delivery.
+async fn confirm_advance(
+    ctx: &Ctx,
+    order: &xlarge_module_sales::published::OrderPrepay,
+    current: &str,
+    seller_confirmed: bool,
+) -> Result<()> {
+    use orders::{BALANCE, KEPT, LINKED, PARTS, UNWRITTEN};
+    use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
+    let asked = order.advance_minor.unwrap_or(0);
+    if asked > 0 {
+        let balance = orders::receipts(ctx, order, current).await?;
+        if !orders::covered(asked, balance.total)
+            || ((balance.waiting() || balance.uncertain > 0) && !seller_confirmed)
+        {
+            return Ok(());
+        }
+    }
+    let confirmed =
+        xlarge_module_sales::published::settle_priced_prepayment(ctx, &order.id,order.version, |write| {
+            // Lock the contributing payments and bills against concurrent
+            // refunds and voids, and recompute inside the order write.
+            let write=write.and(format!(
+                "LET $parts = (UPDATE payment_transaction SET version+=1 WHERE {KEPT} {READ_AND}
+                 AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)
+                 RETURN {PARTS});
+                 LET $linked = (SELECT VALUE invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
+                 LET $advance_bills = ({ADVANCE_BILLS});
+                 {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE}"
+            ));
+            xlarge_module_invoice::published::guard_advance_collections(write)
+                .and(format!(
+                    "IF $asked > 0 {{
+                    IF $total <= 0 OR $total < $asked - 1 OR (($uncertain > 0 OR true IN $parts.waiting) AND !$seller_confirmed) {{
+                        THROW '{{\"code\":\"payment.stale\"}}'
+                    }}
+                 }};
+                 UPDATE payment_transaction SET state='failed', version+=1,
+                    document_id=IF document_kind='order' THEN string::concat('closed:',document_id,':',record::id(id)) ELSE document_id END
+                 WHERE state='pending' AND (company ?? company:the)=type::record('company',$advance_company)
+                   AND ((document_kind='order' AND document_id=$advance_id)
+                     OR (document_kind='quote' AND document_id=$advance_quote)) {READ_AND};
+                 IF $prepayment != '' {{
+                 LET $recorded = (UPDATE type::record('payment_transaction', $prepayment)
                  SET unrecorded = IF advance_due = true THEN unrecorded ELSE NONE END,
                      version += 1 WHERE {CAN_FINISH} RETURN VALUE id);
              IF array::len($recorded) = 0 {{
                  THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}'
-             }}"
-            ))
-            .bind("prepayment", &row.id)
-    })
-    .await?;
-    Ok(invoice)
+             }} }}",
+                ))
+                .bind("seller_confirmed",seller_confirmed)
+                .bind("advance_id", &order.id)
+                .bind("advance_currency", &order.currency)
+                .bind("advance_company", &order.company)
+                .bind("advance_quote", order.quote.as_deref().unwrap_or_default())
+                .bind("factor",10i64.saturating_pow(order.places))
+                .bind("asked", asked)
+                .bind("prepayment", current)
+        })
+        .await;
+    if let Err(ref err) = confirmed
+        && !xlarge_module_sales::published::prepayments_received(
+            ctx.handle(),
+            vec![order.id.clone()],
+        )
+        .await?
+        .is_empty()
+    {
+        tracing::debug!(reason=%err.code,"another delivery confirmed the order");
+    } else {
+        confirmed?;
+    }
+    Ok(())
 }
 
 /// What a write answers when another delivery already named this row's
@@ -1312,27 +1414,28 @@ async fn invoice_payment_for(
     } else {
         "card"
     };
-    xlarge_module_invoice::published::payment_unwritten(
-        ctx,
-        xlarge_module_invoice::published::NewPayment {
-            id: invoice.id,
-            paid_on: row
-                .done_on
-                .clone()
-                .filter(|day| !day.is_empty())
-                .unwrap_or_else(|| ctx.today().to_string()),
-            amount,
-            method: method.to_string(),
-            // A test's money is none, and the invoice's own screen says so
-            // where the payment is listed.
-            reference: Some(if row.test == Some(true) {
-                format!("TEST {}", row.id)
-            } else {
-                row.id.clone()
-            }),
-        },
-    )
-    .await
+    let input = xlarge_module_invoice::published::NewPayment {
+        id: invoice.id,
+        paid_on: row
+            .done_on
+            .clone()
+            .filter(|day| !day.is_empty())
+            .unwrap_or_else(|| ctx.today().to_string()),
+        amount,
+        method: method.to_string(),
+        // A test's money is none, and the invoice's own screen says so
+        // where the payment is listed.
+        reference: Some(if row.test == Some(true) {
+            format!("TEST {}", row.id)
+        } else {
+            row.id.clone()
+        }),
+    };
+    if row.document_kind == "order" && row.advance_due == Some(false) {
+        xlarge_module_invoice::published::reviewed_advance(ctx, input, &row.id).await
+    } else {
+        xlarge_module_invoice::published::payment_unwritten(ctx, input).await
+    }
 }
 
 /// Record what the customer paid and name it on the row, in one transaction,
@@ -1469,14 +1572,21 @@ pub(crate) async fn existing_document(
     id: &str,
 ) -> Result<Option<String>> {
     let (open, companies) = bound(handle);
+    let waiting = kind == "order"
+        && !xlarge_module_sales::published::prepayments_due(handle, vec![id.to_owned()])
+            .await?
+            .is_empty();
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM payment_transaction
              WHERE document_kind = $kind AND document_id = $id AND ($kind != 'invoice' OR state='pending')
-               AND ($kind != 'course' OR taken_back != true) {READ_AND} ORDER BY id LIMIT 1"
+               AND ($kind != 'course' OR taken_back != true)
+               AND (!$waiting OR state = 'pending' OR advance_due = true)
+               {READ_AND} ORDER BY id LIMIT 1"
         ))
+        .bind(("waiting", waiting))
         .bind(("kind", kind.to_string()))
         .bind(("id", id.to_string()))
         .bind(("xl_open", open))

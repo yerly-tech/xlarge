@@ -162,6 +162,7 @@ pub async fn ask_after(
     // Reissue references from verified records only. Never replay old inputs,
     // display values, provider state or an answer from a more permissive level.
     let mut blocked = None;
+    let mut unnamed: Vec<Unnamed> = Vec::new();
     for step in &before.completed {
         let decision = match step.outcome.as_str() {
             "approval_waiting" => {
@@ -196,12 +197,17 @@ pub async fn ask_after(
             None => {
                 let answer = serde_json::json!({"id":step.record});
                 let reference = references.keep(def.name, &answer);
-                // The name is the person's, for the next card. It was not
-                // kept with the conversation, so it is read again as them.
-                if let Some(id) = &step.record
-                    && let Some(name) = card::name_of(registry, ctx, id, Some(def.name)).await
-                {
-                    references.learn(id, &name);
+                // Its name was not kept with the conversation. To read it again
+                // is to ask every table whose record this is, once a step, and
+                // the last step's turn shows none of them: a card asks for the
+                // names on it (`card::prepare`), and `name_mentioned` for the
+                // rest.
+                if let Some(id) = &step.record {
+                    unnamed.push(Unnamed {
+                        reference: reference.clone(),
+                        id: id.clone(),
+                        from: def.name,
+                    });
                 }
                 told(registry, def, Level::Blind, &answer, &reference)
             }
@@ -311,6 +317,9 @@ pub async fn ask_after(
             run.history(words);
         }
         if reply.calls.is_empty() {
+            if let Some(words) = &reply.words {
+                name_mentioned(registry, ctx, &mut references, &mut unnamed, words).await;
+            }
             return Ok(Answered {
                 words: reply.words,
                 steps,
@@ -363,6 +372,11 @@ pub async fn ask_after(
                     apply_load(registry, &agent, set, &mut loaded, &run, &call);
                 (Some(step), told, refresh)
             } else {
+                // A form opened with a record of an earlier step says its name.
+                if call.tool == open::NAME {
+                    let input = call.input.to_string();
+                    name_mentioned(registry, ctx, &mut references, &mut unnamed, &input).await;
+                }
                 let (step, told) = one_tool(
                     registry,
                     ctx,
@@ -465,6 +479,41 @@ pub async fn ask_after(
         sent_record,
         labels: Some(references.labels()),
     })
+}
+
+/// A record of an earlier step, which this turn has read no name of.
+struct Unnamed {
+    reference: String,
+    id: String,
+    from: &'static str,
+}
+
+/// Read, as this person, the names of the earlier steps' records that `text`
+/// refers to: what the model says about one, or a form it opens with one, is
+/// drawn by name.
+async fn name_mentioned(
+    registry: &Registry,
+    person: &Ctx,
+    references: &mut References,
+    unnamed: &mut Vec<Unnamed>,
+    text: &str,
+) {
+    // `@a.1` does not stand in `@a.12`.
+    let mentioned = |record: &Unnamed| {
+        text.match_indices(&record.reference).any(|(at, found)| {
+            !text[at + found.len()..].starts_with(|next: char| next.is_ascii_digit())
+        })
+    };
+    let (asked, rest) = std::mem::take(unnamed).into_iter().partition(mentioned);
+    *unnamed = rest;
+    let asked: Vec<Unnamed> = asked;
+    for record in asked {
+        if references.named(&record.id).is_none()
+            && let Some(name) = card::name_of(registry, person, &record.id, Some(record.from)).await
+        {
+            references.learn(&record.id, &name);
+        }
+    }
 }
 
 fn waiting(step: &Step) -> bool {

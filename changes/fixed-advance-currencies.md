@@ -1,0 +1,1 @@
+- Orders and payment review keep receipts visible in their original currencies. Only matching receipts count toward the advance and only matching advance invoices reduce the final bill.

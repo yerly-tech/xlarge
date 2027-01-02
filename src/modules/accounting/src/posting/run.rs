@@ -203,6 +203,7 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         )
         .await?;
         let draft = Draft {
+            year_end: None,
             day,
             // The document's own reference. The profile id (`sale.home`) is
             // a code the profile screen names; writing the code here put
@@ -359,7 +360,14 @@ impl Drafter {
                         account: account.id.clone(),
                         partner: (line.partner
                             || line.account == OWN_ACCOUNT && document.settlement_fx)
-                            .then(|| document.partner.clone()),
+                            .then(|| document.partner.clone())
+                            // Freight has no supplier field. Keep the payable
+                            // without constructing a partner from an empty id.
+                            .filter(|id| {
+                                !id.is_empty()
+                                    || document.profile
+                                        != xlarge_platform::books::kind::RECEIPT_STOCK
+                            }),
                         debit: if on_debit { amount } else { Decimal::ZERO },
                         credit: if on_debit { Decimal::ZERO } else { amount },
                         note: None,

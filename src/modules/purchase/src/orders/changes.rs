@@ -5,7 +5,7 @@ use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
-use xlarge_platform::{ids, series};
+use xlarge_platform::{approval, ids, series};
 
 use super::{
     SERIES, approve_again, ask_for_approval, base_of, currency_named, get, money, places_of,
@@ -197,15 +197,15 @@ pub(crate) async fn prepare_order<'a>(
 /// line's VAT rate is a placeholder of nought (`KDV0A`): the supplier's
 /// invoice carries the VAT. The fee typed in is kept. A blanket or a
 /// supplier price does not replace it. The order is `company`'s. Answers its id.
-pub(crate) async fn raise_service(
-    ctx: &Ctx,
+pub async fn prepare_service<'a>(
+    ctx: &'a Ctx,
     partner: &str,
     sku: &str,
     qty: Decimal,
     unit_price: Decimal,
     origin: &str,
     company: &str,
-) -> Result<String> {
+) -> Result<(String, xlarge_platform::db::Guarded<'a>)> {
     if qty <= Decimal::ZERO {
         return Err(AppError::new("purchase.quantity_must_be_positive").on_field("qty"));
     }
@@ -226,7 +226,8 @@ pub(crate) async fn raise_service(
     let price = money(unit_price, places);
     let unit = xlarge_module_products::published::unit_code(handle, &product.id).await?;
     let vat = vat_named(handle, "KDV0A").await?;
-    let id = write_order(
+    let id = ids::new_id();
+    let order = prepare_order(
         ctx,
         OrderDraft {
             partner: &partner,
@@ -237,41 +238,26 @@ pub(crate) async fn raise_service(
             origin: Some(origin.to_string()),
             company: Some(company),
         },
+        &id,
     )
     .await?;
-    let line = ids::new_id();
-    let written = handle
-        .guarded(
-            "CREATE type::record('purchase_order_line', $id) SET
-                 purchase_order = type::record('purchase_order', $order), position = 1,
+    let write = order
+        .and(
+            "CREATE purchase_order_line SET
+                 purchase_order = type::record('purchase_order', $id), position = 1,
                  product = type::record('product', $product), description = $description,
                  qty = type::decimal($qty), unit = $unit ?? NONE,
                  unit_price = type::decimal($unit_price), discount = 0dec,
                  vat_code = $vat_code, vat_rate = type::decimal($vat_rate);",
         )
-        .bind("id", line)
-        .bind("order", id.clone())
         .bind("product", product.id)
         .bind("description", format!("{} {}", product.sku, product.name))
         .bind("qty", qty.to_string())
         .bind("unit", unit)
         .bind("unit_price", price.to_string())
         .bind("vat_code", vat.code)
-        .bind("vat_rate", vat.rate.to_string())
-        .run()
-        .await;
-    if let Err(err) = written {
-        let _ = cancel(
-            ctx,
-            At {
-                id: id.clone(),
-                version: 1,
-            },
-        )
-        .await;
-        return Err(err);
-    }
-    Ok(id)
+        .bind("vat_rate", vat.rate.to_string());
+    Ok((id, write))
 }
 
 /// Change an order's supplier, currency or note: on a draft, or on an approved
@@ -374,12 +360,13 @@ pub async fn submit(ctx: &Ctx, at: At) -> Result<Order> {
     get(ctx.handle(), &order.row.id).await
 }
 
-/// Take a waiting order back to draft, to correct it after a no.
+/// Take a waiting order back to draft. Whoever may change the order may, and
+/// the request it waited on ends with it.
 pub async fn withdraw(ctx: &Ctx, at: At) -> Result<Order> {
     set_state(ctx, at, "draft").await
 }
 
-/// Cancel an order before anything arrived for it.
+/// Cancel an order before anything arrived for it, and the request it waited on.
 pub async fn cancel(ctx: &Ctx, at: At) -> Result<Order> {
     set_state(ctx, at, "cancelled").await
 }
@@ -389,15 +376,24 @@ async fn set_state(ctx: &Ctx, at: At, state: &str) -> Result<Order> {
     let found = row(handle, &at.id).await?;
     stale(&found, at.version)?;
     let (open, companies) = company::bound(handle);
+    // The mark comes first: an assignment reads the ones before it.
     handle
         .guarded(format!(
             "{RELEASE_ORDER}
-             UPDATE type::record('purchase_order', $id) SET state = $state,
+             LET $changed = (UPDATE type::record('purchase_order', $id) SET
+                 taken_back = IF state = 'waiting' AND request != NONE THEN {{
+                     request: request, by: type::record('app_user', $by),
+                     how: IF $state = 'cancelled' THEN 'cancelled' ELSE 'taken_back' END
+                 }} ELSE taken_back END,
+                 state = $state,
                  cancelled_on = IF $state = 'cancelled' THEN $today ELSE cancelled_on END,
                  request = IF $state = 'draft' THEN NONE ELSE request END,
                  version = version + 1
-             WHERE {READ_IN};"
+             WHERE version = $version AND {READ_IN} RETURN VALUE id);
+             IF array::len($changed) = 0 {{ THROW '{{\"code\":\"purchase.stale\",\"field\":\"version\"}}' }};"
         ))
+        .bind("by", ctx.actor())
+        .bind("version", at.version)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("id", found.id.clone())
@@ -405,5 +401,12 @@ async fn set_state(ctx: &Ctx, at: At, state: &str) -> Result<Order> {
         .bind("today", ctx.today().to_string())
         .run()
         .await?;
+    if let Some(request) = found
+        .request
+        .as_deref()
+        .filter(|_| found.state == "waiting")
+    {
+        approval::note_taken_back(ctx, request).await;
+    }
     get(handle, &found.id).await
 }

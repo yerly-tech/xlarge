@@ -174,7 +174,7 @@ async fn run_actions(
         match action.kind.as_str() {
             "write" => waits |= write_field(registry, ctx, author, rule, id, action).await?,
             "mail" => send_mail(ctx, author, rule, id, key, record, action).await?,
-            "activity" => add_activity(registry, ctx, rule, id, action).await?,
+            "activity" => add_activity(registry, author, rule, action).await?,
             "webhook" => call_webhook(ctx, rule, id, record, action).await?,
             "sms" => send_sms(ctx, record, action).await?,
             _ => {}
@@ -320,7 +320,8 @@ async fn author_of(
         .as_rules_author(&rule.owner)
         .await
         .ok()?
-        .also_asked_by(rule.asked_before.clone());
+        .also_asked_by(rule.asked_before.clone().unwrap_or_default())
+        .with_missing_history(rule.asked_before.is_none());
     let holds = |permission: &str| permission::allows_for(author.principal(), permission);
     let reads = |table: &str| {
         registry
@@ -445,7 +446,7 @@ async fn load_rules(ctx: &Ctx, model: Option<&str>, triggers: &[&str]) -> Result
         .handle()
         .conn()
         .query(
-            "SELECT record::id(id) AS id, record::id(owner) AS owner, asked_before ?? [] AS asked_before, model, trigger,
+            "SELECT record::id(id) AS id, record::id(owner) AS owner, asked_before, model, trigger,
                     field, to_value, filter_field, filter_equals, enabled,
                     next_at, every_seconds, at_hour, version
              FROM automation_rule

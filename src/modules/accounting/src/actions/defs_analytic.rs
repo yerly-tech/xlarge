@@ -217,7 +217,18 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let input: crate::deferral::RecognizeAsk = read(input)?;
-                    out(&crate::deferral::recognize(&ctx, input).await?)
+                    let run = crate::deferral::recognize(&ctx, input).await?;
+                    let mut answer = out(&run)?;
+                    if !run.waiting.is_empty() {
+                        let items = run
+                            .waiting
+                            .iter()
+                            .map(|w| format!("{} ({}) — {}", w.description, w.period, w.message))
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        answer["said"] = serde_json::json!({"code":"accounting.deferrals_waiting","waits":true,"params":{"items":items}});
+                    }
+                    Ok(answer)
                 })
             },
         },

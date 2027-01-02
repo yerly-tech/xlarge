@@ -30,6 +30,7 @@ static EFFECTS: [EffectDef; 1] = [EffectDef {
     subject: approval::BULK,
     summary: "Delete the notes the request named",
     body: "CREATE bulk_done SET ids = $input.ids, by = $asker;",
+    stopped: "",
 }];
 
 fn registry() -> Registry {

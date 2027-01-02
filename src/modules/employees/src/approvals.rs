@@ -52,5 +52,6 @@ pub fn definitions() -> Vec<EffectDef> {
                     ELSE type::record('leaving_reason', $named) END,
                 version = version + 1;
         ",
+        stopped: "",
     }]
 }

@@ -637,6 +637,67 @@ pub fn formula_line_of(
     Ok((line.net, line.of_group("kdv")))
 }
 
+/// The unit price `policy` must read for a line to come to what it comes to at
+/// `before_tax`, a price with no tax in it: the net is the quantity times that
+/// price and the VAT is the rate on that net, each at the currency's places.
+///
+/// A purchase price never includes the tax, whatever the workspace chose for
+/// its own sales, so a line written from one is turned here, once, and then
+/// read by the one arithmetic every line has. Where prices do not include the
+/// tax, and for a rate that takes nothing out of a price (nought, or a
+/// formula), it is the price as given.
+pub fn price_from_before_tax(
+    qty: Decimal,
+    before_tax: Decimal,
+    rate: Decimal,
+    formula: Option<&str>,
+    policy: &Policy,
+    places: u32,
+) -> Result<Decimal> {
+    let charge = Charge {
+        code: "kdv".into(),
+        group: "kdv".into(),
+        percent: rate,
+        per_unit: Decimal::ZERO,
+        sequence: 10,
+        on_taxes: false,
+        slices: Vec::new(),
+        formula: formula.map(str::to_string),
+    };
+    if policy.price == Price::Excluded || !percent_on_net(&charge) || qty.is_zero() {
+        return Ok(before_tax);
+    }
+    let (net, vat) = kdv_line(qty, before_tax, Decimal::ZERO, rate, places)?;
+    let price = formula::divide(formula::add(net, vat)?, qty)?;
+    // The price with the fewest places that still comes to both amounts,
+    // wherever the document rounds: 40, and not a third that never ends.
+    for short in places..price.scale() {
+        let price = Rounding::HalfUp.apply(price, short);
+        let mut same = true;
+        for round_at in [RoundAt::Line, RoundAt::Total] {
+            let line = TaxLine {
+                qty,
+                unit_price: price,
+                discount: Decimal::ZERO,
+                weight: Decimal::ZERO,
+                volume: Decimal::ZERO,
+                category: Decimal::ZERO,
+                charges: vec![charge.clone()],
+            };
+            let policy = Policy {
+                price: Price::Included,
+                round_at,
+            };
+            let worked = &compute(&[line], &policy, places)?[0];
+            same &= worked.net == net && worked.of_group("kdv") == vat;
+        }
+        if same {
+            return Ok(price.normalize());
+        }
+    }
+    Ok(price.normalize())
+}
+
 /// Withholding as a tax on the VAT already rounded: a fixed charge of that
 /// VAT, then a percent of it. The percent is the fraction times 100.
 pub fn withheld(vat: Decimal, fraction: Decimal, places: u32) -> Result<Decimal> {
@@ -958,6 +1019,92 @@ mod tests {
             (at_100.net, at_100.of_group("kdv"), at_100.gross),
             (d("83.33"), d("16.67"), d("100.00"))
         );
+    }
+
+    /// A price before tax, turned for a policy that includes it, comes to the
+    /// quantity times that price and the rate on it, wherever the document
+    /// rounds: for a third, a price of four places, an odd rate, and a
+    /// currency of no places or of three.
+    #[test]
+    fn a_price_before_tax_keeps_its_net_where_prices_include_the_tax() {
+        let mut wrong = Vec::new();
+        for places in [0, 2, 3] {
+            for qty in ["1", "3", "7", "10", "0.125", "1234.567"] {
+                for price in [
+                    "0",
+                    "0.01",
+                    "0.3333",
+                    "10",
+                    "33.3333",
+                    "43.333333",
+                    "999.995",
+                ] {
+                    for rate in ["0", "0.01", "1", "10", "18.18", "20"] {
+                        let wanted = kdv_line(d(qty), d(price), Decimal::ZERO, d(rate), places)
+                            .expect("before tax");
+                        for round_at in [RoundAt::Line, RoundAt::Total] {
+                            let policy = Policy {
+                                price: Price::Included,
+                                round_at,
+                            };
+                            let turned = price_from_before_tax(
+                                d(qty),
+                                d(price),
+                                d(rate),
+                                None,
+                                &policy,
+                                places,
+                            )
+                            .expect("a price");
+                            let line = TaxLine {
+                                qty: d(qty),
+                                unit_price: turned,
+                                discount: Decimal::ZERO,
+                                weight: Decimal::ZERO,
+                                volume: Decimal::ZERO,
+                                category: Decimal::ZERO,
+                                charges: vec![charge("kdv", rate, "0", 10, false)],
+                            };
+                            let line = &compute(&[line], &policy, places).expect("read")[0];
+                            let found = (line.net, line.of_group("kdv"));
+                            if found != wanted {
+                                wrong.push(format!(
+                                    "{qty} at {price}, {rate}%, {places} places, {round_at:?}: \
+                                     {turned} reads {found:?}, not {wanted:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The price with the fewest places is kept; and where the tax is not in
+    /// the price, or is a formula or nought, the price stays as it was given.
+    #[test]
+    fn a_price_before_tax_is_turned_only_where_the_policy_takes_tax_out() {
+        let included = Policy {
+            price: Price::Included,
+            round_at: RoundAt::Line,
+        };
+        let by_total = Policy {
+            price: Price::Excluded,
+            round_at: RoundAt::Total,
+        };
+        for (policy, rate, formula, wanted) in [
+            (included, "20", None, "40"),
+            (included, "20", Some(" "), "40"),
+            (included, "20", Some("qty * 2"), "33.3333"),
+            (included, "0", None, "33.3333"),
+            (Policy::today(), "20", None, "33.3333"),
+            (by_total, "20", None, "33.3333"),
+        ] {
+            let turned = price_from_before_tax(d("3"), d("33.3333"), d(rate), formula, &policy, 2)
+                .expect("a price");
+            assert_eq!(turned, d(wanted), "{policy:?} {rate} {formula:?}");
+        }
     }
 
     #[test]

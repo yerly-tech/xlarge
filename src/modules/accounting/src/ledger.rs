@@ -66,7 +66,7 @@ const KINDS: [&str; 5] = ["asset", "liability", "equity", "income", "expense"];
 
 const ACCOUNT_FIELDS: &str = "record::id(id) AS id, code, name, kind, archived, version";
 
-const ENTRY_FIELDS: &str = "record::id(id) AS id, number, day, period, description, source, \
+const ENTRY_FIELDS: &str = "record::id(id) AS id, record::id(company ?? company:the) AS company, number, day, period, year_end, description, source, \
              journal ?? 'general' AS journal, ledger ?? 'VUK' AS ledger, \
              IF base = NONE THEN NONE ELSE record::id(base) END AS base, \
              IF adjusts = NONE THEN NONE ELSE record::id(adjusts) END AS adjusts, posting, \
@@ -85,7 +85,7 @@ const ENTRY_FIELDS: &str = "record::id(id) AS id, number, day, period, descripti
 fn statement_fields() -> &'static str {
     static FIELDS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     FIELDS.get_or_init(|| {
-        "record::id(id) AS id, number, day, period, description, source, \
+        "record::id(id) AS id, record::id(company ?? company:the) AS company, number, day, period, year_end, description, source, \
          journal ?? \"general\" AS journal, ledger ?? \"VUK\" AS ledger, \
          IF base = NONE THEN NONE ELSE record::id(base) END AS base, \
          IF adjusts = NONE THEN NONE ELSE record::id(adjusts) END AS adjusts, posting, \
@@ -122,10 +122,12 @@ async fn who_wrote(handle: &Handle, id: &str) -> String {
 /// lines here.
 #[derive(Deserialize, SurrealValue)]
 struct EntryRow {
+    company: String,
     id: String,
     number: String,
     day: String,
     period: String,
+    year_end: Option<String>,
     description: String,
     source: String,
     journal: String,
@@ -167,6 +169,8 @@ impl From<EntryRow> for Entry {
             number: row.number,
             day: row.day,
             period: row.period,
+            company: row.company,
+            year_end: row.year_end,
             description: row.description,
             source: row.source,
             journal: row.journal,
@@ -186,6 +190,29 @@ impl From<EntryRow> for Entry {
 pub(crate) fn tidy(text: Option<String>) -> Option<String> {
     text.map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty())
+}
+
+/// Suggest first balances before the first posting in the company being
+/// written to, independently of the journal page, search and cursor.
+pub(crate) async fn year_end_choices(
+    handle: &Handle,
+    ledger: LedgerKind,
+) -> Result<Vec<&'static str>> {
+    let company = company::write_company(handle, None)?;
+    let mut response=handle.company_read().conn().query(
+        "SELECT VALUE day FROM journal_entry WHERE (company ?? company:the)=type::record('company',$company) AND (ledger ?? 'VUK')=$ledger LIMIT 1"
+    ).bind(("company",company)).bind(("ledger",ledger.as_str().to_owned())).await?;
+    let days: Vec<String> = response.take(0)?;
+    Ok(if days.is_empty() {
+        vec!["ordinary", "closing", "initial"]
+    } else {
+        vec!["ordinary", "closing", "opening", "initial"]
+    })
+}
+
+/// The form offers an explicit way to clear the mark. Ordinary entries keep no mark.
+pub(crate) fn year_end(mark: Option<String>) -> Option<String> {
+    tidy(mark).filter(|value| value != "ordinary")
 }
 
 pub(crate) fn a_day(text: &str, field: &str) -> Result<String> {
@@ -313,6 +340,7 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
                          CREATE journal_entry SET
                              ledger = 'TFRS_IFRS', base = $source.id,
                              number = $number, day = $source.day, period = $source.period,
+                             year_end = $source.year_end,
                              description = $source.description, source = $source.source,
                              journal = $source.journal ?? 'general',
                              company = $source.company ?? type::record('company', 'the'),

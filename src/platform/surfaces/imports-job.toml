@@ -21,6 +21,14 @@ type = "Card"
 title = "imports.title.job"
 
 [[components]]
+id = "requests"
+type = "Button"
+parent = "root"
+label = "approvals.title.mine"
+action = "screen:approvals.waiting"
+when = "/problems/awaitingApproval"
+
+[[components]]
 id = "load"
 type = "Button"
 parent = "root"

@@ -276,8 +276,9 @@ pub struct ReturnMove {
 
 /// Goods going back to the supplier they came from (spec 025): one move off
 /// the shelf onto the supplier's place, of the batch they arrived in, carrying
-/// the cost they arrived at, which takes them out of the average as their
-/// receipt put them in. What is not on the shelf is refused as any move is.
+/// what the return invoice takes off the stock account, so that the list and
+/// the account fall by one amount. What is not on the shelf is refused as any
+/// move is.
 ///
 /// Checked and named here and handed back unwritten, as [`receipt_move`] does:
 /// the caller runs it in the one transaction that also writes the return and
@@ -407,6 +408,32 @@ pub async fn sale_moves(
 ) -> Result<SaleMoves> {
     let to = customer_place(handle).await?;
     outward_moves(handle, by, "issue", selling, &to, on_day).await
+}
+
+/// A completed till sale, including all its lines, for the caller's transaction.
+/// The caller supplies a stable sale key within the company. A rollback also
+/// releases the key. Ordinary sales and service jobs still use `sale_moves`.
+pub async fn recorded_sale(
+    handle: &Handle,
+    by: &str,
+    key: &str,
+    lines: Vec<Selling>,
+    sold: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+) -> Result<SaleMoves> {
+    if key.trim().is_empty() || lines.is_empty() {
+        return Err(AppError::new("action.bad_input"));
+    }
+    if sold > today {
+        return Err(AppError::new("stock.bad_movement_day")
+            .with("day", today.to_string())
+            .on_field("movedOn"));
+    }
+    let mut sale = sale_moves(handle, by, lines, &sold.to_string()).await?;
+    sale.binds.push(("counter_key", key.to_owned().into()));
+    sale.binds.push(("counter_today", today.to_string().into()));
+    sale.statement = crate::actions::counter_statement(&sale.statement);
+    Ok(sale)
 }
 
 pub(super) async fn outward_moves(
@@ -623,6 +650,79 @@ pub async fn issue(
     )
     .await
     .map(|_| ())
+}
+
+/// Take the optional field before decoding the action's remaining fields.
+/// Other documents keep their own clocks.
+pub async fn movement_day(
+    ctx: &xlarge_platform::context::Ctx,
+    input: &mut serde_json::Value,
+) -> Result<(String, Option<bool>)> {
+    let checked = input
+        .as_object_mut()
+        .and_then(|map| map.remove("countChecked"))
+        .is_some_and(|v| v == true);
+    let today = ctx.today().date;
+    let raw = input.as_object_mut().and_then(|map| map.remove("movedOn"));
+    let day = match raw {
+        None | Some(serde_json::Value::Null) => Some(today),
+        Some(serde_json::Value::String(s)) if s.trim().is_empty() => Some(today),
+        Some(serde_json::Value::String(s)) => s
+            .parse::<chrono::NaiveDate>()
+            .ok()
+            .filter(|d| d.to_string() == s && s.len() == 10),
+        _ => None,
+    };
+    if day == Some(today) {
+        return Ok((today.to_string(), None));
+    }
+    let handle = ctx.handle();
+    let mut offered = today;
+    if let Some(date) = day.filter(|date| *date < today) {
+        let asked = "RETURN fn::books_closed_between($day, $today);";
+        if !books_closed(handle, asked, date, today).await? {
+            return Ok((date.to_string(), Some(checked)));
+        }
+        offered = first_open_day(handle, today).await?;
+    }
+    Err(AppError::new("stock.bad_movement_day")
+        .with("day", offered.to_string())
+        .on_field("movedOn"))
+}
+
+async fn books_closed(
+    handle: &Handle,
+    asked: &str,
+    day: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+) -> Result<bool> {
+    let mut response = handle
+        .conn()
+        .query(asked)
+        .bind(("day", day.to_string()))
+        .bind(("today", today.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let closed: Option<bool> = response.take(0).map_err(AppError::from)?;
+    Ok(closed == Some(true))
+}
+
+/// The first day after the last closed month. Every day from it on is taken,
+/// and no day before it is: the balance it left is carried through the closed
+/// month. Today where its own month is closed, since today's goods move.
+/// Asked only where a month up to today is closed, which is where it stops.
+async fn first_open_day(handle: &Handle, today: chrono::NaiveDate) -> Result<chrono::NaiveDate> {
+    use chrono::Datelike;
+    let lost = || AppError::new("stock.move_without_a_day");
+    let mut open = today;
+    let mut month = today.with_day(1).ok_or_else(lost)?;
+    while !books_closed(handle, "RETURN fn::books_closed($day);", month, today).await? {
+        open = month;
+        month = month
+            .checked_sub_months(chrono::Months::new(1))
+            .ok_or_else(lost)?;
+    }
+    Ok(open)
 }
 
 /// Goods of a service job put back on the shelf they left (spec 090): the

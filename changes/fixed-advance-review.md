@@ -1,0 +1,1 @@
+- Sellers can identify a duplicate advance receipt or book a separate payment once. Any excess becomes customer credit. Part refunds keep the remaining payment in review.

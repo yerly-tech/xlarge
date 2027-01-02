@@ -106,6 +106,7 @@ async fn spend(world: &World, on: &str, amount: &str) -> Result<String> {
     Ok(ledger::add_simple_entry(
         &world.ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-09-15".into()),
             description: "Against the budget".into(),
             debit_account: on.into(),
@@ -237,6 +238,7 @@ async fn an_income_budget_reads_what_came_in_over_what_went_back() -> Result<()>
     ledger::add_simple_entry(
         &world.ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-09-15".into()),
             description: "Revenue inside the budget".into(),
             debit_account: "100".into(),
@@ -249,6 +251,7 @@ async fn an_income_budget_reads_what_came_in_over_what_went_back() -> Result<()>
     let err = ledger::add_simple_entry(
         &world.ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-09-16".into()),
             description: "Revenue past the budget".into(),
             debit_account: "100".into(),
@@ -763,5 +766,136 @@ async fn an_archived_budget_stops_watching_until_it_is_back() -> Result<()> {
     )
     .await?;
     assert_eq!(all.rows.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_closing_does_not_restore_the_budget() -> Result<()> {
+    let world = ready().await?;
+    let sales = an_account(&world, "600.01", "income").await?;
+    let made = a_budget(&world, "Sales 2026", "block").await?;
+    a_line(&world, &made.id, &sales, "100").await?;
+    let sale = SimpleEntry {
+        year_end: None,
+        day: Some("2026-12-31".into()),
+        description: "Revenue".into(),
+        debit_account: "100".into(),
+        credit_account: "600.01".into(),
+        amount: d("90"),
+        partner: None,
+    };
+    ledger::add_simple_entry(&world.ctx, sale.clone()).await?;
+    ledger::add_simple_entry(
+        &world.ctx,
+        SimpleEntry {
+            year_end: Some("closing".into()),
+            debit_account: "600.01".into(),
+            credit_account: "500".into(),
+            ..sale.clone()
+        },
+    )
+    .await?;
+    assert_eq!(lines(&world).await?[0].actual, d("90"));
+    assert_eq!(
+        ledger::add_simple_entry(&world.ctx, sale)
+            .await
+            .expect_err("over budget")
+            .code,
+        "accounting.budget_exceeded"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_workspace_block() -> Result<()> {
+    let world = ready().await?;
+    let office = an_account(&world, "770.01", "expense").await?;
+    let made = a_budget(&world, "Office 2026", "block").await?;
+    a_line(&world, &made.id, &office, "100").await?;
+    let cash = ledger::by_code(&world.handle, "100")
+        .await?
+        .expect("cash")
+        .id;
+
+    spend(&world, "770.01", "90").await?;
+    let body = format!(
+        "[{}, {}]",
+        raw_line("office", "90", "0", None),
+        raw_line("cash", "0", "90", None)
+    );
+    let err = world
+        .handle
+        .conn()
+        .query(format!(
+            "CREATE journal_entry SET number = 'YEV-2026-000777', day = '2026-09-15',
+                 period = '2026-09', description = 'Straight past the budget', source = 'manual',
+                 journal = 'general', company = type::record('company', 'second'),
+                 lines = {body}, created_by = $by"
+        ))
+        .bind(("by", world.ctx.principal().user.clone()))
+        .bind(("office", office.clone()))
+        .bind(("cash", cash.clone()))
+        .await?
+        .check()
+        .map_err(AppError::from)
+        .expect_err("a raw write cannot pass the budget either");
+    assert_eq!(err.code, "accounting.budget_exceeded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_marked_spending_still_counts() -> Result<()> {
+    let world = ready().await?;
+    let office = an_account(&world, "770.01", "expense").await?;
+    let made = a_budget(&world, "Office 2026", "block").await?;
+    a_line(&world, &made.id, &office, "100").await?;
+    for mark in ["closing", "opening", "initial"] {
+        let input=serde_json::from_value(serde_json::json!({"day":"2026-12-31","description":"Expense","yearEnd":mark,"debitAccount":"770.01","creditAccount":"100","amount":"110"})).expect("entry");
+        assert_eq!(
+            ledger::add_simple_entry(&world.ctx, input)
+                .await
+                .expect_err("marked spending")
+                .code,
+            "accounting.budget_exceeded"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_budget_balance_ignores_repeated_cash() -> Result<()> {
+    let world = ready().await?;
+    let cash = ledger::by_code(&world.handle, "100")
+        .await?
+        .expect("cash")
+        .id;
+    let made = a_budget(&world, "Cash 2026", "warn").await?;
+    a_line(&world, &made.id, &cash, "100").await?;
+    for (day, mark) in [("2025-12-31", "ordinary"), ("2026-01-01", "opening")] {
+        let input=serde_json::from_value(serde_json::json!({"day":day,"description":"Cash","yearEnd":mark,"debitAccount":"100","creditAccount":"500","amount":"50"})).expect("entry");
+        ledger::add_simple_entry(&world.ctx, input).await?;
+    }
+    assert_eq!(lines(&world).await?[0].actual, d("0"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_block_ignores_carried_cash() -> Result<()> {
+    let world = ready().await?;
+    let cash = ledger::by_code(&world.handle, "100")
+        .await?
+        .expect("cash")
+        .id;
+    let made = a_budget(&world, "Cash 2026", "block").await?;
+    a_line(&world, &made.id, &cash, "100").await?;
+    for (day, mark, amount) in [
+        ("2025-12-31", "ordinary", "110"),
+        ("2026-01-01", "opening", "110"),
+        ("2026-01-02", "ordinary", "90"),
+    ] {
+        let input=serde_json::from_value(serde_json::json!({"day":day,"description":"Cash","yearEnd":mark,"debitAccount":"100","creditAccount":"500","amount":amount})).expect("entry");
+        ledger::add_simple_entry(&world.ctx, input).await?;
+    }
+    assert_eq!(lines(&world).await?[0].actual, d("90"));
     Ok(())
 }

@@ -231,6 +231,10 @@ pub(crate) async fn return_write(
     if input.lines.is_empty() {
         return Err(AppError::new("invoice.empty").on_field("lines"));
     }
+    // The purchase's price has no tax in it; the line keeps the price the
+    // workspace's policy reads the same net from.
+    let policy = crate::tax_engine::policy(handle).await?;
+    let places = file_places_of(handle, &currency, &base).await?;
     let mut lines = Vec::new();
     for (at, line) in input.lines.iter().enumerate() {
         if line.qty <= Decimal::ZERO {
@@ -245,13 +249,21 @@ pub(crate) async fn return_write(
                 .await?
                 .and_then(|rate| rate.formula),
         );
+        let unit_price = crate::tax_engine::price_from_before_tax(
+            line.qty,
+            line.unit_price,
+            line.vat_rate,
+            Some(&formula),
+            &policy,
+            places,
+        )?;
         lines.push(serde_json::json!({
             "position": at + 1,
             "product": product.id,
             "description": line.description,
             "qty": line.qty.to_string(),
             "unit": line.unit,
-            "unit_price": line.unit_price.to_string(),
+            "unit_price": unit_price.to_string(),
             "vat_code": line.vat_code,
             "vat_rate": line.vat_rate.to_string(),
             "set_tag": set_tag,

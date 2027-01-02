@@ -68,6 +68,7 @@ pub struct ClaimRow {
     pub approved_by: Option<String>,
     pub approved_at: Option<DateTime<Utc>>,
     pub approved_on: Option<String>,
+    pub posted_on: Option<String>,
     pub paid_by: Option<String>,
     pub paid_at: Option<DateTime<Utc>>,
     pub paid_on: Option<String>,

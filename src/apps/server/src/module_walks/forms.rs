@@ -30,6 +30,8 @@ fn offered<'a>(screen: &'a Value, action: &str) -> Vec<&'a Value> {
         .collect()
 }
 
+pub(crate) const GOODS_DAY: &str = "2026-10-01";
+
 pub(crate) async fn order_to_ship(server: &Fixture, owner: &str, carrier: bool) -> Value {
     let act = async |name: &str, input| done(server, owner, name, input).await;
     let sku = if carrier {
@@ -49,7 +51,7 @@ pub(crate) async fn order_to_ship(server: &Fixture, owner: &str, carrier: bool) 
     .await;
     act(
         "stock.receive",
-        json!({"sku":sku,"qty":"1","from":"SUPPLIER","to":"STOCK"}),
+        json!({"sku":sku,"qty":"1","from":"SUPPLIER","to":"STOCK","movedOn":GOODS_DAY}),
     )
     .await;
     if carrier {
@@ -88,9 +90,48 @@ pub(crate) async fn order_to_ship(server: &Fixture, owner: &str, carrier: bool) 
     id.clone()
 }
 
+/// A stocktake difference that waits for a yes, and the row that opens its card
+/// for the owner: among their own requests where they asked for it, among those
+/// they may decide where somebody else did. The workspace asks a manager about
+/// one (`ensure_default_policy`).
+pub(crate) async fn request_that_waits(server: &Fixture, owner: &str, own: bool) -> Value {
+    let act = async |name: &str, input| done(server, owner, name, input).await;
+    let (sku, list) = if own {
+        ("OWN-COUNT", "approvals.mine")
+    } else {
+        ("COLLEAGUE-COUNT", "approvals.inbox")
+    };
+    act(
+        "products.create",
+        json!({"sku":sku,"name":"Counted","unit":"KG"}),
+    )
+    .await;
+    let manager = server.joins(Role::Manager).await;
+    let asker = if own { owner } else { &manager };
+    let asked = done(
+        server,
+        asker,
+        "stock.ask_to_adjust",
+        json!({"sku":sku,"from":"COUNT","to":"STOCK","qty":"2"}),
+    )
+    .await;
+    let rows = act(list, json!({})).await;
+    let row = rows["rows"]
+        .as_array()
+        .expect("requests")
+        .iter()
+        .find(|row| row["request"] == asked["request"])
+        .unwrap_or_else(|| panic!("{list} leaves out {asked}: {rows}"));
+    assert_eq!(row["state"], "pending", "{row}");
+    row["id"].clone()
+}
+
 #[tokio::test]
 async fn stock_shipping_screen_asks_for_the_consignment_only_with_a_carrier() {
     let server = ready().await;
+    server.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-10-02T09:00:00Z").expect("fixed test clock"),
+    );
     let owner = server.owner().await;
     let act = async |name: &str, input| done(&server, &owner, name, input).await;
     for carrier in [false, true] {
@@ -100,24 +141,31 @@ async fn stock_shipping_screen_asks_for_the_consignment_only_with_a_carrier() {
         assert_eq!(senders.len(), 1);
         let sender = senders[0];
         let mut input = json!({"id":id});
-        if carrier {
-            assert_eq!(sender["component"], "Form");
-            for field in components(&screen)
-                .iter()
-                .filter(|c| sender["children"].as_array().unwrap().contains(&c["id"]))
-            {
+        assert_eq!(sender["component"], "Form");
+        let children = sender["children"].as_array().unwrap();
+        assert_eq!(children.len(), if carrier { 3 } else { 1 });
+        for field in components(&screen)
+            .iter()
+            .filter(|c| children.contains(&c["id"]))
+        {
+            let name = field["field"].as_str().unwrap();
+            if name == "movedOn" {
+                assert_eq!(field["input"], "date");
+                assert_ne!(field["checks"], json!(["required"]));
+                input[name] = json!(GOODS_DAY);
+            } else {
+                assert!(carrier);
                 assert_eq!(field["checks"], json!(["required"]));
-                let name = field["field"].as_str().unwrap();
                 input[name] = json!(match name {
                     "weightKg" => "1.5",
                     "parcels" => "2",
                     _ => panic!("{field}"),
                 });
             }
-        } else {
-            assert_eq!(sender["component"], "Button");
         }
+        assert_eq!(input["movedOn"], GOODS_DAY);
         let note = act("stock.ship_order", input).await;
+        assert_eq!(note["shippedOn"], GOODS_DAY);
         if carrier {
             assert_eq!(note["weightKg"], "1.5");
             assert_eq!(note["parcels"], 2);

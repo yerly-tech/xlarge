@@ -6,6 +6,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const tokens = read("../../../design/safir/tokens.json");
+// All names and links in nsh 0.12.0's jiff-tzdb 1.0.0 (2026f). The build
+// must give the same list on every machine, whatever its own clock knows.
+const timeZones = readFileSync(new URL("./time-zones.txt", import.meta.url), "utf8").trim().split(/\s+/);
 const RENDERER = "../../../../target/a2ui-nsh";
 
 function colours(palette, mode) {
@@ -53,6 +56,7 @@ function manifest(settings) {
     ...(icon ? { icon } : {}),
     appearance: "system",
     locales: ["tr", "de"],
+    timeZones,
     theme: {
       cssVars: {
         theme: { radius: tokens.shared["control-radius"] },

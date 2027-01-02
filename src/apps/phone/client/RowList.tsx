@@ -3,7 +3,7 @@
  * line for the main column and one for its `below`, each as tall as its text
  * needs. The renderer's own table keeps every value on one line, however long,
  * and a company's name alone is longer than a phone is wide. What it sends is
- * what the renderer's sends; a table that does more than this is left to it.
+ * what the renderer's sends. A row with actions keeps all columns above its buttons.
  */
 
 import { Text, View, signal, untracked, type JSX } from "nsh";
@@ -73,6 +73,22 @@ export function RowList(props: {
     const words = typed.trim();
     send(action, { ...(isObject(input) ? input : {}), ...(words === "" ? {} : { query: words }) });
   };
+  const objects = (key: string): Json[] => {
+    const value = read(key);
+    return Array.isArray(value) ? value.filter(isObject) : [];
+  };
+  const cell = (row: Json, column: Json): string => {
+    const value = row[String(column["field"])];
+    if (value == null) return "";
+    if (typeof value === "boolean") return value ? "✓" : "✗";
+    const prefix = column["enumPrefix"];
+    return typeof prefix === "string" ? props.translate(prefix + String(value)) : String(value);
+  };
+  const answer = (row: Json, button: Json): void => {
+    const id = row[String(button["field"])];
+    const input = button["input"];
+    if (id) send(String(button["action"]), { ...(isObject(input) ? input : {}), id });
+  };
   const open = (row: Json): void => {
     const action = opens(part);
     if (action !== undefined && row["id"] !== undefined) send(action, { id: row["id"] });
@@ -109,24 +125,54 @@ export function RowList(props: {
         }
       >
         <View testID={part.testId} class="rounded-(--radius) border border-border bg-card">
-          <Each of={rows()} key={(row) => String(row["id"])}>
-            {(row) => (
-              <View
-                testID={`${part.testId}:row:id:${String(row()["id"])}`}
-                role="button"
-                accessibilityLabel={text(row(), mainColumn(part)["field"])}
-                class="min-h-[44px] justify-center gap-1 border-b border-border px-3 py-2 active:bg-muted"
-                onPress={() => open(row())}
-              >
-                <Text class="text-base text-foreground">{text(row(), mainColumn(part)["field"])}</Text>
-                <If when={text(row(), mainColumn(part)["below"]) !== ""}>
-                  <Text class="text-sm text-muted-foreground">
-                    {text(row(), mainColumn(part)["below"])}
-                  </Text>
-                </If>
-              </View>
-            )}
-          </Each>
+          <If when={Array.isArray(read("buttons"))} else={
+            <Each of={rows()} key={(row) => String(row["id"])}>
+              {(row) => (
+                <View
+                  testID={`${part.testId}:row:id:${String(row()["id"])}`}
+                  role="button"
+                  accessibilityLabel={text(row(), mainColumn(part)["field"])}
+                  class="min-h-[44px] justify-center gap-1 border-b border-border px-3 py-2 active:bg-muted"
+                  onPress={() => open(row())}
+                >
+                  <Text class="text-base text-foreground">{text(row(), mainColumn(part)["field"])}</Text>
+                  <If when={text(row(), mainColumn(part)["below"]) !== ""}>
+                    <Text class="text-sm text-muted-foreground">
+                      {text(row(), mainColumn(part)["below"])}
+                    </Text>
+                  </If>
+                </View>
+              )}
+            </Each>
+          }>
+            <Each of={rows().map((row, index) => ({ row, index }))} key={(item) => String(item.index)}>
+              {(item) => (
+                <View class="gap-2 border-b border-border px-3 py-2">
+                  <View role={opens(part) ? "button" : undefined} onPress={() => open(item().row)}>
+                    <Each of={objects("columns")} key={(column) => String(column["field"])}>
+                      {(column) => (
+                        <If when={cell(item().row, column()) !== ""}>
+                          <Text class="text-sm text-muted-foreground">{props.translate(String(column()["label"]))}</Text>
+                          <Text class="text-base text-foreground">{cell(item().row, column())}</Text>
+                        </If>
+                      )}
+                    </Each>
+                  </View>
+                  <Each of={objects("buttons")} key={(button) => String(button["label"])}>
+                    {(button) => (
+                      <If when={Boolean(item().row[String(button()["field"])])}>
+                        <View role="button" accessibilityLabel={props.translate(String(button()["label"]))}
+                          class="min-h-[48px] justify-center rounded-(--radius) border border-input px-3 py-2 active:bg-muted"
+                          onPress={() => answer(item().row, button())}>
+                          <Text class="text-base font-semibold text-foreground">{props.translate(String(button()["label"]))}</Text>
+                        </View>
+                      </If>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </If>
         </View>
       </If>
     </View>

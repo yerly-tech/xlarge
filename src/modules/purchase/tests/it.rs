@@ -11,5 +11,7 @@ mod intercompany_figures;
 mod intercompany_issued;
 mod mailing;
 mod matrix;
+mod returns_under_a_policy;
 mod rules;
+mod taken_back;
 mod variants;

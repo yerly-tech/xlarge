@@ -18,8 +18,10 @@ Satın alma siparişi, bir tedarikçiden ne aldığınızı söyler. Taslak olar
 ## Bilmeniz gerekenler
 - Çalışma alanı, sıfırdan başlayan ve bir yöneticinin onayını isteyen tek bir onay kademesiyle başlar; kademeler **Sistem** altındaki **Onay kademeleri**'nde değiştirilir. Siparişi gönderen kişi kendi siparişini onaylayamaz.
 - Onaylanmış siparişin fiyatı, miktarı, para birimi ya da tedarikçisi değişirse sipariş yeniden onay bekler.
-- Bekleyen sipariş **Taslağa geri al** ile taslağa döner. Sipariş silinmez; mal gelmeden **Siparişi iptal et** ile iptal edilir.
+- Bekleyen sipariş **Taslağa geri al** ile taslağa döner. Sipariş silinmez; mal gelmeden **Siparişi iptal et** ile iptal edilir. Siparişi başkası göndermiş olsa da, siparişi değiştirebilen herkes ikisini de yapabilir; onay talebi de kapanır.
 - Onaydan sonra tedarikçinin e-posta adresi varsa **Siparişi e-posta ile gönder** görünür. İptal edilen siparişin kilidi açılamaz.
 - Bir satır için sipariş edilenden fazlası teslim alınmaz. Teslim alma bir kez yazılır; yanlışsa bir stok hareketiyle düzeltilir.
 - Bir varyantın (örneğin bir bedenin) malı geldiğinde o varyantta sayılır; tedarikçiye iade de onu o varyanttan düşer. Ürünün kendisine yazılmış satır ürünün kendisinde sayılır.
 - Başka para birimindeki sipariş için o para biriminin kuru önceden girilmiş olmalıdır.
+
+Malın geldiği tarihi girin. Bugün geldiyse tarihi boş bırakabilirsiniz. Geçmiş bir tarih için ayın açık olması gerekir. Bu ay kapalıysa bugünkü stok hareketi kaydedilir, muhasebe kaydı ay açılana kadar bekler. Tedarikçi faturasının tarihi değişmez.

@@ -355,8 +355,7 @@ pub struct Receiving {
 }
 
 /// Goods going back to the supplier they came from, as purchase sends them
-/// (spec 025): off the shelf they were put on, of the batch they arrived in,
-/// at the cost they arrived at.
+/// (spec 025): off the shelf they were put on, of the batch they arrived in.
 #[derive(Debug, Clone)]
 pub struct SendingBack {
     pub sku: String,
@@ -366,6 +365,7 @@ pub struct SendingBack {
     pub qty: Decimal,
     /// The unit it was ordered in, by its code.
     pub unit: Option<String>,
+    /// What the supplier's return invoice takes off the stock account.
     pub value: Decimal,
     /// The variant the receipt shelved, as it was stored on the move: none is
     /// the product's own shelf (spec 187).

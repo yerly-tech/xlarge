@@ -12,7 +12,7 @@ the books once per asset and month.
 | Group | commercial |
 | Depends on | employees |
 | Uses | currency |
-| Schema version | 2 |
+| Schema version | 6 |
 
 ## The rules the database keeps
 
@@ -41,7 +41,15 @@ the books once per asset and month.
   16s. There is none from the month it was retired in. A month in
   the books keeps the amount it was told with; the months still to come share
   what is left, so the plan's sum is the cost less the salvage value.
-- The nightly run tells the books the month just ended, once per asset and
-  month (`asset.depreciation`: the category's expense account against its
+- The nightly run catches up ended months from the first local posting month, once per asset and
+  month. Closed months wait for reopening (`asset.depreciation`: the category's expense account against its
   accumulated depreciation), the month's row and the entry due in one
   transaction.
+- New assets default to the acquisition month as the first local posting
+  month. It follows purchase date corrections until a month is explicitly
+  chosen. After posting, earlier gaps go to review before any catch-up.
+  For existing assets the first automatic run preserves the old schedule
+  and saves its month as the cutoff. Earlier gaps on the card need one
+  decision per asset, including for retired assets.
+
+Editing a plan removes waits for months no longer due in the same transaction. The ledger check groups newly waiting assets and months by company and recipient. Resolving one month leaves the others in the notice.

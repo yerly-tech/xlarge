@@ -1,0 +1,1 @@
+- My requests shows open approvals and the last 30 days of decisions. Imports link there while rows wait, and a fully refused load can be tried again. Withdrawing or refusing a purchase order returns it to draft. Taking it back to draft also closes the request. This holds for a load that was given up too, once its last waiting row is refused or withdrawn.

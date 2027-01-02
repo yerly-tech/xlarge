@@ -24,6 +24,10 @@ pub struct Waiting {
     // For the deciding call alone. Never part of a waiting card or audit before-image.
     #[serde(skip)]
     pub(crate) askers: Vec<String>,
+    #[serde(skip)]
+    pub(crate) approval_chain: Vec<String>,
+    #[serde(skip)]
+    pub(crate) unknown_origin: bool,
     /// The company the request belongs to.
     pub company: String,
 }
@@ -41,10 +45,13 @@ pub async fn waiting_on(handle: &Handle, step: &str) -> Result<Waiting> {
                     IF $every OR (record::id(request.company ?? company:the) IN $mine
                         AND (string::starts_with(request.subject, 'action:') = false
                              OR record::id(request.company ?? company:the) = $here))
-                    THEN array::concat(request.asked_before ?? request.recovered_askers ?? [],
-                        IF request.on_delivery = true THEN [] ELSE [request.requested_by] END)
+                    THEN array::concat(array::concat(request.asked_before ?? request.recovered_askers ?? [],
+                        IF request.on_delivery = true THEN [] ELSE [request.requested_by] END), fn::prior_signers(request))
                         .map(|$one| record::id($one))
                     ELSE [] END AS askers,
+                    IF $every OR record::id(request.company ?? company:the) IN $mine
+                    THEN fn::approval_chain(request) ELSE [] END AS approval_chain,
+                    request.unknown_origin ?? false AS unknown_origin,
                     record::id(request.company ?? type::record('company', 'the')) AS company
              FROM type::record('approval_step', $step)",
         )
@@ -59,6 +66,13 @@ pub async fn waiting_on(handle: &Handle, step: &str) -> Result<Waiting> {
         .into_iter()
         .next()
         .ok_or_else(|| AppError::not_found("approvals.no_such_step").on_field("step"))
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize, SurrealValue)]
+struct Options {
+    allowed: bool,
+    missing: Option<String>,
+    alternatives: Option<Vec<String>>,
 }
 
 /// One line of somebody's inbox.
@@ -79,8 +93,32 @@ pub struct Pending {
     pub needs_role: String,
     /// Who asked, so that a person can see at a glance why this is theirs.
     pub requested_by: String,
+    #[serde(skip)]
+    requester: bool,
+    #[serde(skip)]
+    personal: bool,
+    #[serde(skip)]
+    prior: Vec<String>,
+    #[serde(skip)]
+    on_delivery: bool,
+    #[serde(skip)]
+    unknown_origin: bool,
+    #[serde(skip)]
+    visitor: Option<String>,
+    #[serde(skip)]
+    legacy: bool,
+    #[serde(skip)]
+    options: Options,
+    pub state: String,
+    /// Who took the record back or cancelled it, where that ended the request.
+    pub taken_back_by: Option<String>,
+    pub reason: String,
+    pub resolved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub requested_at: chrono::DateTime<chrono::Utc>,
 }
+
+const PREPARE: &str = "LET $roster = fn::approval_roster();
+    LET $authority = fn::viewer_authority($roster, type::record('app_user', $person));";
 
 /// What an inbox line selects, in one place, because three readers ask the same
 /// question: the screen's page, the dashboard's count, and the whole list the
@@ -88,11 +126,30 @@ pub struct Pending {
 const PENDING_FIELDS: &str = "record::id(id) AS id,
      record::id(request) AS request,
      request.action AS action,
+     (request.automated != true AND request.on_delivery != true
+        AND request.requested_by = type::record('app_user', $person)) AS requester,
+     (type::record('app_user', $person) IN fn::behind(request)) AS personal,
      request.subject AS subject,
      request.about AS about,
      request.amount AS amount,
      needs_role,
-     fn::named(request.requested_by) AS requested_by,
+     fn::named(request.requested_by) ?? 'identity.state.deleted' AS requested_by,
+     (request.asked_before ?? request.recovered_askers ?? []).map(|$one| fn::named($one) ?? 'identity.state.deleted') AS prior,
+     request.on_delivery ?? false AS on_delivery,
+     request.unknown_origin ?? false AS unknown_origin,
+     IF request.triggered_by = 'portal:' THEN 'identity.role.customer'
+        ELSE IF request.triggered_by = 'guest:' THEN 'approvals.guest'
+        ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
+     (request.automated = NONE) AS legacy,
+     fn::approval_card(request, id, type::record('app_user', $person), $roster) AS options,
+     IF taken_back_as != NONE THEN taken_back_as ELSE IF decision = 'rejected' AND decided_by IN fn::behind(request)
+        THEN 'withdrawn' ELSE request.state END AS state,
+     IF taken_back_as != NONE THEN fn::named(decided_by) ?? 'identity.state.deleted'
+        ELSE NONE END AS taken_back_by,
+     { LET $asked = $this.request; array::join((SELECT VALUE reason FROM approval_step
+         WHERE request = $asked AND decision != NONE AND reason != NONE
+         ORDER BY position), ' · ') } AS reason,
+     request.resolved_at AS resolved_at,
      request.created_at AS requested_at";
 
 /// What `WAITING` compares a request's company with: whether the caller sees
@@ -117,70 +174,18 @@ pub(super) fn of_their_companies(handle: &Handle, asked: &Waiting) -> bool {
 /// What makes a step this person's to decide right now. Bind `$every`, `$mine`
 /// and `$here` from [`companies_here`].
 ///
-/// **Only what they could decide**, which is four conditions and not one: the
-/// request belongs to a company of theirs ([`of_their_companies`]), the
-/// step is the current one of a request that is still pending, their role — or
-/// a role lent to them now, by somebody other than the asker (spec 025) — meets
-/// or exceeds what it asks for, and they are not the person who asked
-/// (`docs/invariants.md` 129). An inbox that listed anything else would be an
-/// inbox of things somebody presses and is refused for — and the refusal would
-/// be correct, which is the worst kind of screen.
-///
-/// The role filter is in the query rather than in Rust. The previous system
-/// selected the rows and filtered them afterwards, which is the same answer and
-/// a different amount of work travelling; it also meant the rule lived in two
-/// places, and the one in the inbox was the one that could quietly disagree.
-///
-/// **The current step is asked for per row, with `$parent`.** It used to be a
-/// `LET` holding one row per pending request and a `{ request, at } IN $current`
-/// membership test: that reads the whole table into an array and then searches
-/// the array once per row, which is quadratic, and a `LET` cannot go through
-/// `page::read` — so the list it belonged to could not page at all.
-/// `$parent.request` inside a sub-select **does** correlate with the row being
-/// filtered, against the comment that used to stand here saying it does not.
-/// But read there it reads the whole table on SurrealDB 3.3.4, so the row's
-/// fields are copied into parameters first, `{ LET $request = $this.request;
-/// … }` (spec 138).
-///
-/// `position = 0 OR` is not an optimisation somebody can take out. It says the
-/// same thing — an undecided step at position 0 is the lowest undecided
-/// position of its request, because there is nothing below 0 — and it is what
-/// keeps the sub-select from running for the one-step requests that are nearly
-/// all of them. Measured on surrealdb 3.2.4 (memory engine, the development machine), pending
-/// steps against the whole list, a page of fifty, and the dashboard's count:
-///
-/// | steps | old, whole | this, whole | this, a page | this, counted |
-/// |---|---|---|---|---|
-/// | 1,000 | 200 ms | 13 ms | 1.0 ms | 13 ms |
-/// | 2,000 | 764 ms | 27 ms | 1.1 ms | 26 ms |
-/// | 3,000 | 1,707 ms | 41 ms | 1.1 ms | 39 ms |
-///
-/// Without the short circuit the same sub-select costs 891 ms, 3.6 s and 8.0 s
-/// for the whole list: a per-row correlated read is only cheap while something
-/// keeps it from being per row.
-const WAITING: &str = "decision = NONE
-     AND request.state = 'pending'
-     AND request.requested_by != type::record('app_user', $person)
-     AND ($every = true
+/// The schema selects the current step and checks every remaining role.
+const COMPANY: &str = "($every = true
           OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
               AND (string::starts_with(request.subject, 'action:') = false
-                   OR record::id(request.company ?? type::record('company', 'the')) = $here)))
-     AND (fn::role_rank(needs_role)
-              <= fn::role_rank((SELECT * FROM type::record('app_user', $person))[0].role)
-          OR { LET $requested_by = $this.request.requested_by;
-               LET $needs_role = $this.needs_role;
-               LET $company = $this.request.company ?? type::record('company', 'the');
-               (SELECT VALUE id FROM approval_delegation
-                WHERE delegate = type::record('app_user', $person) AND ended_at = NONE
-                      AND starts_at <= time::now() AND ends_at > time::now()
-                      AND lender != $requested_by
-                      AND lender.state NOT IN ['disabled', 'deleted']
-                      AND fn::in_company(lender, $company)
-                      AND fn::role_rank(lender.role) >= fn::role_rank($needs_role))[0] != NONE })
-     AND (position = 0
-          OR position = { LET $request = $this.request;
-                          (SELECT VALUE math::min(position) FROM approval_step
-                           WHERE request = $request AND decision = NONE GROUP ALL)[0] })";
+                   OR record::id(request.company ?? type::record('company', 'the')) = $here)))";
+const OPEN: &str = "decision = NONE AND request.state = 'pending'
+     AND type::record('app_user', $person) IN fn::step_choices(request, id, true, $authority).choices.person";
+
+// Direct requests are counted separately. Their cards use the same
+// company and refusal checks as every inbox row.
+const INBOX: &str = "(request.automated = true OR request.on_delivery = true
+    OR record::id(request.requested_by) != $person OR fn::continuing_approval($person, request.approval_chain ?? []))";
 
 /// How many requests this person asked for that nobody has decided yet.
 pub async fn pending_asked_by(handle: &Handle, person: &str) -> Result<usize> {
@@ -226,7 +231,7 @@ async fn filtered_page(
     page: &crate::page::Page,
     descriptions: bool,
 ) -> Result<crate::page::Listing<Pending>> {
-    let mut filter = vec![WAITING];
+    let mut filter = vec![INBOX, COMPANY, OPEN];
     if page.searched().is_some() {
         // The two searches are disjoint. A match on both a requester and
         // the document should be offered only once.
@@ -246,7 +251,7 @@ async fn filtered_page(
         binds.push(("descriptions", descriptions.into()));
     }
     binds.extend(page.query_binds());
-    crate::page::read_ordered(
+    crate::page::read_prepared(
         handle,
         crate::page::Source {
             table: "approval_step",
@@ -258,6 +263,7 @@ async fn filtered_page(
         },
         page,
         binds,
+        PREPARE,
         |row: &Pending| crate::page::Cursor::by_id(row.id.clone()),
     )
     .await
@@ -273,7 +279,7 @@ pub async fn waiting_for(handle: &Handle, person: &str) -> Result<usize> {
     let mut response = handle
         .conn()
         .query(format!(
-            "RETURN count(SELECT id FROM approval_step WHERE {WAITING})"
+            "RETURN {{ {PREPARE} RETURN count(SELECT id FROM approval_step WHERE {INBOX} AND {COMPANY} AND {OPEN}); }}"
         ))
         .bind(("every", every))
         .bind(("mine", mine))
@@ -297,9 +303,9 @@ pub async fn inbox(handle: &Handle, person: &str) -> Result<Vec<Pending>> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {PENDING_FIELDS} FROM approval_step
-             WHERE {WAITING}
-             ORDER BY id ASC"
+            "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS} FROM approval_step
+             WHERE {INBOX} AND {COMPANY} AND {OPEN}
+             ORDER BY id ASC; }}"
         ))
         .bind(("every", every))
         .bind(("mine", mine))
@@ -322,24 +328,81 @@ pub async fn current_role(handle: &Handle, request: &str) -> Result<Option<Strin
         .map(str::to_owned))
 }
 
-/// A document links by request, an inbox row by step. Never widen the
-/// decision query. The requester may also read their own pending card.
+// Only the last decided step represents a closed request.
+const CLOSED: &str = "request.state IN ['approved', 'rejected']
+    AND request.resolved_at >= time::now() - 30d AND decision != NONE
+    AND id = { LET $asked = $this.request; (SELECT VALUE id FROM approval_step
+              WHERE request = $asked AND decision != NONE ORDER BY position DESC LIMIT 1)[0] }";
+const MINE: &str = "type::record('app_user', $person) IN fn::behind(request)";
+
+/// Order the open and closed groups separately by the sortable step key.
+/// The cursor records which group the reader reached.
+pub(super) async fn mine(
+    ctx: &crate::context::Ctx,
+    page: crate::page::Page,
+) -> Result<crate::page::Listing<serde_json::Value>> {
+    use crate::page::{Cursor, Listing};
+    let (every, mine, here) = companies_here(ctx.handle());
+    let after = page.cursor.as_deref().map(Cursor::decode).transpose()?;
+    let rows: Vec<Pending> = ctx
+        .handle()
+        .conn()
+        .query(format!(
+        "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS}, (request.state = 'pending') AS active
+          FROM approval_step WHERE {COMPANY} AND {MINE} AND (
+            (({OPEN}) AND $closed = false AND ($after = '' OR record::id(id) < $after))
+            OR (({CLOSED}) AND ($closed = false OR record::id(id) < $after)))
+          ORDER BY active DESC, id DESC LIMIT $probe; }}"
+    ))
+        .bind(("person", ctx.actor().to_owned()))
+        .bind(("every", every))
+        .bind(("mine", mine))
+        .bind(("here", here))
+        .bind(("probe", page.probe()))
+        .bind((
+            "closed",
+            after
+                .as_ref()
+                .is_some_and(|c| c.sort.as_deref() != Some("pending")),
+        ))
+        .bind(("after", after.map(|c| c.id).unwrap_or_default()))
+        .await?
+        .take(0)?;
+    let listing = Listing::from_probe(rows, &page, |row| Cursor::at(&row.state, &row.id));
+    let mut rows = Vec::new();
+    for row in listing.rows {
+        let mut item = shown(ctx, &row).await?;
+        // Follow the request even if the next signature lands before opening.
+        item["id"] = format!("mine:{}", row.request).into();
+        rows.push(item);
+    }
+    Ok(Listing {
+        rows,
+        next_cursor: listing.next_cursor,
+    })
+}
+
 pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_json::Value> {
+    let personal = id.strip_prefix("mine:");
+    let id = personal.unwrap_or(id);
     let handle = ctx.handle();
     let (every, mine, here) = companies_here(handle);
     let rows: Vec<Pending> = handle.conn().query(format!(
-        "SELECT {PENDING_FIELDS}, position FROM approval_step
+        "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS}, position FROM approval_step
          WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
-         AND (({WAITING}) OR (request.requested_by = type::record('app_user', $person)
-            AND ($every OR record::id(request.company ?? type::record('company', 'the')) IN $mine)
-            AND decision = NONE AND request.state = 'pending'))
-         ORDER BY position LIMIT 1"
+         AND {COMPANY} AND (({OPEN}) OR (({MINE}) AND ({CLOSED})))
+         ORDER BY position LIMIT 1; }}"
     )).bind(("id",id.to_owned())).bind(("person",ctx.principal().user.clone()))
         .bind(("every",every)).bind(("mine",mine)).bind(("here",here)).await?.take(0)?;
     let row = rows
         .first()
         .ok_or_else(|| AppError::not_found("approvals.no_such_step"))?;
-    shown(ctx, row).await
+    let mut card = shown(ctx, row).await?;
+    let open = row.state == "pending";
+    let withdraw = row.requester || (personal.is_some() && row.personal);
+    card["canWithdraw"] = (open && withdraw).into();
+    card["canReject"] = (open && !withdraw).into();
+    Ok(card)
 }
 
 /// Never use the policy threshold or the proposed input as display text.
@@ -371,12 +434,72 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
     let mut answer =
         serde_json::to_value(row).map_err(|_| AppError::internal("action.bad_output"))?;
     let words = words(ctx, row).await.unwrap_or_default();
+    let say = |key: &str| crate::i18n::say(ctx.language(), key, &[]);
+    let mut people = Vec::new();
+    let direct = (!row.on_delivery).then_some(&row.requested_by);
+    for name in row.prior.iter().chain(direct) {
+        let name = match name.as_str() {
+            "identity.the_machine" | "identity.a_script" => continue,
+            "identity.a_visitor" if row.visitor.is_some() => continue,
+            key if key.starts_with("identity.") && !key.contains('@') => say(key),
+            _ => name.clone(),
+        };
+        if !people.contains(&name) {
+            people.push(name);
+        }
+    }
+    if let Some(visitor) = &row.visitor {
+        people.push(say(visitor));
+    }
+    if row.unknown_origin || (row.legacy && people.is_empty()) {
+        people.push(say("approvals.unknown_origin"));
+    } else if people.is_empty() {
+        people.push(say("approvals.automatic"));
+    }
+    let requested = people.join(", ");
+    answer["requestedBy"] = requested.clone().into();
     answer["label"] = if words.is_empty() {
-        row.requested_by.clone()
+        requested
     } else {
-        format!("{words} · {}", row.requested_by)
+        format!("{words} · {requested}")
     }
     .into();
+    if let Some(key) = row.taken_back_by.as_deref()
+        && key.starts_with("identity.")
+        && !key.contains('@')
+    {
+        answer["takenBackBy"] = say(key).into();
+    }
+    if row.state != "pending" {
+        answer["canApprove"] = false.into();
+        answer["needsRole"] = serde_json::Value::Null;
+        return Ok(answer);
+    }
+    answer["canApprove"] = row.options.allowed.into();
+    let note = if let Some(role) = &row.options.missing {
+        let role = say(&format!("identity.role.{role}"));
+        Some(crate::i18n::say(
+            ctx.language(),
+            "approvals.missing_role",
+            &[("role", &role)],
+        ))
+    } else if let Some(others) = &row.options.alternatives {
+        Some(if others.is_empty() {
+            say("approvals.only_decider")
+        } else {
+            crate::i18n::say(
+                ctx.language(),
+                "approvals.can_decide",
+                &[("people", &others.join(", "))],
+            )
+        })
+    } else {
+        (!row.requester && !row.options.allowed).then(|| say("approvals.refuse_only"))
+    };
+    if let Some(note) = note {
+        answer["label"] =
+            format!("{} · {note}", answer["label"].as_str().unwrap_or_default()).into();
+    }
     Ok(answer)
 }
 

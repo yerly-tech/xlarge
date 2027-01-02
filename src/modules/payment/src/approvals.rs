@@ -47,5 +47,6 @@ pub fn definitions() -> Vec<EffectDef> {
                 WHERE (company ?? type::record('company', 'the')) = $company
                       AND currency = $input.currency;
         ",
+        stopped: "",
     }]
 }

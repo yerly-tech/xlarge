@@ -5,7 +5,8 @@ month, asked back, each expense a day, a category, the amount with its VAT,
 a note and the receipt; numbered MSR-2026-0001, one series per company,
 submitted, approved by
 somebody other than the claimant or sent back with a reason, and paid. The
-books are told when a claim is approved and when it is paid. Where the
+books are told when a claim is approved and when it is paid. The claim and
+VAT use the earlier of month end and approval, or approval for a closed month. Where the
 workspace has a model, a receipt's picture is read into an expense for its
 person to check.
 
@@ -14,7 +15,7 @@ person to check.
 | Edition | community |
 | Group | commercial |
 | Depends on | tax, products, partners, sales, invoice |
-| Schema version | 9 |
+| Schema version | 10 |
 
 ## The rules the database keeps
 

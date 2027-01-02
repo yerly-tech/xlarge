@@ -210,7 +210,10 @@ fn every_word_a_screen_names_is_in_every_dictionary() {
             let mut words = Vec::new();
             named(&screen, &mut words);
             for word in words {
-                if dictionary[word.as_str()].as_str().is_none() {
+                if dictionary[word.as_str()]
+                    .as_str()
+                    .is_none_or(|text| text.trim().is_empty())
+                {
                     missing.push(format!("{language}: {name}: {word}"));
                 }
             }

@@ -1,0 +1,1 @@
+- On an iPhone, "Sign out" and "Change server" lie inside the bar at the top, at the largest text size too, and no longer cover the server's name.

@@ -6,7 +6,13 @@
  * sends.
  */
 
-import type { Json } from "./protocol";
+import { isObject, type Json } from "./protocol";
+
+export function rowButtonActions(part: Json): readonly unknown[] {
+  return Array.isArray(part["buttons"])
+    ? part["buttons"].filter(isObject).map((button) => button["action"])
+    : [];
+}
 
 /** What a press on each kind of part sends. A kind that is not here, and an
  *  action its part does not name so, count as not pressed. */
@@ -19,6 +25,7 @@ const BY_A_PRESS: Readonly<Record<string, (part: Json) => readonly unknown[]>> =
   Field: (part) => (part["draft"] === true ? ["agents.draft"] : []),
   Form: (part) => [part["submit"]],
   Table: (part) => [
+    ...rowButtonActions(part),
     part["rowAction"],
     part["rowOpens"],
     part["move"],

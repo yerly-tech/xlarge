@@ -187,6 +187,8 @@ mod step_up_walks;
 mod subcontracting_walks;
 #[cfg(test)]
 mod supplier_bank_walks;
+#[cfg(test)]
+mod taken_back_walks;
 mod takeout;
 #[cfg(test)]
 mod takeout_walks;

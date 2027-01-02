@@ -1,0 +1,1 @@
+- A colleague who may change a purchase order can take it back to draft or cancel it while it waits for approval, also when somebody else sent it. The approval request ends in the same step and shows what happened to the order and who did it. The person who asked is told, and so is everybody who had signed or could decide.

@@ -1326,3 +1326,106 @@ async fn late_documents_date_claims_by_month() -> Result<()> {
     assert_eq!(late.listed.row.code, "MSR-2025-0001");
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_claim_and_vat_follow_the_open_month() -> Result<()> {
+    let ready = ready().await?;
+    ready.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2027-01-05T09:00:00Z").expect("test input"),
+    );
+    for (title, day) in [("Open", "2026-12-31"), ("Closed", "2027-01-05")] {
+        let claim = claims::create(
+            &ready.ada,
+            NewClaim {
+                title: title.into(),
+                period: Some("2026-12".into()),
+            },
+        )
+        .await?;
+        let claim = claims::add_line(
+            &ready.ada,
+            a_line(&claim, "2026-12-20", "travel", "120", Some("KDV20A")),
+        )
+        .await?;
+        let claim = claims::submit(&ready.ada, at(&claim)).await?;
+        let approved = claims::approve(&ready.manager, at(&claim)).await?;
+        let due = books_due(&ready.handle)
+            .await?
+            .into_iter()
+            .find(|one| one.reference == approved.listed.row.code)
+            .expect("test input");
+        assert_eq!((due.day.as_str(), due.vat), (day, d("20")));
+        assert_eq!(approved.listed.row.posted_on.as_deref(), Some(day));
+        assert_eq!(
+            approved.listed.row.approved_on.as_deref(),
+            Some("2027-01-05")
+        );
+        if title == "Open" {
+            ready
+                .handle
+                .conn()
+                .query("CREATE type::record('fiscal_period','2026-12') SET state='closed'")
+                .await?
+                .check()?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_approval_never_posts_in_the_future() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-10T09:00:00Z").expect("fixed"));
+    let claim = claims::create(
+        &ready.ada,
+        NewClaim {
+            title: "January".into(),
+            period: Some("2027-01".into()),
+        },
+    )
+    .await?;
+    let claim = claims::add_line(
+        &ready.ada,
+        a_line(&claim, "2027-01-08", "travel", "120", Some("KDV20A")),
+    )
+    .await?;
+    let claim = claims::submit(&ready.ada, at(&claim)).await?;
+    let approved = claims::approve(&ready.manager, at(&claim)).await?;
+    assert_eq!(approved.listed.row.posted_on.as_deref(), Some("2027-01-10"));
+    let due = books_due(&ready.handle).await?;
+    assert_eq!((due[0].day.as_str(), due[0].vat), ("2027-01-10", d("20")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_claim_keeps_three_places() -> Result<()> {
+    let ready = ready_in("KWD").await?;
+    ready
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-05T09:00:00Z").expect("fixed"));
+    let claim = claims::create(
+        &ready.ada,
+        NewClaim {
+            title: "Travel".into(),
+            period: Some("2026-12".into()),
+        },
+    )
+    .await?;
+    let claim = claims::add_line(
+        &ready.ada,
+        a_line(&claim, "2026-12-20", "travel", "1000", Some("KDV20A")),
+    )
+    .await?;
+    let claim = claims::submit(&ready.ada, at(&claim)).await?;
+    let approved = claims::approve(&ready.manager, at(&claim)).await?;
+    assert_eq!(approved.listed.row.currency, "KWD");
+    let due = books_due(&ready.handle).await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(
+        (due[0].day.as_str(), due[0].amount, due[0].vat),
+        ("2026-12-31", d("1000"), d("166.667"))
+    );
+    Ok(())
+}

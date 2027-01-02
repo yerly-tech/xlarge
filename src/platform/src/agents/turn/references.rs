@@ -202,6 +202,18 @@ impl References {
             .flatten()
     }
 
+    /// The name on an answer's reference: its own, or the one this run knows for
+    /// the same record by the person's words or by another answer. Words are
+    /// matched with the records of the person's companies alone, as the guard
+    /// reads them (`guard::Run::known_names`), and an answer was read as the
+    /// person: neither holds a name that is not theirs to see.
+    fn name_on(&self, kept: &Kept) -> Option<String> {
+        kept.name
+            .as_deref()
+            .or_else(|| self.named(kept.id.as_deref()?))
+            .map(str::to_string)
+    }
+
     /// The fields of a prepared write as the person reads them: a field that
     /// holds a record by its name, any other exactly as it will be stored
     /// (`Registry::field_holds`), and each with its form's label. The name of a
@@ -290,8 +302,8 @@ impl References {
             );
         }
         for (at, kept) in self.kept.iter().enumerate() {
-            let label = match &kept.name {
-                Some(name) => ReferenceLabel::Record { name: name.clone() },
+            let label = match self.name_on(kept) {
+                Some(name) => ReferenceLabel::Record { name },
                 None => ReferenceLabel::Answer {
                     action: kept.action.to_string(),
                     count: kept.count,
@@ -372,9 +384,8 @@ impl References {
     }
 
     /// A record reference (`@n` or a tool answer's `@tag.n`): the id, and the
-    /// display name when the person named the record. A set or a pattern is
-    /// not a record. The error does not carry the text, so a refusal cannot
-    /// echo it.
+    /// display name when this run knows one. A set or a pattern is not a
+    /// record. The error does not carry the text, so a refusal cannot echo it.
     pub(crate) fn record_of(&self, text: &str) -> Result<(String, Option<String>)> {
         if let Some(number) = tagged(text, 'n') {
             let name = number
@@ -397,7 +408,7 @@ impl References {
             .id
             .clone()
             .ok_or_else(|| AppError::new("agent.unclear_reference"))?;
-        Ok((id, kept.name.clone()))
+        Ok((id, self.name_on(kept)))
     }
 
     /// The value a pattern reference stands for, or a refusal.

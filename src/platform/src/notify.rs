@@ -15,6 +15,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
+use crate::books::LIVE_WAITS;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
 use crate::identity::Role;
@@ -199,6 +200,184 @@ pub async fn roles_to_tell(handle: &Handle, company: &str, roles: &[Role]) -> Re
         .collect())
 }
 
+/// A personal notice about an ordered list. The rule is scoped to the
+/// company and reader. Reading the notice never settles any of its items.
+pub struct ItemList {
+    pub rule: &'static str,
+    pub code: &'static str,
+    pub more_code: &'static str,
+    pub link: &'static str,
+    pub level: Level,
+}
+
+impl ItemList {
+    /// Each eligible member gets an independent receipt. When there are
+    /// none, tell the active workspace owners, even outside this company.
+    pub async fn tell_roles(
+        &self,
+        handle: &Handle,
+        company: &str,
+        roles: &[Role],
+        items: &[(&str, String)],
+    ) -> Result<()> {
+        let roles: Vec<_> = roles.iter().map(|role| role.as_str()).collect();
+        let mut response = handle.conn().query(
+            "LET $members = (SELECT VALUE record::id(id) FROM app_user
+                WHERE state='active' AND role IN $roles AND fn::in_company(id, type::record('company',$company)));
+             RETURN IF array::len($members) > 0 THEN $members ELSE
+                (SELECT VALUE record::id(id) FROM app_user WHERE state='active' AND role='owner') END")
+            .bind(("company",company.to_owned())).bind(("roles",roles)).await?;
+        let readers: Vec<String> = response.take(1)?;
+        // An owner who was covering a vacancy can hand it back.
+        handle
+            .conn()
+            .query(
+                "DELETE notification WHERE company=$company AND code IN $codes
+            AND rule != NONE AND user NOT IN $readers",
+            )
+            .bind(("company", company.to_owned()))
+            .bind(("codes", vec![self.code, self.more_code]))
+            .bind(("readers", readers.clone()))
+            .await?
+            .check()?;
+        for user in readers {
+            self.tell(handle, company, &user, items).await?;
+        }
+        Ok(())
+    }
+
+    /// Recheck keys and labels because the findings may already have changed.
+    /// Only additions ring again. Older workspaces can have several batches
+    /// for one reader, so keep keys already named in other batches there.
+    pub async fn tell(
+        &self,
+        handle: &Handle,
+        company: &str,
+        user: &str,
+        items: &[(&str, String)],
+    ) -> Result<()> {
+        let companies = crate::identity::companies_of(handle, user).await?;
+        let prefix = if companies.len() == 1 && companies[0] == company {
+            String::new()
+        } else {
+            format!(
+                "{} — ",
+                crate::identity::company_of(handle, company).await?.name
+            )
+        };
+        let rule = format!("{}:{company}:{user}", self.rule);
+        let mut response = handle
+            .conn()
+            .query(
+                "SELECT params.active AS active, created_at FROM notification
+            WHERE company=$company AND user=$user AND rule=$rule ORDER BY created_at",
+            )
+            .bind(("company", company.to_owned()))
+            .bind(("user", user.to_owned()))
+            .bind(("rule", rule.clone()))
+            .await?;
+        #[derive(SurrealValue)]
+        struct Batch {
+            active: Vec<String>,
+        }
+        let batches: Vec<Batch> = response.take(0)?;
+        let mut batches = batches.iter();
+        let current = batches.next();
+        let others: std::collections::BTreeSet<_> = batches
+            .flat_map(|b| &b.active)
+            .map(String::as_str)
+            .collect();
+        let keys: Vec<_> = items
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(|key| !others.contains(key))
+            .collect();
+        let old = current.map(|b| b.active.as_slice()).unwrap_or_default();
+        if keys.is_empty() && current.is_none() {
+            return Ok(());
+        }
+        // A settlement also edits the receipt. Check its previous keys before
+        // replacing it, and decide whether to ring using only live additions.
+        let result = handle
+            .guarded(format!(
+                "LET $live = ({LIVE_WAITS});
+                 LET $active = $live.document;
+                 LET $count = array::len($active);
+                 LET $fresh = array::any($active, |$key| $key NOT IN $old);
+                 LET $params = {{active: $active, prefix: $prefix,
+                     items: string::concat($prefix, array::join(array::slice($live.label, 0, 10), ', ')),
+                     more: IF $count > 10 THEN $count - 10 ELSE 0 END}};
+                 LET $code = IF $count > 10 THEN $more_code ELSE $single_code END;
+                 LET $written = IF $existing {{
+                     UPDATE notification SET params=$params, code=$code, about=$active[0],
+                         rule=IF $count = 0 THEN NONE ELSE $rule END,
+                         read_at=IF $count = 0 THEN read_at ?? time::now() ELSE IF $fresh THEN NONE ELSE read_at END
+                     WHERE company=$company AND user=$user AND rule=$rule AND params.active=$old
+                         AND ($count = 0 OR params != $params)
+                     RETURN {FIELDS}
+                 }} ELSE IF $count > 0 {{
+                     CREATE notification SET id=type::record('notification', $id),
+                         company=$company, user=$user, rule=$rule, code=$code,
+                         about=$active[0], params=$params, level=$level, link=$link RETURN {FIELDS}
+                 }} ELSE {{ [] }};
+                 RETURN IF $fresh THEN $written ELSE [] END;"
+            ))
+            .bind("company", company)
+            .bind("user", user)
+            .bind("rule", rule)
+            .bind("old", old)
+            .bind("existing", current.is_some())
+            .bind("keys", keys)
+            .bind("prefix", prefix)
+            .bind("more_code", self.more_code)
+            .bind("single_code", self.code)
+            .bind("level", self.level.as_str())
+            .bind("link", self.link)
+            .bind("id", crate::ids::new_id())
+            .run_block()
+            .await;
+        let written: Vec<Notification> = match result {
+            Ok(mut response) => response.answer()?,
+            Err(err) if err.code == "db.duplicate" => return Ok(()),
+            Err(err) => return Err(err),
+        };
+        for notice in written {
+            push(handle, &notice).await;
+        }
+        Ok(())
+    }
+
+    /// Inside the source record's event, release $item for $company.
+    /// The source supplies the ordered labels of the first ten $remaining keys.
+    pub(crate) fn settle(&self, labels: &str) -> String {
+        let Self {
+            code, more_code, ..
+        } = self;
+        format!("
+        FOR $notice IN (SELECT id, params.active AS pending FROM notification
+            WHERE company = $company AND code IN ['{code}', '{more_code}']
+                AND $item IN params.active) {{
+            LET $remaining = array::filter($notice.pending, |$doc| $doc != $item);
+            LET $count = array::len($remaining);
+            LET $items = ({labels});
+            IF $count = 0 OR array::len($items) = 0 {{
+                UPDATE $notice.id SET read_at = read_at ?? time::now(), rule = NONE, params.active = [];
+            }} ELSE {{
+                UPDATE $notice.id SET params.active = $remaining, about = $remaining[0],
+                    params.items = string::concat(params.prefix ?? '', array::join($items, ', ')),
+                    params.more = IF $count > 10 THEN $count - 10 ELSE 0 END,
+                    code = IF $count > 10 THEN '{more_code}' ELSE '{code}' END;
+            }};
+        }};")
+    }
+}
+
+async fn push(handle: &Handle, notice: &Notification) {
+    if let Err(err) = crate::web_push::deliver(handle, notice).await {
+        tracing::warn!(code = %err.code, "a notice was not pushed");
+    }
+}
+
 /// Raise one notification. Returns nothing when the same rule has already said
 /// the same thing about the same record, which is what keeps a bell useful.
 pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notification>> {
@@ -255,9 +434,7 @@ pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notif
             // The network is asked only when a browser is subscribed. Asking
             // before that would claim this process's egress and stop a test
             // that still has to stand one in (spec 178, B47).
-            if let Err(err) = crate::web_push::deliver(handle, &notice).await {
-                tracing::warn!(code = %err.code, "a notice was not pushed");
-            }
+            push(handle, &notice).await;
             Ok(Some(notice))
         }
         Ok(None) => Ok(None),
@@ -268,14 +445,10 @@ pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notif
     }
 }
 
-/// The notices this person reads: their own, and their role's where the notice
-/// is about no company or about one of this request's. Bind `company::bound`
-/// beside `$user` and `$roles`.
-const THEIRS: &str = "(user = $user OR (role IN $roles \
-     AND (company = NONE OR $xl_open = true OR company IN $xl_companies)))";
-
-/// [`THEIRS`] of those not read yet.
-const THEIRS_UNREAD: &str = "read_at IS NONE AND (user = $user OR (role IN $roles \
+/// Approval reasons belong to the document's company even when addressed
+/// to a single person. Recheck membership after a move between companies.
+const THEIRS: &str = "((user = $user AND !string::starts_with(code, 'approvals.notice.'))
+     OR ((user = $user OR role IN $roles)
      AND (company = NONE OR $xl_open = true OR company IN $xl_companies)))";
 
 /// What one person has not read yet: theirs, and their role's.
@@ -299,7 +472,7 @@ pub async fn unread_page(
             order_by: "id",
             sort_key: crate::page::SortKey::Id,
             newest_first: true,
-            filter: &[THEIRS_UNREAD],
+            filter: &[THEIRS, "read_at IS NONE"],
         },
         page,
         binds,
@@ -369,7 +542,14 @@ pub async fn messages_page(
     user_id: &str,
     page: &crate::page::Page,
 ) -> Result<crate::page::Listing<Sent>> {
-    crate::page::read(
+    let mut binds = vec![
+        ("user", serde_json::Value::String(user_id.to_string())),
+        ("roles", serde_json::json!([])),
+    ];
+    crate::company::extend_binds(handle, &mut binds);
+    // On the editor connection, as the two lists above: the row names who sent
+    // it, and a company session does not read people.
+    crate::page::read_editor(
         handle,
         crate::page::Source {
             table: "notification",
@@ -381,11 +561,14 @@ pub async fn messages_page(
             newest_first: true,
             // A message from one person to another is its conversation's
             // line in the Messages tab (spec 077), not a second line beside it.
-            filter: &["user = $user AND sender IS NOT NONE \
-                       AND (link IS NONE OR !string::starts_with(link, 'chat:'))"],
+            filter: &[
+                THEIRS,
+                "user = $user AND sender IS NOT NONE \
+                       AND (link IS NONE OR !string::starts_with(link, 'chat:'))",
+            ],
         },
         page,
-        vec![("user", serde_json::Value::String(user_id.to_string()))],
+        binds,
         |sent: &Sent| crate::page::Cursor::by_id(sent.id.clone()),
     )
     .await
@@ -405,7 +588,7 @@ pub async fn mark_all_read(handle: &Handle, user_id: &str, role: Role) -> Result
     let mut response = handle
         .guarded(format!(
             "UPDATE notification SET read_at = time::now()
-             WHERE {THEIRS_UNREAD}
+             WHERE {THEIRS} AND read_at IS NONE
              RETURN VALUE record::id(id)"
         ))
         .bind("xl_open", open)
@@ -460,7 +643,7 @@ pub async fn unread(handle: &Handle, user_id: &str, role: Role) -> Result<Vec<No
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM notification
-             WHERE {THEIRS_UNREAD}
+             WHERE {THEIRS} AND read_at IS NONE
              ORDER BY created_at DESC LIMIT 100"
         ))
         .bind(("xl_open", open))
@@ -596,12 +779,16 @@ pub async fn watch(
         let ours = value
             .get("role")
             .and_then(|v| v.as_str())
-            .is_some_and(|role| roles.iter().any(|mine| mine == role))
-            && value
-                .get("company")
-                .and_then(|v| v.as_str())
-                .is_none_or(|about| open || companies.iter().any(|mine| mine == about));
-        std::future::ready(mine || ours)
+            .is_some_and(|role| roles.iter().any(|mine| mine == role));
+        let here = value
+            .get("company")
+            .and_then(|v| v.as_str())
+            .is_none_or(|about| open || companies.iter().any(|mine| mine == about));
+        let approval = value
+            .get("code")
+            .and_then(|v| v.as_str())
+            .is_some_and(|code| code.starts_with("approvals.notice."));
+        std::future::ready((mine && !approval) || ((mine || ours) && here))
     }))
 }
 

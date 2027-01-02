@@ -47,3 +47,8 @@ Open **Refunds**, select the payment and check how much is left. A full refund, 
 For 15 lira, enter **15** or **15.00**. For refunds made by the provider, open the payment marked **Your decision is needed**. Saving your choice sends no more money. If usage changed, reopen the refund and check the latest activity.
 
 Only record a refund you already made in the provider’s panel. Saving here sends no money.
+- The order and the payment review list show the advance requested, received and still due. A refund increases the amount due until confirmation. If money arrives after a request closes, check the order and choose **Apply to order**. If the order has been cancelled or paid, review the receipt before returning it.
+- Payments on the advance invoice also count toward the order. If an edit brings the advance down to what you have received, the order confirms and the request closes. After you apply a late payment, the customer can pay the remaining balance. Receipts awaiting a refund on cancelled orders stay in the list.
+- Voiding a receipt removes it from the advance. A replacement counts once. If you entered a receipt before the payment was booked, check both amounts in payment review. Choose **Same payment** to count only the invoice receipt. Choose **Separate payment** if you received both. The amount above the open balance becomes customer credit.
+- If you change the order currency, you still see each amount in its original currency. Only payments in the order currency count toward the advance.
+- Choosing Same payment closes the card payment. It counts nothing toward the advance. You cannot undo this.

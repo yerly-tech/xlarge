@@ -205,6 +205,7 @@ async fn add_entry_posted(
     let made = crate::ledger::add_entry_posted(
         ctx,
         crate::model::NewEntry {
+            year_end: None,
             day: Some(day.to_string()),
             description: description.to_string(),
             lines: lines

@@ -27,6 +27,16 @@ fn leading_to<T: Serialize>(value: &T, id: &str) -> Result<serde_json::Value> {
 /// What each write is about, for the chain (spec 008).
 pub const SUBJECTS: &[SubjectDef] = &[
     SubjectDef {
+        action: "assets.carried",
+        kind: "fixed_asset",
+        id: "id",
+    },
+    SubjectDef {
+        action: "assets.catch_up",
+        kind: "fixed_asset",
+        id: "id",
+    },
+    SubjectDef {
         action: "assets.create",
         kind: "fixed_asset",
         id: "id",
@@ -211,16 +221,51 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
         ActionDef {
+            name: "assets.catch_up",
+            permission: "assets.admin",
+            kind: ActionKind::Write,
+            confirm: true,
+            script_safe: false,
+            summary: "Post the earlier missing months of this asset",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move { out(&plan::decide(&ctx, read::<At>(input)?, true).await?) })
+            },
+        },
+        ActionDef {
+            name: "assets.carried",
+            permission: "assets.admin",
+            kind: ActionKind::Write,
+            confirm: true,
+            script_safe: false,
+            summary: "Confirm that the earlier months are in the opening balances",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move { out(&plan::decide(&ctx, read::<At>(input)?, false).await?) })
+            },
+        },
+        ActionDef {
             name: "assets.depreciate",
             permission: "assets.admin",
             kind: ActionKind::Write,
             confirm: false,
             script_safe: false,
-            summary: "Tell the books one month's depreciation of every asset, once per asset and month: the month just ended unless one is named",
+            summary: "Post depreciation for the named month or all missing ended months",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    out(&plan::depreciate(&ctx, read::<Depreciating>(input)?).await?)
+                    let run = plan::depreciate(&ctx, read::<Depreciating>(input)?).await?;
+                    let mut answer = out(&run)?;
+                    if !run.waiting.is_empty() {
+                        let items = run
+                            .waiting
+                            .iter()
+                            .map(|w| format!("{} ({})", w.code, w.month))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        answer["said"] = serde_json::json!({"code":"assets.closed_months","waits":true,"params":{"items":items}});
+                    }
+                    Ok(answer)
                 })
             },
         },

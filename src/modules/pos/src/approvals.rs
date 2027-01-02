@@ -52,5 +52,6 @@ pub fn definitions() -> Vec<EffectDef> {
                 };
             };
         ",
+        stopped: "",
     }]
 }

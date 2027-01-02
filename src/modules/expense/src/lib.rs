@@ -176,20 +176,20 @@ mod tests {
         assert_eq!(shipped.len(), manifest.extends.surfaces.len());
     }
 
-    /// Draft numbering by year is schema version 9. The header and the README say
+    /// The posting date is schema version 10. The header and the README say
     /// the same number the module declares.
     #[test]
-    fn the_schema_header_and_the_readme_say_version_9() {
+    fn the_schema_header_and_the_readme_say_version_10() {
         let manifest = manifest().expect("module.toml");
-        assert_eq!(manifest.schema_version, 9);
+        assert_eq!(manifest.schema_version, 10);
         let header = SCHEMA.lines().next().unwrap_or("");
         assert!(
-            header.contains("schema version 9"),
+            header.contains("schema version 10"),
             "schema header: {header}"
         );
         let readme = include_str!("../README.md");
         assert!(
-            readme.contains("| Schema version | 9 |"),
+            readme.contains("| Schema version | 10 |"),
             "README still names another schema version"
         );
     }

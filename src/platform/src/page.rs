@@ -510,10 +510,31 @@ pub(crate) async fn read_ordered<T: SurrealValue>(
     read_with(handle, source, page, binds, cursor_of, ReadMode::Ordered).await
 }
 
+/// Prepare shared values once inside the same statement as an ordered page.
+pub(crate) async fn read_prepared<T: SurrealValue>(
+    handle: &Handle,
+    source: Source<'_>,
+    page: &Page,
+    binds: Vec<(&'static str, serde_json::Value)>,
+    prepare: &'static str,
+    cursor_of: impl Fn(&T) -> Cursor,
+) -> Result<Listing<T>> {
+    read_with(
+        handle,
+        source,
+        page,
+        binds,
+        cursor_of,
+        ReadMode::Prepared(prepare),
+    )
+    .await
+}
+
 enum ReadMode {
     Default,
     Editor,
     Ordered,
+    Prepared(&'static str),
 }
 
 async fn read_with<T: SurrealValue>(
@@ -646,20 +667,28 @@ async fn read_with<T: SurrealValue>(
     // used. A list's own search box is not the palette: a person asking for
     // the next page of what they found has to get it, so a page larger than
     // the palette's keeps the list's order and its cursor (spec 008).
-    let searching = !matches!(mode, ReadMode::Ordered)
+    let searching = !matches!(mode, ReadMode::Ordered | ReadMode::Prepared(_))
         && page.searched().is_some()
         && cursor.is_none()
         && page.limit() <= PALETTE_LIMIT;
     let timeout = crate::db::read_timeout_clause();
+    let prepare = match mode {
+        ReadMode::Prepared(prepare) => Some(prepare),
+        _ => None,
+    };
     let mut query = if searching {
         reading.conn().query(format!(
             "SELECT {} FROM {} {where_clause} LIMIT $limit {timeout}",
             source.fields, source.table,
         ))
     } else if source.sort_key == SortKey::Id && source.order_by == "id" {
-        reading
-            .conn()
-            .query(id_page(&source, &where_clause, direction, &timeout))
+        reading.conn().query(id_page(
+            &source,
+            &where_clause,
+            direction,
+            &timeout,
+            prepare,
+        ))
     } else {
         reading.conn().query(format!(
             "SELECT {} FROM {} {where_clause} ORDER BY {} {direction}{tiebreak} LIMIT $limit {timeout}",
@@ -707,11 +736,23 @@ async fn read_with<T: SurrealValue>(
 // Sorting by the projected string (record::id(id) AS id) sorts the
 // whole result. Order by the record itself so the scan can stop at the
 // probe. OMIT keeps this private sort column out of every response.
-fn id_page(source: &Source<'_>, filter: &str, direction: &str, timeout: &str) -> String {
-    format!(
+// `prepare` is the code's own words, and `&'static str` is what says so: the
+// parameters a page works out once, ahead of its rows.
+fn id_page(
+    source: &Source<'_>,
+    filter: &str,
+    direction: &str,
+    timeout: &str,
+    prepare: Option<&'static str>,
+) -> String {
+    let page = format!(
         "SELECT {}, id AS __page_id OMIT __page_id FROM {} {filter} ORDER BY __page_id {direction} LIMIT $limit {timeout}",
         source.fields, source.table
-    )
+    );
+    match prepare {
+        Some(prepare) => format!("RETURN {{ {prepare} RETURN {page}; }}"),
+        None => page,
+    }
 }
 
 #[cfg(test)]
@@ -737,7 +778,12 @@ mod tests {
                 newest_first: direction == "DESC",
                 filter: &[],
             };
-            let query = id_page(&source, "", direction, "");
+            let query = id_page(&source, "", direction, "", None);
+            assert_eq!(
+                id_page(&source, "", direction, "", Some("LET $who = 1;")),
+                format!("RETURN {{ LET $who = 1; RETURN {query}; }}"),
+                "a prepared page is the same page, and stops at the same probe"
+            );
             let plan: Option<String> = handle
                 .conn()
                 .query(format!("EXPLAIN {query}"))

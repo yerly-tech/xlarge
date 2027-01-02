@@ -55,6 +55,13 @@ impl SurfaceDef {
                     names.push(name.clone());
                 }
             }
+            if let Some(toml::Value::Array(buttons)) = component.properties.get("buttons") {
+                names.extend(
+                    buttons
+                        .iter()
+                        .filter_map(|button| button.get("action")?.as_str().map(str::to_owned)),
+                );
+            }
             for edit in edits(component) {
                 if let Some(toml::Value::String(from)) = edit.get("from") {
                     names.push(from.clone());

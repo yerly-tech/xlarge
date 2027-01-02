@@ -53,12 +53,35 @@ async fn apply_and_reconcile(
 }
 
 /// The events, functions and parameters this build defines in a workspace,
-/// read out of the files the binary carries.
+/// read out of the files the binary carries and the rules the platform writes.
 pub fn defined_by_this_build(product: &dyn Product) -> BTreeSet<(&'static str, String)> {
+    // A manifest that does not parse has stopped the build before this; the
+    // removal below asks again and stops on it.
+    defined_with(product, &taken_back_rules(product).unwrap_or_default())
+}
+
+/// What the platform puts behind a module's file (`[[taken_back]]`): the
+/// product's own modules, and those it mounts or carries.
+fn taken_back_rules(product: &dyn Product) -> Result<String> {
+    let mut rules: String = product
+        .manifests()?
+        .iter()
+        .map(|manifest| manifest.taken_back_rules())
+        .collect();
+    if let Some(mount) = product.mount() {
+        rules.push_str(&mount.taken_back_rules()?);
+    }
+    Ok(rules)
+}
+
+fn defined_with(product: &dyn Product, rules: &str) -> BTreeSet<(&'static str, String)> {
     use xlarge_platform::scan::{Token, surql_tokens};
     let word = |token: Option<&Token>, w: &str| matches!(token, Some(Token::Ident(found)) if found.eq_ignore_ascii_case(w));
-    let mut texts = vec![identity::SCHEMA];
+    // Named for a table of the ledger's: without the ledger it defines nothing.
+    let waits = xlarge_platform::books::wait_notices_rule();
+    let mut texts = vec![identity::SCHEMA, &waits];
     texts.extend(product.schema_texts());
+    texts.push(rules);
     let mut out = BTreeSet::new();
     for text in texts {
         let tokens = surql_tokens(text);
@@ -342,7 +365,7 @@ pub async fn remove_what_this_build_does_not_define(
     handle: &Handle,
     moment: Moment,
 ) -> Result<usize> {
-    let defined = defined_by_this_build(product);
+    let defined = defined_with(product, &taken_back_rules(product)?);
     let manifests = product.manifests()?;
     let keys: Vec<String> = manifests.iter().map(|m| m.key.clone()).collect();
     let info = described(handle, "INFO FOR DB".into()).await?;
