@@ -26,4 +26,4 @@ Für einen bestätigten Kundenauftrag reserviert das Lager, was in den Regalen l
 
 Geben Sie den Versandtag ein oder lassen Sie das Datum für heute frei. Für frühere Tage muss der Monat offen sein. Ist der laufende Monat geschlossen, wird die heutige Warenbewegung erfasst und die Buchung wartet auf die Wiedereröffnung. Das Rechnungsdatum bleibt unverändert. Prüfen Sie vor erneutem Speichern, ob eine spätere Inventur die Bewegung schon erfasst hat.
 
-Für einen anderen Auftrag reservierte Waren fehlen auf der Kommissionierliste.
+Für einen anderen Auftrag reservierte Waren fehlen auf der Kommissionierliste. Eine abgelaufene Charge oder eine nach ihrem Entnahmetag gilt nicht als frei und wird für keinen Auftrag reserviert.

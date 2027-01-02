@@ -205,7 +205,8 @@ async fn reserve(world: &World, id: &str) -> Result<delivery::OrderDelivery> {
 
 #[tokio::test]
 async fn a_confirmed_order_holds_what_is_free_and_never_more_than_the_shelves() -> Result<()> {
-    let world = ready().await?;
+    // All eighteen may be shipped: an expired batch is not held for anybody.
+    let world = with_lot_c("2026-12-01", "10").await?;
     let order = an_order(&world, "6").await?;
     let view = reserve(&world, &order.row.id).await?;
     let acid = &view.lines[0];
@@ -2797,6 +2798,59 @@ async fn goods_day_partial_hold() -> Result<()> {
     assert!(!left.shippable);
     delivery::ship_order(&world.ctx, &a.row.id).await?;
     Ok(())
+}
+
+/// Eight that may be shipped, all held for one order, and four that may not:
+/// the four are not free, so nobody else takes four of the eight.
+async fn only_the_good_ones_are_free(world: &World) -> Result<()> {
+    let a = an_order(world, "8").await?;
+    let b = an_order(world, "4").await?;
+    let held = reserve(world, &a.row.id).await?;
+    assert_eq!(held.lines[0].reserved, d("8"));
+    let offer = delivery::view(&world.handle, &b.row.id, "2026-10-02").await?;
+    assert!(offer.picks.is_empty(), "{:?}", offer.picks);
+    assert!(offer.all_held);
+    let offer = reserve(world, &b.row.id).await?;
+    assert_eq!(offer.lines[0].reserved, Decimal::ZERO);
+    assert!(offer.picks.is_empty(), "{:?}", offer.picks);
+    let err = delivery::ship_order(&world.ctx, &b.row.id)
+        .await
+        .expect_err("all of it is held");
+    assert_eq!(err.code, "stock.all_held");
+    // Nor by hand, from the batch the first order waits for.
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let by_hand =
+        |line: &str, qty: &str| serde_json::json!({"line":line,"lot":"A","from":"STOCK","qty":qty});
+    let err = registry
+        .call(
+            &world.ctx,
+            "stock.ship_line",
+            by_hand(&b.lines[0].row.id, "1"),
+        )
+        .await
+        .expect_err("held for the first order");
+    assert_eq!(err.code, "stock.over_reserved");
+    assert_eq!(err.params["free"], "0");
+    let note = delivery::ship_order(&world.ctx, &a.row.id).await?;
+    assert_eq!(
+        note.lines.iter().map(|line| line.qty).sum::<Decimal>(),
+        d("8")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_expired_batches_are_not_free() -> Result<()> {
+    only_the_good_ones_are_free(&with_lot_c("2026-09-01", "4").await?).await
+}
+
+/// A batch past its removal day is not shipped either.
+#[tokio::test]
+async fn goods_day_batches_past_removal_are_not_free() -> Result<()> {
+    let world = with_lot_c("2026-10-20", "4").await?;
+    removal_days(&world, 20).await?;
+    only_the_good_ones_are_free(&world).await
 }
 
 #[tokio::test]

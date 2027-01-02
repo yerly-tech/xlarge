@@ -26,4 +26,4 @@ For a confirmed sales order, stock sets aside what is on the shelves and draws u
 
 Enter the day the goods left or leave the date blank for today. A past date needs an open month. If this month is closed, today’s goods still move and the accounting entry waits until it reopens. The invoice keeps its own date. If a later count is shown, check whether it already included this movement before submitting again.
 
-The pick list leaves out goods held for another order.
+The pick list leaves out goods held for another order. An expired batch, or one past its removal day, is not free: it is not reserved for an order.

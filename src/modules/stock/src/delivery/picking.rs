@@ -187,12 +187,13 @@ pub(super) async fn pick_list(
                     }
                 }
                 physical = physical.min(crate::kits::kits_from(free, part.qty));
-                let shared = reserving::free_of(handle, &part.component, None, &order.company)
-                    .await?
-                    - used
-                        .get(&(part.component.clone(), None))
-                        .copied()
-                        .unwrap_or_default();
+                let shared =
+                    reserving::free_of(handle, &part.component, None, &order.company, today)
+                        .await?
+                        - used
+                            .get(&(part.component.clone(), None))
+                            .copied()
+                            .unwrap_or_default();
                 possible = possible.min(
                     state.reserved + crate::kits::kits_from(shared.max(Decimal::ZERO), part.qty),
                 );
@@ -251,8 +252,14 @@ pub(super) async fn pick_list(
         let shared = used
             .entry((product.clone(), shelf_variant.clone()))
             .or_default();
-        let free =
-            reserving::free_of(handle, product, shelf_variant.as_deref(), &order.company).await?;
+        let free = reserving::free_of(
+            handle,
+            product,
+            shelf_variant.as_deref(),
+            &order.company,
+            today,
+        )
+        .await?;
         let limit = state
             .to_ship
             .min(state.reserved + (free - *shared).max(Decimal::ZERO));

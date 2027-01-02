@@ -212,9 +212,17 @@ async fn ship(
                     WHERE product = $product AND variant = $variant
                       AND (sales_order.company ?? type::record('company', 'the')) = $move_company);
                  IF $held > 0dec AND $qty > $prior_hold {{
+                    -- A batch expired or past its removal day fulfils no
+                    -- hold: what is left is what may still be shipped, as
+                    -- the pick list counts it (`removal::may_ship`).
+                    LET $removal_days = type::record('stock_item', $pick.product).removal_days;
+                    LET $good_from = IF $removal_days = NONE OR $removal_days < 0 THEN $today
+                        ELSE time::format(type::datetime($today + 'T00:00:00Z')
+                            + duration::from_days($removal_days + 1), '%Y-%m-%d') END;
                     LET $left = math::sum(SELECT VALUE qty FROM stock_on_hand
                         WHERE product = $product AND variant = $variant AND owner = NONE
                           AND location.kind = 'internal'
+                          AND (lot = NONE OR lot.expires_on = NONE OR lot.expires_on >= $good_from)
                           AND (location.warehouse.company ?? type::record('company', 'the')) = $move_company);
                     IF $left < $held {{
                         THROW '{{\"code\":\"stock.over_reserved\",\"field\":\"qty\",\"params\":{{\"asked\":\"'

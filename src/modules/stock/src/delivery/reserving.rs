@@ -175,7 +175,10 @@ fn delivery_status(states: &[LineState]) -> &'static str {
     }
 }
 
-/// What one company's internal shelves have free for this product and size.
+/// What one company's internal shelves have free for this product and size on
+/// `today`: what may be shipped, less what is held. A batch that expired or is
+/// past its removal day is on the shelf and is nobody's to take, so it is not
+/// counted against a hold either.
 ///
 /// `variant` none is the product's default, the shelf a receipt of that default
 /// writes. `company` is the sales order's company (spec 189). Another company's
@@ -186,32 +189,34 @@ pub(super) async fn free_of(
     product: &str,
     variant: Option<&str>,
     company: &str,
+    today: &str,
 ) -> Result<Decimal> {
+    #[derive(Deserialize, SurrealValue)]
+    struct There {
+        qty: Decimal,
+        expires_on: Option<String>,
+        removal_days: Option<i64>,
+    }
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(
             "LET $product = type::record('product', $id);
              LET $company = type::record('company', $shelf_company);
-             -- An empty shelf has no row. `?? 0dec` over that empty set comes
-             -- back as an integer, and a decimal will not take one (the same
-             -- cast the cost read uses). A product that is only its default
-             -- variant, with nothing received, is that empty shelf.
-             LET $there = <decimal>((SELECT math::sum(qty) AS q FROM stock_on_hand
-                           WHERE product = $product AND location.kind = 'internal'
-                                 AND variant = IF ($variant ?? NONE) = NONE THEN NONE
-                                               ELSE type::record('product_variant', $variant) END
-                                 AND owner = NONE
-                                 AND (location.warehouse.company ?? type::record('company', 'the')) = $company
-                                 AND ($xl_open = true OR record::id(location.warehouse.company ?? type::record('company', 'the')) IN $xl_companies)
-                           GROUP ALL)[0].q ?? 0);
-             LET $held = <decimal>((SELECT math::sum(qty) AS q FROM stock_reservation
-                          WHERE product = $product
-                                AND variant = IF ($variant ?? NONE) = NONE THEN NONE
-                                              ELSE type::record('product_variant', $variant) END
-                                AND (sales_order.company ?? type::record('company', 'the')) = $company
-                          GROUP ALL)[0].q ?? 0);
-             RETURN $there - $held;",
+             SELECT qty, IF lot = NONE THEN NONE ELSE lot.expires_on END AS expires_on,
+                    type::record('stock_item', $id).removal_days AS removal_days
+                 FROM stock_on_hand
+                 WHERE product = $product AND location.kind = 'internal'
+                   AND variant = IF ($variant ?? NONE) = NONE THEN NONE
+                                 ELSE type::record('product_variant', $variant) END
+                   AND owner = NONE
+                   AND (location.warehouse.company ?? type::record('company', 'the')) = $company
+                   AND ($xl_open = true OR record::id(location.warehouse.company ?? type::record('company', 'the')) IN $xl_companies);
+             RETURN <decimal> math::sum(SELECT VALUE qty FROM stock_reservation
+                 WHERE product = $product
+                   AND variant = IF ($variant ?? NONE) = NONE THEN NONE
+                                 ELSE type::record('product_variant', $variant) END
+                   AND (sales_order.company ?? type::record('company', 'the')) = $company);",
         )
         .bind(("id", product.to_string()))
         .bind(("variant", variant.map(str::to_string)))
@@ -220,8 +225,14 @@ pub(super) async fn free_of(
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let free: Option<Decimal> = response.take(4).map_err(AppError::from)?;
-    Ok(free.unwrap_or_default())
+    let there: Vec<There> = response.take(2).map_err(AppError::from)?;
+    let held: Option<Decimal> = response.take(3).map_err(AppError::from)?;
+    let good: Decimal = there
+        .iter()
+        .filter(|row| crate::removal::may_ship(row.expires_on.as_deref(), row.removal_days, today))
+        .map(|row| row.qty)
+        .sum();
+    Ok(good - held.unwrap_or_default())
 }
 
 /// Hold this much more for one line of one size. Refused by the schema if it
@@ -281,13 +292,14 @@ pub async fn reserve_order(handle: &Handle, id: &str, today: &str) -> Result<Ord
         let mut take = needs;
         let mut components = Vec::new();
         if parts.is_empty() {
-            take = take.min(free_of(handle, &product, variant.as_deref(), &order.company).await?);
+            take = take
+                .min(free_of(handle, &product, variant.as_deref(), &order.company, today).await?);
             components.push(serde_json::json!({
                 "line": state.line, "product": product, "variant": variant, "units": "1"
             }));
         } else {
             for part in parts {
-                let free = free_of(handle, &part.component, None, &order.company).await?;
+                let free = free_of(handle, &part.component, None, &order.company, today).await?;
                 take = take.min(crate::kits::kits_from(free, part.qty));
                 components.push(serde_json::json!({
                     "line": format!("{}-kit-{}", state.line, part.component),
