@@ -2978,8 +2978,11 @@ const HEARD_WHILE_READ_ONLY: [(&str, &str, &str); 6] = [
 fn no_door_writes_in_a_read_only_module_without_being_named() {
     let mut open = BTreeSet::new();
     let mut heard = Vec::new();
+    // Inside the tree: a checkout in a folder named for a walk is no walk.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for path in product_sources() {
-        let name = path.to_string_lossy().replace('\\', "/");
+        let inside = path.strip_prefix(&root).expect("a file of the tree");
+        let name = format!("/{}", inside.to_string_lossy().replace('\\', "/"));
         if name.contains("/fixtures/") || name.contains("walk") || name.ends_with("tests.rs") {
             continue;
         }
