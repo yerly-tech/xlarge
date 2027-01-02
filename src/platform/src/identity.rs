@@ -214,7 +214,24 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// manual job requests. Waiting work can also recover older parent links.
 /// 121 distinguishes the execution principal of a queue pass from
 /// the accounts that asked for a subsequent approval or import.
-pub const SCHEMA_VERSION: u32 = 121;
+/// 122 checks indirect requesters and distinguishes missing setup history.
+/// 123 records the initiator separately from the people involved.
+/// 124 reserves distinct signatures for the remaining approval steps.
+/// 125 checks approval authority within the account’s apps.
+/// 126 counts only active, unlocked approval accounts.
+/// 127 carries earlier requesters and signers separately from setup authors.
+/// 128 separates refusal from reserving future approvals.
+/// 129 keeps approval participants through proposals and imports.
+/// 130 applies the platform app list to approvals.
+/// 131 reads approval authority once per page.
+/// 132 lets participants stop an open request after signing or losing app access.
+/// 133 requires a second participant for a continuing approval.
+/// 134 keeps decision reasons and notifies participants when a request stops.
+/// 135 keeps the import rows' index as it was: the recovery of older links
+/// reads rows by their own key, and an upgrade rebuilds no index for it.
+/// 136 ends a waiting request with the record it is about, when somebody who may
+/// change the record takes it back.
+pub const SCHEMA_VERSION: u32 = 136;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

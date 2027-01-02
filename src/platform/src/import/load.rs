@@ -212,6 +212,13 @@ async fn abandon(ctx: &Ctx, job: &str) -> Result<()> {
 /// The job as it now stands; and when nothing is left to send or settle, the
 /// file is removed, because the rows are in and a copy nobody needs leaks.
 pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
+    let_go(ctx, id, None).await
+}
+
+/// [`finish`], for a load that makes way for another one. `next` is the file
+/// that one is about to read: it may be this load's own, chosen again, and then
+/// it is held although no job names it yet.
+pub(super) async fn let_go(ctx: &Ctx, id: &str, next: Option<&str>) -> Result<Job> {
     let handle = ctx.handle();
     let now = job(handle, id).await?;
     if now.waiting > 0 {
@@ -237,8 +244,9 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
     };
     // One upload can be loaded through two different forms. The file is not
     // this job's to remove while another job still has rows to send from it.
+    let wanted = next == Some(file.as_str());
     let mut gone = false;
-    if !held_by_another(handle, &file, id).await? {
+    if !wanted && !held_by_another(handle, &file, id).await? {
         // The bytes first, the link after: a link dropped before the file was
         // removed would leave bytes nobody points at, and nothing to try
         // again. If the removal fails the link stays and the next step tries.
@@ -263,7 +271,8 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
         .guarded(
             "LET $job = type::record('import_job', $id);
              LET $made = (SELECT VALUE id FROM import_row
-                          WHERE job = $job AND state IN ['done', 'sent', 'unknown']
+                          WHERE job = $job AND (state IN ['done', 'sent']
+                              OR (state = 'unknown' AND !$all_refused))
                           ORDER BY id LIMIT 1);
              UPDATE $job SET file = NONE,
                  companies = IF companies = NONE AND claim != NONE
@@ -273,10 +282,14 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
              DELETE type::record('import_claim', [$job.action, $job.checksum]);",
         )
         .bind("id", id)
+        .bind(
+            "all_refused",
+            !now.cancelled && now.done + now.awaiting_approval + now.unknown == 0,
+        )
         .attempts(8)
         .run()
         .await?;
-    if !gone {
+    if !gone && !wanted {
         // Asked again now that this job has let go, and after that release is
         // committed. The first answer was read before it let go, which is how
         // two jobs finishing at the same moment each read the other still

@@ -139,8 +139,11 @@ async fn deliver(ctx: &Ctx, event: Event) -> Result<()> {
                     .filter_map(|id| id.as_str().map(str::to_owned)),
             );
         }
+        let origin = ctx
+            .clone()
+            .with_missing_history(!row["asked_by"].is_array() || version.authors.is_none());
         match execute(
-            ctx,
+            &origin,
             script,
             &version,
             event.payload.clone(),

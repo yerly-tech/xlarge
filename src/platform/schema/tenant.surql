@@ -807,6 +807,9 @@ DEFINE FIELD OVERWRITE updated_by ON branding TYPE option<string>;
 -- infrastructure table belongs with the other infrastructure tables, made by the
 -- migration, before anything can write to it.
 DEFINE TABLE OVERWRITE _outbox SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE approval_chain ON _outbox TYPE option<array<string>> READONLY;
+DEFINE FIELD OVERWRITE triggered_by ON _outbox TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE unknown_origin ON _outbox TYPE option<bool> READONLY;
 
 -- `<module>.<what_happened>`, in the past tense: `stock.received`.
 DEFINE FIELD OVERWRITE name ON _outbox TYPE string ASSERT string::len($value) > 0;
@@ -1077,6 +1080,10 @@ DEFINE EVENT OVERWRITE approval_policy_version_moves ON TABLE approval_policy
 
 -- One thing waiting to be decided.
 DEFINE TABLE OVERWRITE approval_request SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE approval_chain ON approval_request TYPE option<array<string>> READONLY;
+DEFINE FIELD OVERWRITE triggered_by ON approval_request TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE automated ON approval_request TYPE option<bool> READONLY;
+DEFINE FIELD OVERWRITE unknown_origin ON approval_request TYPE option<bool> READONLY;
 
 DEFINE FIELD OVERWRITE subject ON approval_request TYPE string
     ASSERT string::len($value) > 0;
@@ -1092,8 +1099,8 @@ DEFINE FIELD OVERWRITE amount ON approval_request TYPE option<decimal>;
 -- through.
 DEFINE FIELD OVERWRITE requested_by ON approval_request TYPE record<app_user>;
 -- Version 119: who asked for the write this request came out of, the first to
--- ask first, as deep as it goes. NONE where nobody but its own asker had a hand
--- in it, and on every request from before.
+-- ask first, as deep as it goes. Since 122 an empty list is explicit.
+-- NONE is an older request which may need link recovery.
 -- Version 121. A pass retains its authority. Its caller is not an additional asker.
 DEFINE FIELD OVERWRITE on_delivery ON approval_request TYPE option<bool> READONLY;
 -- Version 120 adds missing legacy links without unlocking the original list.
@@ -1192,11 +1199,20 @@ DEFINE FIELD OVERWRITE decided_by ON approval_step TYPE option<record<app_user>>
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE decision ON approval_step TYPE option<string>
     ASSERT $value = NONE OR $value IN ['approved', 'rejected'];
+DEFINE FIELD OVERWRITE reason ON approval_step TYPE option<string>;
+DEFINE FIELD OVERWRITE only_decider ON approval_step TYPE option<bool>;
 DEFINE FIELD OVERWRITE decided_at ON approval_step TYPE option<datetime>;
 -- Whose lent authority decided it, when the decider's own did not reach (spec
 -- 025): the lender, named beside the delegate, never instead of them.
 DEFINE FIELD OVERWRITE on_behalf_of ON approval_step TYPE option<record<app_user>>
     ASSERT $value = NONE OR record::exists($value);
+
+-- Version 136: the record whose own write ended this request, and what became of
+-- it. Whoever may change a record may take it back, and its request ends
+-- because of that: neither a refusal nor the asker's withdrawal.
+DEFINE FIELD OVERWRITE taken_back ON approval_step TYPE option<record>;
+DEFINE FIELD OVERWRITE taken_back_as ON approval_step TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['taken_back', 'cancelled'];
 
 DEFINE INDEX OVERWRITE approval_step_order ON approval_step FIELDS request, position UNIQUE;
 
@@ -1235,6 +1251,169 @@ DEFINE FUNCTION OVERWRITE fn::in_company($person: record<app_user>, $company: re
       ELSE { array::len((SELECT VALUE id FROM company)) <= 1 };
 };
 
+-- Roles are nested. At each rank there must be at least as many people
+-- at or above it as there are steps at or above it. A loan cannot add a
+-- person: the lender could sign in person and both signatures are spent.
+DEFINE FUNCTION OVERWRITE fn::missing_rank($people: array, $needs: array, $spent: array) -> int {
+    FOR $rank IN array::sort::desc(array::distinct($needs)) {
+        IF array::len(array::filter($people, |$p| $p.rank >= $rank AND $p.id NOT IN $spent))
+            < array::len(array::filter($needs, |$n| $n >= $rank)) { RETURN $rank };
+    };
+    RETURN 0;
+};
+
+-- Identity migration supplies entitlement::PLATFORM when applying this file.
+DEFINE FUNCTION OVERWRITE fn::platform_apps() -> array {
+    RETURN /* PLATFORM */ [];
+};
+
+-- One snapshot per inbox read. No membership means the sole company
+-- only, just as in fn::in_company. A decision takes a fresh snapshot.
+DEFINE FUNCTION OVERWRITE fn::approval_roster() -> object {
+    LET $companies = (SELECT VALUE id FROM company LIMIT 2);
+    LET $fallback = IF array::len($companies) = 1 THEN $companies ELSE [] END;
+    LET $members = (SELECT user, array::group(company) AS companies FROM company_member GROUP BY user);
+    LET $by_user = object::from_entries($members.map(|$m| [record::id($m.user), $m.companies]));
+    LET $people = (SELECT id, fn::role_rank(role) AS rank, email, modules,
+            $by_user[record::id(id)] ?? $fallback AS companies FROM app_user
+        WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now()) ORDER BY email);
+    LET $loans = (SELECT delegate AS person, lender, created_at FROM approval_delegation
+        WHERE ended_at = NONE AND starts_at <= time::now() AND ends_at > time::now()
+        ORDER BY created_at);
+    RETURN { people: $people, loans: $loans };
+};
+
+-- A refusal can only use the viewer's own rank or a loan to them.
+-- Reserve the full roster for cards that actually make the page.
+DEFINE FUNCTION OVERWRITE fn::viewer_authority($roster: object, $viewer: record<app_user>) -> object {
+    LET $loans = array::filter($roster.loans, |$loan| $loan.person = $viewer);
+    LET $people = array::filter($roster.people, |$p| $p.id = $viewer OR $p.id IN $loans.lender);
+    RETURN { people: $people, loans: $loans };
+};
+
+-- Each choice consumes a person and, when needed, the authority lent
+-- to them. Keep the direct requester out even when no choice remains.
+DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $action: string,
+    $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array, $refuse: bool, $continuing: bool, $roster: object) -> object {
+    LET $needs = $roles.map(|$role| fn::role_rank($role));
+    LET $later = array::slice($needs, 1);
+    LET $app = string::split($action, '.')[0];
+    LET $platform = $app IN fn::platform_apps();
+    -- Stopping one's own work needs neither app access nor an unused signature.
+    -- This personal right cannot be lent.
+    LET $participants = array::union($behind, $held);
+    LET $eligible = array::filter($roster.people, |$p| $company IN $p.companies AND (
+        ($refuse AND $p.id IN $participants)
+        OR ($p.rank > 1 AND ($platform OR $p.modules = NONE OR $app IN $p.modules)
+            AND $p.id NOT IN $held)));
+    -- A signer running an approved write is the next request's nominal
+    -- asker. Prefer anyone else, even the first asker, before that signer.
+    LET $without = array::filter($eligible, |$p| $p.id != $direct);
+    LET $people = IF $refuse OR ($continuing AND fn::missing_rank($without, $needs, []) > 0)
+        THEN $eligible ELSE $without END;
+    -- A refusal ends the whole request. Any one outstanding role suffices.
+    LET $missing = IF $refuse THEN 0 ELSE fn::missing_rank($people, $needs, []) END;
+    IF $missing > 0 {
+        RETURN { choices: [], missing: array::filter($roles, |$role| fn::role_rank($role) = $missing)[0] }
+    };
+    LET $others = array::filter($people, |$p| $p.id NOT IN $behind);
+    LET $pool = IF $refuse OR fn::missing_rank($others, $needs, []) != 0 THEN $people ELSE $others END;
+    LET $rank = IF $refuse THEN math::min($needs) ELSE $needs[0] END;
+    LET $own = array::filter($pool, |$p| $p.rank >= $rank OR ($refuse AND $p.id IN $participants));
+    LET $lower = array::filter($pool, |$p| $p.rank < $rank AND ($refuse = false OR $p.id NOT IN $participants));
+    LET $loans = array::filter($roster.loans, |$loan| $loan.person IN $lower.id
+        AND $loan.lender IN $own.id AND $loan.lender NOT IN $participants);
+    LET $possible = array::concat($own.map(|$p| { person: $p.id }), $loans);
+    IF $refuse OR array::len($later) = 0 { RETURN { choices: $possible } };
+    LET $safe = array::filter($possible, |$c| fn::missing_rank($pool, $later, [$c.person, $c.lender]) = 0);
+    LET $independent = array::filter($safe, |$c| $c.person NOT IN $behind);
+    RETURN { choices: IF array::len($independent) > 0 THEN $independent ELSE $safe END };
+};
+
+DEFINE FUNCTION OVERWRITE fn::held_steps($r: record<approval_request>, $step: record<approval_step>) -> array {
+    LET $done = (SELECT decided_by, on_behalf_of FROM approval_step
+        WHERE request = $r AND id != $step AND decided_by != NONE);
+    RETURN array::concat($done.decided_by, $done.on_behalf_of);
+};
+
+DEFINE FUNCTION OVERWRITE fn::behind($r: record<approval_request>) -> array {
+    IF $r.automated = NONE { RETURN IF $r.on_delivery = true THEN [] ELSE [$r.requested_by] END };
+    LET $prior = ($r.approval_chain ?? []).map(|$who| type::record('app_user', $who));
+    RETURN IF $r.triggered_by = NONE THEN $prior
+        ELSE array::union($prior, [type::record('app_user', $r.triggered_by)]) END;
+};
+
+-- A later request inherits earlier askers and signatures, independently
+-- of the wider list that credits rule authors and script setup.
+DEFINE FUNCTION OVERWRITE fn::prior_signers($r: record<approval_request>) -> array {
+    RETURN SELECT VALUE decided_by FROM approval_step
+        WHERE request = $r AND decision = 'approved' ORDER BY position;
+};
+
+DEFINE FUNCTION OVERWRITE fn::approval_chain($r: record<approval_request>) -> array {
+    RETURN array::union(fn::behind($r), fn::prior_signers($r)).map(|$p| record::id($p));
+};
+
+-- Accepting one's own proposal or loading one's own import is still
+-- a direct request. The exception needs another participant in the chain.
+DEFINE FUNCTION OVERWRITE fn::continuing_approval($person: string, $chain: array) -> bool {
+    RETURN $person IN $chain AND array::len(array::distinct($chain)) > 1;
+};
+
+DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: record<approval_step>, $refuse: bool, $roster: object) -> object {
+    -- A decision event sees the row after the write. Include that step in
+    -- the work still to do and omit it from signatures already spent.
+    LET $open = (SELECT id, needs_role, position FROM approval_step
+        WHERE request = $r AND (decision = NONE OR id = $step) ORDER BY position);
+    IF $open[0].id != $step { RETURN { choices: [] } };
+    LET $direct = IF $r.automated = true OR $r.on_delivery = true THEN NONE ELSE $r.requested_by END;
+    RETURN fn::approval_choices($r.company ?? company:the, $r.action, $open.needs_role,
+        fn::held_steps($r, $step), $direct, fn::behind($r), $refuse,
+        $direct != NONE AND fn::continuing_approval(record::id($direct), $r.approval_chain ?? []), $roster);
+};
+
+DEFINE FUNCTION OVERWRITE fn::approval_card($r: record<approval_request>, $step: record<approval_step>, $viewer: record<app_user>, $roster: object) -> object {
+    LET $yes = fn::step_choices($r, $step, false, $roster);
+    LET $names = IF $viewer IN fn::behind($r)
+        AND ($r.automated = true OR $r.requested_by != $viewer OR fn::continuing_approval(record::id($viewer), $r.approval_chain ?? []))
+        THEN array::filter($yes.choices.person, |$one| $one != $viewer).map(|$one| fn::named($one))
+        ELSE NONE END;
+    RETURN { allowed: $viewer IN $yes.choices.person, missing: $yes.missing, alternatives: $names };
+};
+
+-- The step and its notices commit together, including a withdrawal made
+-- from the document itself. Reconstruct the current choices before the
+-- decision just as the authority check does.
+DEFINE EVENT OVERWRITE approval_stopped ON TABLE approval_step
+    WHEN $event = 'UPDATE' AND $before.decision = NONE AND $after.decision = 'rejected'
+    THEN {
+        LET $r = $after.request;
+        LET $company = $r.company ?? company:the;
+        LET $behind = fn::behind($r);
+        LET $record = $after.taken_back_as;
+        LET $withdrawn = $record = NONE AND $after.decided_by IN $behind;
+        LET $waited = IF $withdrawn OR $record != NONE THEN array::union(fn::prior_signers($r),
+            fn::step_choices($r, $after.id, false, fn::approval_roster()).choices.person)
+            ELSE [] END;
+        -- A record taken back concerns both sides: whoever asked, and
+        -- whoever had signed or was waited for.
+        LET $people = IF $record != NONE THEN array::union($behind, $waited)
+            ELSE IF $withdrawn THEN $waited ELSE $behind END;
+        FOR $person IN array::distinct($people) {
+            IF $person != $after.decided_by AND record::exists($person) AND fn::in_company($person, $company) {
+                CREATE type::record('notification', record::id($after.id) + '-' + record::id($person)) SET
+                    user = record::id($person), sender = record::id($after.decided_by),
+                    company = record::id($company), link = 'approvals.waiting',
+                    code = IF $record = 'cancelled' THEN 'approvals.notice.cancelled'
+                        ELSE IF $record != NONE THEN 'approvals.notice.taken_back'
+                        ELSE IF $withdrawn THEN 'approvals.notice.withdrawn'
+                        ELSE IF $after.reason != NONE THEN 'approvals.notice.refused'
+                        ELSE 'approvals.notice.rejected' END,
+                    params = { reason: $after.reason ?? '', subject: $r.subject }
+            }
+        }
+    };
+
 -- The rule the previous system kept in one `if`, kept here instead.
 --
 -- An event rather than an `ASSERT`, for two reasons. An `ASSERT` sees only
@@ -1242,12 +1421,19 @@ DEFINE FUNCTION OVERWRITE fn::in_company($person: record<app_user>, $company: re
 -- (`ADR 0014` idiom 12). And an `ASSERT` on an `option` does not run at all
 -- when the value is NONE (idiom 13), which is exactly the shape the legacy's
 -- NULL slipped through.
+--
+-- A step that says its record was taken back is held to that instead, below.
 DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE approval_step
     WHEN $event != "DELETE" AND $after.decided_by != NONE
+        AND $after.taken_back = NONE AND $after.taken_back_as = NONE
     THEN {
         -- Segregation of duties (docs/invariants.md 128). The asker cannot be
         -- the decider, whatever their role would otherwise allow.
-        IF $after.decided_by = $after.request.requested_by {
+        LET $behind = fn::behind($after.request);
+        LET $choices = fn::step_choices($after.request, $after.id, $after.decision = 'rejected', fn::approval_roster()).choices;
+        LET $valid = array::filter($choices, |$c| $c.person = $after.decided_by
+            AND $c.lender = $after.on_behalf_of);
+        IF $after.decided_by IN $behind AND array::len($valid) = 0 {
             THROW '{"code":"approvals.asker_cannot_decide","field":"decidedBy","params":{"role":"'
                 + 'identity.role.' + $after.needs_role + '"}}'
         };
@@ -1255,6 +1441,14 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
         LET $company = $after.request.company ?? type::record('company', 'the');
         IF fn::in_company($after.decided_by, $company) = false {
             THROW '{"code":"approvals.of_another_company","field":"decidedBy"}'
+        };
+        -- A refusal has already proved authority over one open role or
+        -- ownership of the trigger. It spends no further signature.
+        IF $after.decision = 'rejected' {
+            IF array::len($valid) = 0 {
+                THROW '{"code":"approvals.not_senior_enough","field":"decidedBy"}'
+            };
+            RETURN NONE
         };
         -- Senior enough for this step (docs/invariants.md 127). In Rust in the
         -- previous system, and the invariant list says plainly that no database
@@ -1274,7 +1468,7 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
             IF fn::role_rank($decider.role) >= fn::role_rank($after.needs_role) {
                 THROW '{"code":"approvals.no_lent_authority_needed","field":"onBehalfOf"}'
             };
-            IF $after.on_behalf_of = $after.request.requested_by {
+            IF $after.on_behalf_of IN $behind {
                 THROW '{"code":"approvals.asker_cannot_decide","field":"onBehalfOf","params":{"role":"'
                     + 'identity.role.' + $after.needs_role + '"}}'
             };
@@ -1299,16 +1493,77 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
         };
         -- And nobody holds two steps of one request: not in person, not
         -- through what they lent.
-        LET $held = array::concat(
-            (SELECT VALUE decided_by FROM approval_step
-             WHERE request = $after.request AND id != $after.id AND decided_by != NONE),
-            (SELECT VALUE on_behalf_of FROM approval_step
-             WHERE request = $after.request AND id != $after.id AND on_behalf_of != NONE)
-        );
+        LET $held = fn::held_steps($after.request, $after.id);
         LET $mine = IF $after.on_behalf_of = NONE THEN [$after.decided_by]
                     ELSE [$after.decided_by, $after.on_behalf_of] END;
         IF array::len(array::intersect($held, $mine)) > 0 {
             THROW '{"code":"approvals.one_person_one_step","field":"decidedBy"}'
+        };
+        IF array::len($valid) = 0 {
+            THROW '{"code":"approvals.not_senior_enough","field":"decidedBy"}'
+        };
+    };
+
+-- Whoever may change a record may take it back, and its waiting request ends
+-- with it. One road for every module: the record's table carries
+-- `taken_back` ({ request, by, how }), the module's write sets it as the record
+-- leaves its wait, and the event the platform puts on that table
+-- (`[[taken_back]]` in its module.toml, docs/module-contract.md) asks this function which step
+-- ends, and ends it with its request in the same transaction. The function
+-- judges and writes nothing, as every function here.
+--
+-- `$left` says that this write took the record out of its wait.
+-- The mark is refused in any other write, so a mark that names a request is the
+-- proof that the request ended where the mark was written. That is why a mark
+-- naming a request still open is never left behind: one this function cannot
+-- end is refused.
+DEFINE FUNCTION OVERWRITE fn::record_taken_back($before: option<object>, $after: object, $left: bool,
+    $action: string, $permission: string) -> option<record<approval_step>> {
+    LET $mark = $after.taken_back;
+    IF $left != true OR $mark.request = NONE OR $mark.request != $before.request
+        OR $mark.how NOT IN ['taken_back', 'cancelled'] {
+        THROW '{"code":"approvals.not_taken_back"}'
+    };
+    -- Somebody of the record's company who may change it: by their role, or by
+    -- this very permission added to their account, in an app they may open.
+    LET $who = (SELECT role, state, added, modules FROM $mark.by)[0];
+    LET $app = string::split($permission, '.')[0];
+    IF $who = NONE OR $who.state != 'active'
+        OR fn::in_company($mark.by, $before.company ?? company:the) = false
+        OR (fn::role_rank($who.role) <= 1 AND $permission NOT IN ($who.added ?? []))
+        OR ($who.modules != NONE AND $app NOT IN $who.modules) {
+        THROW '{"code":"approvals.cannot_take_back"}'
+    };
+    LET $r = (SELECT id, state, action, about FROM type::record('approval_request', $mark.request))[0];
+    -- A record may wait on a request that is gone or already ended. It is taken
+    -- back all the same, and nothing is left to end.
+    IF $r = NONE OR $r.state != 'pending' { RETURN NONE };
+    IF $r.action != $action OR $r.about != record::id($after.id) {
+        THROW '{"code":"approvals.not_taken_back"}'
+    };
+    RETURN (SELECT VALUE id FROM approval_step
+        WHERE request = $r.id AND decision = NONE ORDER BY position LIMIT 1)[0];
+};
+
+-- A step ends this way only while its request waits and only when the record the
+-- request is about carries the mark of it: who, how, and this very request.
+-- The step is written before its request is resolved, so a mark from an earlier
+-- write finds its request ended and opens nothing.
+DEFINE EVENT OVERWRITE approval_step_ends_with_its_record ON TABLE approval_step
+    WHEN $event != "DELETE" AND ($after.taken_back != NONE OR $after.taken_back_as != NONE)
+    THEN {
+        LET $r = (SELECT id, state, about, company FROM $after.request)[0];
+        LET $mark = IF $after.taken_back = NONE THEN NONE
+            ELSE (SELECT VALUE taken_back FROM $after.taken_back)[0] END;
+        IF $mark = NONE OR $r.state != 'pending' OR $after.decision != 'rejected'
+            OR $after.on_behalf_of != NONE
+            OR record::id($after.taken_back) != $r.about
+            OR $mark.request != record::id($r.id)
+            OR $mark.by != $after.decided_by OR $mark.how != $after.taken_back_as {
+            THROW '{"code":"approvals.not_taken_back"}'
+        };
+        IF fn::in_company($after.decided_by, $r.company ?? company:the) = false {
+            THROW '{"code":"approvals.of_another_company","field":"decidedBy"}'
         };
     };
 
@@ -1380,6 +1635,7 @@ DEFINE TABLE OVERWRITE import_claim SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE at ON import_claim TYPE datetime DEFAULT time::now();
 
 DEFINE TABLE OVERWRITE import_job SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE unknown_origin ON import_job TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE action ON import_job TYPE string READONLY
     ASSERT string::len($value) > 0;
 -- The file, until the job has nothing left to send or is given up; then NONE,
@@ -1408,10 +1664,13 @@ DEFINE FIELD OVERWRITE claim ON import_job TYPE option<string>;
 -- Version 119: who asked for the start, when it waited for a yes and so ran
 -- as somebody else. They asked for every row of the job.
 -- Version 121. A pass retains its authority. Its caller is not an additional asker.
+-- Last legacy row checked. A negative cursor means the job is complete.
+DEFINE FIELD OVERWRITE ancestry_after ON import_job TYPE option<int>;
 DEFINE FIELD OVERWRITE on_delivery ON import_job TYPE option<bool> READONLY;
 -- Version 120 adds missing legacy links without unlocking the original list.
 DEFINE FIELD OVERWRITE recovered_askers ON import_job TYPE option<array<record<app_user>>>
     ASSERT $before = NONE OR $value = $before;
+DEFINE FIELD OVERWRITE approval_chain ON import_job TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE asked_before ON import_job TYPE option<array<record<app_user>>> READONLY;
 -- Version 109: the companies the start resolved, the ones whose people see
 -- and handle the job: a person sees it when they may read every one. Empty for
@@ -2972,6 +3231,9 @@ DEFINE INDEX OVERWRITE automation_run_once ON automation_run FIELDS rule, event_
 -- The next pass of `automation.due` runs them. The record is JSON, bounded,
 -- and the row is deleted once that pass has considered it.
 DEFINE TABLE OVERWRITE automation_wait SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE approval_chain ON automation_wait TYPE option<array<string>> READONLY;
+DEFINE FIELD OVERWRITE triggered_by ON automation_wait TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE unknown_origin ON automation_wait TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE model ON automation_wait TYPE string
     ASSERT $value = /^[a-z][a-z0-9_]{0,40}$/;
 DEFINE FIELD OVERWRITE record_id ON automation_wait TYPE string
@@ -3371,6 +3633,7 @@ DEFINE FIELD OVERWRITE reason ON proposal TYPE string READONLY
 DEFINE FIELD OVERWRITE proposed_by ON proposal TYPE record<app_user> READONLY
     ASSERT record::exists($value);
 -- Who asked for the work the agent was carrying out (version 119).
+DEFINE FIELD OVERWRITE approval_chain ON proposal TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE asked_before ON proposal TYPE option<array<record<app_user>>> READONLY;
 DEFINE FIELD OVERWRITE lending ON proposal TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE connector ON proposal TYPE option<string> READONLY;

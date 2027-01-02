@@ -23,6 +23,7 @@ static EFFECTS: [approval::EffectDef; 1] = [approval::EffectDef {
     subject: "purchase.order",
     summary: "Approve the order",
     body: "CREATE posted SET what = $about, by = $decider;",
+    stopped: "",
 }];
 
 /// Two companies, the workspace's first and `south`; an owner and a manager in
@@ -755,5 +756,17 @@ async fn routing_old_mail_request_cannot_change_a_different_company() -> Result<
             code: "approvals.write_company_changed".into()
         }
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_companys_owner_cannot_block_a_machine_decision() -> Result<()> {
+    let (db, handle) = ready("owner").await?;
+    let first = signed_in(&db, &handle, "first.owner@example.com").await?;
+    let south = signed_in(&db, &handle, "south.owner@example.com").await?;
+    let step = asked(&first.as_script("robot", vec![]), &handle, None).await?;
+    assert_eq!(waits(&south).await?, 0);
+    assert_eq!(waits(&first).await?, 1);
+    approval::decide(&first, &EFFECTS, &step, "approved").await?;
     Ok(())
 }

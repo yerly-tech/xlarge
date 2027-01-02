@@ -465,7 +465,7 @@ pub async fn tick(ctx: &Ctx, registry: &Registry, timezone: &str, runner: &str) 
             continue;
         };
         let input = claimed.input.clone().unwrap_or(serde_json::json!({}));
-        let run = ctx.for_delivery(claimed.running_askers.unwrap_or_default());
+        let run = ctx.for_delivery(claimed.running_askers.unwrap_or_default(), None);
         let outcome = registry.dispatch(&run, &claimed.action, input).await;
         match &outcome {
             Ok(did) if did.approval.is_some() => {

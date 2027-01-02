@@ -81,6 +81,8 @@ pub struct Proposal {
     /// Who asked for the write this was proposed from inside of, when there
     /// was one: an agent carrying on somebody else's import.
     pub asked_before: Vec<String>,
+    #[serde(skip)]
+    pub(crate) participants: Vec<String>,
 }
 
 impl Proposal {
@@ -97,6 +99,7 @@ const FIELDS: &str = "record::id(id) AS id, action, permission, gate, input, rea
      created_at, expires_at, state,
      IF decided_by = NONE THEN NONE ELSE record::id(decided_by) END AS decided_by,
      resolved_at, entry, ran,
+     array::union(approval_chain ?? [], [record::id(proposed_by)]) AS participants,
      (asked_before ?? []).map(|$one| record::id($one)) AS asked_before";
 
 /// The reason out of the input: its first line, trimmed, at most
@@ -159,6 +162,7 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
                 connector = $connector ?? NONE,
                 workspace = $workspace,
                 company = $company ?? NONE,
+                approval_chain = $participants,
                 asked_before = IF array::len($asked_before) = 0 THEN NONE
                     ELSE $asked_before.map(|$one| type::record('app_user', $one)) END,
                 created_at = type::datetime($now),
@@ -176,6 +180,7 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
             .bind("connector", principal.connector.clone())
             .bind("workspace", ctx.tenant().as_str())
             .bind("company", ctx.current_company())
+            .bind("participants", ctx.handle().conn().approval_chain.as_ref())
             .bind("asked_before", ctx.askers())
             .bind("now", now)
             .bind("expires", expires)

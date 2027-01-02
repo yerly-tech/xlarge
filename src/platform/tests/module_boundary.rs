@@ -1654,7 +1654,7 @@ fn an_approval_effect_uses_only_what_the_platform_hands_it() {
             // unread. And every part of it is a literal written inline — a
             // constant or an expression is text this scan cannot pin down.
             for (block, keys) in [
-                ("EffectDef {", &["subject", "action", "body"][..]),
+                ("EffectDef {", &["subject", "action", "body", "stopped"][..]),
                 ("Asking {", &["subject", "action"][..]),
             ] {
                 for (key, value) in keyed_values(&text, block, keys) {
@@ -1664,8 +1664,14 @@ fn an_approval_effect_uses_only_what_the_platform_hands_it() {
                         ));
                         continue;
                     };
-                    if key == "body" {
-                        effects += 1;
+                    if key == "body" || key == "stopped" {
+                        effects += usize::from(key == "body");
+                        // Who asked is worked out for a yes alone.
+                        if key == "stopped" && value.contains("$asked_by") {
+                            found.push(format!(
+                                "{file}  R5  $asked_by, which a stopped request does not hand"
+                            ));
+                        }
                         let fragment = Fragment {
                             file: file.clone(),
                             line: 0,

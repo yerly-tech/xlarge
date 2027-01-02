@@ -30,6 +30,14 @@ parent = "root"
 field = "decision"
 label = "approvals.field.decision"
 input = "choice"
-options = ["approved", "rejected"]
+options = ["rejected", "approved"]
 option_prefix = "approvals.decision."
-default = "approved"
+checks = ["required"]
+
+[[components]]
+id = "reason"
+type = "Field"
+parent = "root"
+field = "reason"
+label = "approvals.field.reason"
+input = "note"

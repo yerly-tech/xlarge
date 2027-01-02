@@ -4,7 +4,6 @@ use surrealdb::types::SurrealValue;
 use crate::context::Ctx;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
-use crate::identity::{self, Role};
 
 /// The subject of every write that acts on many records at once (spec 133):
 /// a module's, whichever module it is, so the one subject may name another
@@ -207,29 +206,6 @@ async fn first_step_by_rule(
             .with("answer", said)),
         None => Err(AppError::forbidden("approvals.rule_answered_nothing").with("table", table)),
     }
-}
-
-/// Everybody in this company who could decide a step needing this role.
-///
-/// "Could" is authority, not availability: a role that meets or exceeds what the
-/// step needs (`docs/invariants.md` 127). The asker is left out here because
-/// they are left out everywhere — that is the whole rule.
-pub(super) async fn who_could_decide(
-    handle: &Handle,
-    needs: Role,
-    except: &str,
-    company: &str,
-) -> Result<Vec<String>> {
-    let people = identity::people_of_company(handle, company).await?;
-    Ok(identity::list_users(handle)
-        .await?
-        .into_iter()
-        .filter(|user| user.id != except)
-        .filter(|user| people.as_ref().is_none_or(|ids| ids.contains(&user.id)))
-        .filter(|user| user.state().is_ok_and(|state| state.may_sign_in()))
-        .filter(|user| user.role().is_ok_and(|role| role.stands_for(needs)))
-        .map(|user| user.id)
-        .collect())
 }
 
 /// A module's default policy for one of its gated subjects, written only when
