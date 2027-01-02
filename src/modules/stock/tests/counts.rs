@@ -2286,6 +2286,38 @@ async fn goods_day_receipt_obeys_the_workspace_calendar() -> Result<()> {
     Ok(())
 }
 
+/// The day a refusal offers is taken when it is entered: the nearest later one
+/// in an open month, past every month closed since the day that was typed.
+#[tokio::test]
+async fn goods_day_offers_a_day_it_then_accepts() -> Result<()> {
+    let (db, handle, keeper, _) = december().await?;
+    db.advance_days(50);
+    let actions = registry()?;
+    let input = |day: &str| serde_json::json!({"sku":"ACID","from":"SUPPLIER","to":"STOCK","qty":"1","movedOn":day});
+    for (closed, typed, offered) in [
+        ("2026-12", "2026-12-20", "2027-01-01"),
+        ("2027-01", "2026-11-15", "2027-02-01"),
+        ("2027-02", "2026-12-20", "2027-02-18"),
+    ] {
+        handle
+            .conn()
+            .query("CREATE type::record('fiscal_period', $month) SET state = 'closed'")
+            .bind(("month", closed))
+            .await?
+            .check()?;
+        let err = actions
+            .call(&keeper, "stock.receive", input(typed))
+            .await
+            .expect_err("a closed month");
+        assert_eq!(err.code, "stock.bad_movement_day");
+        assert_eq!(err.params["day"], offered, "{closed} closed, {typed} typed");
+        actions
+            .call(&keeper, "stock.receive", input(&err.params["day"]))
+            .await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn goods_day_count_uses_close_unless_the_month_has_closed() -> Result<()> {
     let (db, handle, keeper, manager) = december().await?;
@@ -2416,6 +2448,10 @@ async fn goods_day_closed_today() -> Result<()> {
         .await
         .expect_err("past");
     assert_eq!(err.code, "stock.bad_movement_day");
-    assert_eq!(err.params["day"], "2026-11-30");
+    // Today is taken, whatever its month. 30 November lies behind it.
+    assert_eq!(err.params["day"], "2026-12-30");
+    actions
+        .call(&keeper, "stock.receive", receive(&err.params["day"]))
+        .await?;
     Ok(())
 }

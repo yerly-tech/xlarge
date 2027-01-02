@@ -527,7 +527,7 @@
 "stock.warehouse_name" = "Lager"
 
 "stock.field.moved_on" = "Bewegungsdatum (leer für heute)"
-"stock.bad_movement_day" = "Wählen Sie heute oder einen früheren Tag in einem offenen Monat. Der {day} liegt in einem offenen Monat."
+"stock.bad_movement_day" = "Wählen Sie heute oder einen früheren Tag, auf den kein abgeschlossener Monat folgt. Der nächste solche Tag ist der {day}."
 "stock.negative_on_day" = "Am {day} war nicht genug von {sku} auf Lager. Aktuell finden Sie den Bestand auf {place}."
 "stock.no_stock_now" = "Von {sku} ist derzeit nichts für den Versand verfügbar."
 "stock.closed_movement_day" = "Der Monat ist abgeschlossen. Wählen Sie heute oder öffnen Sie den Monat für ein früheres Datum erneut."

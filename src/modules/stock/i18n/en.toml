@@ -527,7 +527,7 @@
 "stock.warehouse_name" = "Warehouse"
 
 "stock.field.moved_on" = "Movement date (blank for today)"
-"stock.bad_movement_day" = "Choose today or a past day in an open month. {day} falls in an open month."
+"stock.bad_movement_day" = "Choose today or a past day with no closed month after it. The nearest such day is {day}."
 "stock.negative_on_day" = "There was not enough {sku} on {day}. You can now find it at {place}."
 "stock.no_stock_now" = "There is no {sku} available to ship now."
 "stock.closed_movement_day" = "That month has closed. Choose today or reopen the month for a past date."

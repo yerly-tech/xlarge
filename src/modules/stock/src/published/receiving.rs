@@ -676,36 +676,53 @@ pub async fn movement_day(
     if day == Some(today) {
         return Ok((today.to_string(), None));
     }
-    let mut usable = today;
-    loop {
-        let mut response = ctx
-            .handle()
-            .conn()
-            .query("RETURN fn::books_closed_between($day, $today); RETURN fn::books_closed($candidate);")
-            .bind(("today", today.to_string()))
-            .bind(("day", day.unwrap_or(today).to_string()))
-            .bind(("candidate", usable.to_string()))
-            .await
-            .map_err(AppError::from)?;
-        let closed: Option<bool> = response.take(0).map_err(AppError::from)?;
-        if let Some(date) = day
-            && date < today
-            && closed == Some(false)
-        {
+    let handle = ctx.handle();
+    let mut offered = today;
+    if let Some(date) = day.filter(|date| *date < today) {
+        let asked = "RETURN fn::books_closed_between($day, $today);";
+        if !books_closed(handle, asked, date, today).await? {
             return Ok((date.to_string(), Some(checked)));
         }
-        let unavailable: Option<bool> = response.take(1).map_err(AppError::from)?;
-        if unavailable != Some(true) {
-            return Err(AppError::new("stock.bad_movement_day")
-                .with("day", usable.to_string())
-                .on_field("movedOn"));
-        }
-        use chrono::Datelike;
-        usable = usable
-            .with_day(1)
-            .and_then(|d| d.pred_opt())
-            .ok_or_else(|| AppError::new("stock.move_without_a_day"))?;
+        offered = first_open_day(handle, today).await?;
     }
+    Err(AppError::new("stock.bad_movement_day")
+        .with("day", offered.to_string())
+        .on_field("movedOn"))
+}
+
+async fn books_closed(
+    handle: &Handle,
+    asked: &str,
+    day: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+) -> Result<bool> {
+    let mut response = handle
+        .conn()
+        .query(asked)
+        .bind(("day", day.to_string()))
+        .bind(("today", today.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let closed: Option<bool> = response.take(0).map_err(AppError::from)?;
+    Ok(closed == Some(true))
+}
+
+/// The first day after the last closed month. Every day from it on is taken,
+/// and no day before it is: the balance it left is carried through the closed
+/// month. Today where its own month is closed, since today's goods move.
+/// Asked only where a month up to today is closed, which is where it stops.
+async fn first_open_day(handle: &Handle, today: chrono::NaiveDate) -> Result<chrono::NaiveDate> {
+    use chrono::Datelike;
+    let lost = || AppError::new("stock.move_without_a_day");
+    let mut open = today;
+    let mut month = today.with_day(1).ok_or_else(lost)?;
+    while !books_closed(handle, "RETURN fn::books_closed($day);", month, today).await? {
+        open = month;
+        month = month
+            .checked_sub_months(chrono::Months::new(1))
+            .ok_or_else(lost)?;
+    }
+    Ok(open)
 }
 
 /// Goods of a service job put back on the shelf they left (spec 090): the
