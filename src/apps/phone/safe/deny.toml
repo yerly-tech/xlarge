@@ -15,7 +15,6 @@ all-features = false
 # lock is nsh's, so the default, our own dependencies only, would say nothing.
 unmaintained = "all"
 ignore = [
-    { id = "RUSTSEC-2023-0071", reason = "rsa comes with the feature that gives the app its random numbers; the app holds no RSA key and does no RSA" },
     { id = "RUSTSEC-2025-0141", reason = "bincode is marked unmaintained, not vulnerable; it reads only the syntax files compiled into the app" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained, not vulnerable; nsh's calendar needs it and has no feature that leaves it out" },
 ]

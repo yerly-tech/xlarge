@@ -7,13 +7,14 @@
 
 import { hostOf, isOwnHost, type Place } from "./address";
 import { NetFault, type Ask, type Fault } from "./net";
-import { CATALOG_ID, MEDIA_TYPE, PROTOCOL_VERSION, refusalOf } from "./protocol";
+import { CATALOG, CATALOG_ID, MEDIA_TYPE, PROTOCOL_VERSION, refusalOf } from "./protocol";
 
 export type Checked =
   | { readonly place: Place }
   /** `by_name`: our server, which knows its workspaces by host, at an address
-   *  that has no names under it. */
-  | { readonly refused: Fault | "key" | "by_name" };
+   *  that has no names under it. `version`: our server, which speaks another
+   *  version of the wire or of the catalog than this app. */
+  | { readonly refused: Fault | "key" | "by_name" | "version" };
 
 const text = (value: string): string => `<param><value><string>${value}</string></value></param>`;
 
@@ -41,8 +42,12 @@ async function named(ask: Ask, place: Place): Promise<boolean> {
 
 /** Whose server is at an address: ours when its sign-in screen opens a surface
  *  of the catalog this app draws, ours by host when it says that it has no
- *  workspace of this name. */
-async function whose(ask: Ask, origin: string): Promise<"ours" | "ours by host" | "another's"> {
+ *  workspace of this name. One of our catalog in another version is ours too,
+ *  and this app cannot draw it. */
+async function whose(
+  ask: Ask,
+  origin: string,
+): Promise<"ours" | "ours by host" | "another version" | "another's"> {
   const response = await ask(`${origin}/api/v1/action`, {
     method: "POST",
     headers: { "content-type": MEDIA_TYPE },
@@ -61,13 +66,17 @@ async function whose(ask: Ask, origin: string): Promise<"ours" | "ours by host" 
   if (!response.ok) {
     return refusalOf(body)?.code === "workspace.unknown" ? "ours by host" : "another's";
   }
-  return Array.isArray(body) &&
-    body.some(
-      (message) =>
-        message?.version === PROTOCOL_VERSION && message?.createSurface?.catalogId === CATALOG_ID,
-    )
+  if (!Array.isArray(body)) return "another's";
+  const opens = body.filter((message) =>
+    String(message?.createSurface?.catalogId).startsWith(CATALOG),
+  );
+  if (opens.length === 0) return "another's";
+  return opens.some(
+    (message) =>
+      message.version === PROTOCOL_VERSION && message.createSurface.catalogId === CATALOG_ID,
+  )
     ? "ours"
-    : "another's";
+    : "another version";
 }
 
 /** The address of a key under the name of a server that is ours. */
@@ -76,9 +85,9 @@ async function byHost(ask: Ask, asked: Place): Promise<Checked> {
   const origin = hostOf(asked);
   if (origin === null) return { refused: "by_name" };
   try {
-    return (await whose(ask, origin)) === "ours"
-      ? { place: { origin, key: asked.key } }
-      : { refused: "key" };
+    const found = await whose(ask, origin);
+    if (found === "another version") return { refused: "version" };
+    return found === "ours" ? { place: { origin, key: asked.key } } : { refused: "key" };
   } catch (error) {
     // The server is there; a name under it that nobody answers is no key.
     if (error instanceof NetFault && error.fault === "address") return { refused: "key" };
@@ -90,6 +99,7 @@ export async function check(ask: Ask, asked: Place): Promise<Checked> {
   try {
     const found = await whose(ask, asked.origin);
     if (found === "another's") return { refused: "address" };
+    if (found === "another version") return { refused: "version" };
     const at = found === "ours" ? { place: asked } : await byHost(ask, asked);
     if ("place" in at && !(await named(ask, at.place))) return { refused: "key" };
     return at;

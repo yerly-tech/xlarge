@@ -479,8 +479,8 @@ jobs:
         env:
           # The version the app is written for (stack.just, safe/Cargo.toml).
           # The two move together.
-          NSH_VERSION: "0.11.1"
-          NSH_SHA256: 2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5
+          NSH_VERSION: "0.12.0"
+          NSH_SHA256: 51bfac1ad4a0cda659142aa786fb90de2f141ef26c8c93571348c13a9a693cb0
         run: |
           archive="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz"
           curl -sSfL --retry 3 -o "$archive" \

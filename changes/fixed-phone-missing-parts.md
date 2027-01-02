@@ -1,0 +1,1 @@
+- When the phone cannot show part of a page, a short line in its place says you can open it on a computer. The rest of the page stays usable.
