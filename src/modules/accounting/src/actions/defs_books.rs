@@ -176,9 +176,14 @@ pub(super) fn definitions() -> Vec<ActionDef> {
                         "amount": input.amount,
                         "partner": input.partner,
                     });
+                    let ordinary = input.year_end.as_deref() == Some("ordinary");
                     let made = ledger::add_simple_entry(&ctx, input).await?;
                     let mut answer =
                         leading_to(&made, "screen:accounting.entry", &made.id.clone())?;
+                    // Ordinary entries have no stored mark. Keep the explicit form choice.
+                    if ordinary && made.year_end.is_none() {
+                        answer["yearEnd"] = serde_json::json!("ordinary");
+                    }
                     // What was typed comes back under its own names, beside
                     // the entry it made.
                     for (key, value) in typed.as_object().into_iter().flatten() {

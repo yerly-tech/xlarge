@@ -979,11 +979,13 @@ fn list_answer(def: &SurfaceDef, key: &str, result: &serde_json::Value) -> serde
     };
     let prefix = format!("/{key}/");
     let mut fields = serde_json::Map::new();
-    let mut include = |path: &str| {
+    let mut include = |path: &str, visibility: bool| {
         if let Some(rest) = path.strip_prefix(&prefix)
             && let Some(name) = rest.split('/').next()
             && !name.is_empty()
             && name.parse::<usize>().is_err()
+            // A missing flag alone must not change the shape of a plain list.
+            && (!visibility || !result[name].is_null())
         {
             fields.insert(name.to_owned(), result[name].clone());
         }
@@ -996,14 +998,14 @@ fn list_answer(def: &SurfaceDef, key: &str, result: &serde_json::Value) -> serde
                     &xlarge_catalog::surface::camel_case(prop),
                 )
             {
-                include(path);
+                include(path, prop == "when");
             }
             if prop == "default"
                 && let Some(default) = value.as_table()
             {
                 for name in ["saved", "company", "path"] {
                     if let Some(path) = default.get(name).and_then(toml::Value::as_str) {
-                        include(path);
+                        include(path, false);
                     }
                 }
             }
