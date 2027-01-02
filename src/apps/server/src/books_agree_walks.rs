@@ -1230,9 +1230,9 @@ async fn sequence(seed: u64, advance: AdvanceCase) {
     let qty = D::new(draw(1000..4000), 3);
     let price = D::new(draw(1800..3600), 2);
     let first = D::new(draw(4000..15000), 3);
-    // Two of twenty units go back at receipt cost. Keep the remaining
-    // unit cost a multiple of ten so a thousandth costs whole cents.
-    let net = D::from(20 + 180 * draw(1..4));
+    // Two of twenty units go back at the billed price. Keep that unit cost a
+    // multiple of ten so a thousandth costs whole cents.
+    let net = D::from(200 * draw(1..4));
     let mut y = Year::start().await;
     y.buy(net, first).await;
     let usd = y.partner("USD", "customer").await;
