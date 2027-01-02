@@ -304,11 +304,19 @@ pub(crate) async fn check(ctx: &xlarge_platform::context::Ctx) -> Result<usize> 
     let held = products(handle).await?;
     let saved = checkpoints(handle).await?;
     let mut rebuilt = 0;
+    // One product that cannot be compared does not keep the others from it.
+    let mut failed = None;
     for (key, revision) in revisions(&held) {
-        if saved.get(&key).and_then(|s| s.checked.as_deref()) == Some(&revision)
-            || !advance(handle, &key, &revision, &mut Days::new(), true).await?
-        {
+        if saved.get(&key).and_then(|s| s.checked.as_deref()) == Some(&revision) {
             continue;
+        }
+        match advance(handle, &key, &revision, &mut Days::new(), true).await {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(err) => {
+                failed.get_or_insert(err);
+                continue;
+            }
         }
         let sku = held
             .iter()
@@ -331,5 +339,5 @@ pub(crate) async fn check(ctx: &xlarge_platform::context::Ctx) -> Result<usize> 
         .await?;
         rebuilt += 1;
     }
-    Ok(rebuilt)
+    failed.map_or(Ok(rebuilt), Err)
 }

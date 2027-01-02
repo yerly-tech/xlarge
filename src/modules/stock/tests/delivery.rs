@@ -2966,6 +2966,90 @@ async fn goods_day_night_repairs_daily_totals() -> Result<()> {
     Ok(())
 }
 
+/// The comparison of the night fails on one product and says so. The others
+/// are compared, and the managers are told what is low all the same.
+#[tokio::test]
+async fn goods_day_a_failed_comparison_still_tells_what_is_low() -> Result<()> {
+    use xlarge_module_stock::levels;
+    let world = ready().await?;
+    let all = levels::levels(&world.handle, None).await?;
+    let acid = all.iter().find(|level| level.sku == "ACID").expect("acid");
+    levels::set_item(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({ "id": acid.id, "reorderPoint": "20" }))
+            .expect("a setting"),
+    )
+    .await?;
+    for sku in ["AAA", "ZZZ"] {
+        xlarge_module_products::actions::create(
+            &world.handle,
+            xlarge_module_products::model::NewRecord {
+                sku: sku.into(),
+                name: sku.into(),
+                barcode: None,
+                customs_code: None,
+                unit: "KG".into(),
+                kind: None,
+            },
+        )
+        .await?;
+        xlarge_module_stock::actions::move_stock(
+            &world.handle,
+            &world.keeper,
+            "receipt",
+            Moving {
+                sku: sku.into(),
+                lot: None,
+                from: "SUPPLIER".into(),
+                to: "STOCK".into(),
+                qty: d("5"),
+                unit: None,
+                value: None,
+                reference: None,
+            },
+            "2026-10-01",
+        )
+        .await?;
+    }
+    world
+        .handle
+        .conn()
+        .query(
+            "DEFINE EVENT stopped_here ON TABLE stock_day WHEN $after.product.sku = 'ACID'
+             THEN { THROW '{\"code\":\"stock.value_task_failed\"}' };",
+        )
+        .await?
+        .check()?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let failed = registry
+        .call(&world.ctx, "stock.tell_low", serde_json::json!({}))
+        .await
+        .expect_err("the comparison cannot be kept");
+    assert_eq!(failed.code, "stock.value_task_failed");
+    let compared: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "RETURN array::sort(SELECT VALUE product.sku FROM stock_day
+                 WHERE company = company:the);",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(compared, ["AAA", "ZZZ"]);
+    let told: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE params.sku FROM notification
+             WHERE code = 'stock.alert.below_reorder_point'",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(told, ["ACID"]);
+    Ok(())
+}
+
 async fn move_b_to_far(world: &World) -> Result<()> {
     xlarge_module_stock::actions::add_location(
         &world.handle,

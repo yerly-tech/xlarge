@@ -722,10 +722,11 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, _input| {
                 Box::pin(async move {
-                    out(&serde_json::json!({
-                        "rebuilt": crate::worth::checkpoint::check(&ctx).await?,
-                        "told": tell_low(ctx.handle(), &ctx.today().date.format("%Y-%m-%d").to_string()).await?
-                    }))
+                    // A comparison that fails is the job's error, after the
+                    // managers were told what is low.
+                    let rebuilt = crate::worth::checkpoint::check(&ctx).await;
+                    let told = tell_low(ctx.handle(), &ctx.today().to_string()).await?;
+                    out(&serde_json::json!({ "rebuilt": rebuilt?, "told": told }))
                 })
             },
         },
