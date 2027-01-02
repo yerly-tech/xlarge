@@ -4401,10 +4401,10 @@ async fn goods_day_counter_sale_and_partial_receipt() -> Result<()> {
     actions::move_stock(&h, &who, "receipt", receipt, "2026-12-31").await?;
     let cost = actions::cost(&h, "ACID-1").await?;
     assert_eq!(cost.on_hand_qty, rust_decimal::Decimal::from(-3));
-    assert_eq!(cost.on_hand_value, rust_decimal::Decimal::from(10));
+    // All of this receipt settles the earlier sale, which took nothing, and
+    // three units are still missing at no cost. FIFO assigns it the same way.
+    assert_eq!(cost.on_hand_value, rust_decimal::Decimal::ZERO);
     conserved(&h, "2026-12-30", 0, 0, 0).await?;
-    // The signed average still carries the paid 10. FIFO assigns all
-    // of this receipt to the earlier sale, with three units still owed.
     let report =
         xlarge_module_stock::worth::on_day(&h, sold.succ_opt().expect("receipt"), "UTC").await?;
     assert_eq!(report[0].fifo, rust_decimal::Decimal::ZERO);

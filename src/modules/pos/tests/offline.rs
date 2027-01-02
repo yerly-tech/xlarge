@@ -1437,15 +1437,16 @@ async fn late_sale_and_a_later_month_closing_at_the_same_moment_do_not_both_land
 /// Two for 20 on the shelf and three sold: one short, worth 10 less than
 /// nothing. The three come back at the 30 they left at, before the missing
 /// goods are entered, after them at a dearer price, and to a shelf that never
-/// had any.
+/// had any. What the dearer goods settled as they came stays in cost of sales:
+/// one at 12 for one at 10, and three at 12 for three at nothing.
 #[tokio::test]
 async fn late_sale_undone_puts_the_goods_back_at_what_they_left_at() -> Result<()> {
     use xlarge_module_pos::{counter, model::Reversing};
     for (held, paid, entered, dearer, short, after) in [
         ("2", "20", "0", "0", ("-1", "-10"), ("2", "20")),
-        ("2", "20", "10", "120", ("-1", "-10"), ("12", "140")),
+        ("2", "20", "10", "120", ("-1", "-10"), ("12", "138")),
         ("0", "0", "0", "0", ("-3", "0"), ("0", "0")),
-        ("0", "0", "10", "120", ("-3", "0"), ("10", "120")),
+        ("0", "0", "10", "120", ("-3", "0"), ("10", "84")),
     ] {
         let world = ready().await?;
         ink(&world).await?;

@@ -153,17 +153,20 @@ pub fn definitions() -> Vec<EffectDef> {
             };
             LET $move_company = (IF $from_kind = 'internal' THEN $from_company ELSE $to_company END)
                 ?? type::record('company', 'the');
-            CREATE stock_move SET
+            LET $came = (CREATE stock_move SET
                 product = type::record('product', $input.product),
                 lot = $lot,
                 location = $to_loc, company = $move_company,
                 qty = $qty, reason = 'issue',
                 reference = $request_id, by = $asker, moved_on = $today,
-                unit = $unit;
+                unit = $unit RETURN VALUE record::id(id))[0];
+            -- Between two shelves the goods take back what they brought.
             CREATE stock_move SET
                 product = type::record('product', $input.product),
                 lot = $lot,
                 location = $from_loc, company = $move_company,
+                arrived = IF $from_kind = 'internal' AND $to_kind = 'internal'
+                    THEN $came ELSE NONE END,
                 qty = -$qty, reason = 'issue',
                 reference = $request_id, by = $asker, moved_on = $today,
                 unit = $unit;

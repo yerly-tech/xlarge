@@ -79,6 +79,8 @@ struct Change {
     qty: Decimal,
     value: Decimal,
     unvalued: Option<Decimal>,
+    /// What the goods settled of the sales before them: off the value.
+    settled: Option<Decimal>,
     /// The line left nothing on the shelf, worth nothing. None of a charge.
     emptied: Option<bool>,
 }
@@ -107,7 +109,8 @@ impl Pool {
     /// shelf takes the rest here. Goods still on their way keep theirs.
     fn apply(&mut self, change: &Change) -> (Decimal, Decimal, Decimal) {
         let (fifo, unvalued) = self.move_units(change.qty, change.value, change.unvalued);
-        let mut value = change.value;
+        // The layers have already dropped what the sales before took.
+        let mut value = change.value - change.settled.unwrap_or_default();
         self.worth += value;
         if change.emptied == Some(true) && self.units.is_zero() && self.shortage.is_zero() {
             value -= std::mem::take(&mut self.worth);
@@ -137,7 +140,11 @@ impl Pool {
             if left.is_zero() {
                 return (Decimal::ZERO, unvalued);
             }
-            let remaining = value - value * (covered / qty);
+            let remaining = if covered.is_zero() {
+                value
+            } else {
+                value * left / qty
+            };
             self.layers.push_back((left, remaining));
             self.units += left;
             return (remaining, unvalued);
@@ -227,6 +234,21 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
     .map_err(|_| AppError::internal("stock.value_task_failed"))
 }
 
+/// Goods between two shelves change nothing here, on their way too. What they
+/// settled as they arrived does, and is all that is read of them.
+const COUNTS: &str = "reason NOT IN
+    (IF settled = NONE THEN ['transit', 'transfer'] ELSE [] END)";
+const MOVED: &str = "
+    IF reason IN ['transit', 'transfer'] THEN 0dec ELSE qty END AS qty,
+    IF reason IN ['transit', 'transfer'] THEN 0dec ELSE value END AS value,
+    IF reason IN ['transit', 'transfer'] THEN NONE ELSE unvalued END AS unvalued,
+    settled, on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied";
+/// What a line of a landed cost put on the stock value.
+const LANDED: &str = "
+    IF move.variant = NONE THEN NONE ELSE record::id(move.variant) END AS variant,
+    <decimal>(amount - (left_already ?? 0))
+        / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value";
+
 // Imports can expose unversioned rows before the upgrade checkpoint.
 // A single batch read still answers from immutable changes in that case.
 async fn unversioned(
@@ -240,9 +262,8 @@ async fn unversioned(
         "SELECT record::id(product) AS product,
                 record::id(company ?? type::record('company', 'the')) AS company,
                 IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
-                moved_on AS day, qty, value, unvalued,
-                on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied
-         FROM stock_move_cost WHERE reason NOT IN ['transit', 'transfer']
+                moved_on AS day, {MOVED}
+         FROM stock_move_cost WHERE {COUNTS}
             {READ_AND} ORDER BY at, id {timeout};
          SELECT record::id(product) AS product,
                 record::id(company ?? type::record('company', 'the')) AS company,
@@ -253,7 +274,7 @@ async fn unversioned(
                 record::id(landed.company ?? type::record('company', 'the')) AS company,
                 time::format(landed.posted_at ?? landed.at, '%+') AS at,
                 landed.day AS day, 0dec AS qty,
-                <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value
+                {LANDED}
          FROM stock_landed_cost_line WHERE landed.state = 'posted'
             AND ($xl_open = true OR record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
             {timeout};"

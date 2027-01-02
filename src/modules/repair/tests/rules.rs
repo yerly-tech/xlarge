@@ -832,11 +832,13 @@ async fn late_documents_date_repairs() -> Result<()> {
     Ok(())
 }
 
-/// The last seal carries two less than nothing: seven were sold late off two,
-/// and the six that covered them were cheaper. A repair that uses it up posts
-/// that the other way round, and the stock account ends at nothing.
+/// Seven seals were sold late off two, and the six that covered them were
+/// cheaper: the one left is worth its own 8. A supplier who takes another back
+/// for more than it cost leaves the last one at two less than nothing. A
+/// repair that uses it up posts that the other way round, and the stock
+/// account ends at nothing.
 #[tokio::test]
-async fn the_last_part_of_a_shelf_once_short_is_posted_with_its_sign() -> Result<()> {
+async fn the_last_part_of_a_shelf_worth_less_than_nothing_is_posted_with_its_sign() -> Result<()> {
     use xlarge_module_stock::published::{Selling, recorded_sale};
     let world = ready().await?;
     let day = world.owner.today().date;
@@ -862,6 +864,21 @@ async fn the_last_part_of_a_shelf_once_short_is_posted_with_its_sign() -> Result
     .run()
     .await?;
     receive(&world.handle, &by, "SEAL", "6", "48").await?;
+    let left = xlarge_module_stock::actions::cost(&world.handle, "SEAL").await?;
+    assert_eq!((left.on_hand_qty, left.on_hand_value), (d("1"), d("8")));
+    receive(&world.handle, &by, "SEAL", "1", "8").await?;
+    let credited = xlarge_module_stock::model::Moving {
+        sku: "SEAL".into(),
+        lot: None,
+        from: "STOCK".into(),
+        to: "SUPPLIER".into(),
+        qty: d("1"),
+        unit: None,
+        value: Some(d("-18")),
+        reference: None,
+    };
+    let (handle, on) = (&world.handle, day.to_string());
+    xlarge_module_stock::actions::move_stock(handle, &by, "transfer", credited, &on).await?;
     let left = xlarge_module_stock::actions::cost(&world.handle, "SEAL").await?;
     assert_eq!((left.on_hand_qty, left.on_hand_value), (d("1"), d("-2")));
 

@@ -3860,11 +3860,12 @@ async fn one_write_reports_the_batch_day_and_current_restrictions() -> Result<()
     Ok(())
 }
 
-/// The last B carries eight less than nothing: ten were sold late off five,
-/// and the six that covered them were cheaper. Goods made from it carry that
-/// on, so stock is worth what it was.
+/// Ten B were sold late off five, and the six that covered them were cheaper:
+/// the one left is worth its own 2. A supplier who takes another back for more
+/// than it cost leaves the last one at eight less than nothing. Goods made
+/// from it carry that on, so stock is worth what it was.
 #[tokio::test]
-async fn goods_made_from_the_last_part_of_a_shelf_once_short_carry_its_worth() -> Result<()> {
+async fn goods_made_from_a_part_worth_less_than_nothing_carry_its_worth() -> Result<()> {
     use xlarge_module_stock::published::{Selling, recorded_sale};
     let world = ready().await?;
     let day = world.owner.today().date;
@@ -3890,6 +3891,21 @@ async fn goods_made_from_the_last_part_of_a_shelf_once_short_carry_its_worth() -
     .run()
     .await?;
     receive(&world.handle, &by, "B", None, None, "6", "12").await?;
+    let left = xlarge_module_stock::actions::cost(&world.handle, "B").await?;
+    assert_eq!((left.on_hand_qty, left.on_hand_value), (d("1"), d("2")));
+    receive(&world.handle, &by, "B", None, None, "1", "2").await?;
+    let credited = xlarge_module_stock::model::Moving {
+        sku: "B".into(),
+        lot: None,
+        from: "STOCK".into(),
+        to: "SUPPLIER".into(),
+        qty: d("1"),
+        unit: None,
+        value: Some(d("-12")),
+        reference: None,
+    };
+    let (handle, on) = (&world.handle, day.to_string());
+    xlarge_module_stock::actions::move_stock(handle, &by, "transfer", credited, &on).await?;
     product(&world.handle, "SET", "PCS", false).await?;
     let bill = serde_json::from_value(json!({ "product": "SET", "name": "Set", "yields": "1" }));
     let bill = making::add_bill(&world.handle, bill.expect("a bill")).await?;
@@ -3910,5 +3926,57 @@ async fn goods_made_from_the_last_part_of_a_shelf_once_short_carry_its_worth() -
             "{sku}"
         );
     }
+    Ok(())
+}
+
+/// A set sold late before any was made. The one made then settles that sale:
+/// what it cost is cost of sales, and no value stays on a set that is gone.
+#[tokio::test]
+async fn goods_made_after_they_were_sold_settle_the_sale() -> Result<()> {
+    use xlarge_module_stock::published::{Selling, recorded_sale};
+    let world = ready().await?;
+    let day = world.owner.today().date;
+    let by = world.owner.principal().user.clone();
+    product(&world.handle, "SET", "PCS", false).await?;
+    let sold = Selling {
+        sku: "SET".into(),
+        lot: None,
+        shelf: "STOCK".into(),
+        qty: d("1"),
+        reference: "LATE".into(),
+    };
+    let now = chrono::Utc::now();
+    recorded_sale(&world.handle, &by, "late", vec![sold], now, day, day)
+        .await?
+        .append_to(world.handle.guarded("LET $other_work = true;"))
+        .run()
+        .await?;
+    let bill = serde_json::from_value(json!({ "product": "SET", "name": "Set", "yields": "1" }));
+    let bill = making::add_bill(&world.handle, bill.expect("a bill")).await?;
+    let part = json!({ "id": bill.id, "version": bill.version, "product": "B", "qty": "1" });
+    let part = serde_json::from_value(part).expect("a part");
+    making::add_part(&world.handle, part).await?;
+    let asked = serde_json::from_value(json!({ "bill": bill.id, "qty": "1" })).expect("an order");
+    let order = making::make(&world.owner, asked).await?;
+    let order = making::confirm(&world.owner, at(&order)).await?;
+    let order = making::step(&world.owner, at(&order), &["confirmed"], "in_progress").await?;
+    let done = making::complete(&world.owner, completing(&order, None, "0")).await?;
+    let cost = done.row.materials.expect("what B cost");
+    assert!(cost > Decimal::ZERO);
+    let now = xlarge_module_stock::actions::cost(&world.handle, "SET").await?;
+    assert_eq!((now.on_hand_qty, now.on_hand_value), (d("0"), d("0")));
+    let told: Vec<serde_json::Value> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due'
+             AND string::ends_with(payload.document, ':settled')",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["kind"], "delivery.cost");
+    assert_eq!(told[0]["day"], day.to_string());
+    assert_eq!(d(told[0]["amount"].as_str().expect("an amount")), cost);
     Ok(())
 }

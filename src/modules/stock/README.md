@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 67 |
+| Schema version | 68 |
 
 ## What it holds
 
@@ -116,7 +116,8 @@ arrive here as a move.
 - **Transfers** (`stock_transfer`, `stock_transfer_line`, spec 017): from one
   shelf to another, `TRF-2026-0001`; a draft gathers lines, sending moves them
   into in transit, receiving moves them onto the second shelf at the cost they
-  left with, even if another receipt moved the average while they waited.
+  left with, even if another receipt moved the average while they waited. Goods
+  that left at nothing, the product having no average, arrive at nothing.
 - **A bill's share of the stock value** (`stock_value_share`): a supplier's
   bill that is not what its receipts were received at moves 153, so it moves
   the stock value by the same amount. Purchase runs stock's statement in the
@@ -126,6 +127,8 @@ arrive here as a move.
   nothing and no share takes the running value below nought; what the shelf
   cannot carry goes from 153 to the cost of goods (`delivery.cost`, or
   `return.cost` for a cheaper bill, document `supplier_invoice:<id>:left`).
+  A landed cost whose goods are all sold, with none on its way, does the same
+  (`stock_landed_cost:<id>:left`).
 
 ## What a workspace starts with
 
@@ -196,8 +199,18 @@ Granting the module seeds, once ever:
   once took the product below zero: then they bring the cost they left at.
 - **A shelf below zero has an average where it carries a value**: what it owes
   by how many it is short. A surplus comes in at it. A cost goes to the books
-  with its sign, so the last of a shelf that was filled at another price than
-  it was sold at leaves the stock account at nothing (ADR 0036).
+  with its sign (ADR 0036).
+- **Goods with a price settle what was sold before they came.** Where a product
+  is below zero, the part of them that covers what is missing was carried at
+  the average and costs its own price. The difference is cost of sales
+  (`delivery.cost`, document `stock_move:<id>:settled`, on the day of the
+  goods, with its sign) and off the stock value, in the same write. What is
+  left is worth its own price, what is still missing keeps its average, and an
+  empty product carries nothing. The line keeps it in
+  `stock_move_cost.settled`. Every way in does it: a receipt, production, a
+  return, a transfer that arrives. Goods on their way are not missing, a move
+  between two shelves settles nothing, and a late sale undone brings back what
+  it took.
 - **Consignment is counted and not valued.** A line with an owner keeps its
   own balance and stays out of the moving average and out of what a sales
   order may promise (`stock.consignment_is_not_valued`).

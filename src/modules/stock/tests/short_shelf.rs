@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use xlarge_module_stock::model::Moving;
 use xlarge_module_stock::published::{self, Selling};
-use xlarge_module_stock::{actions, counts, levels, transfers, worth};
+use xlarge_module_stock::{actions, counts, landed, levels, transfers, worth};
 use xlarge_platform::books;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle};
@@ -36,8 +36,22 @@ enum Step<'a> {
     EnterLab(&'a str, &'a str),
     /// By hand from the second shelf to the first.
     Across(&'a str),
+    /// The same, given out to the first once a manager approved it.
+    Approved(&'a str),
     /// By a transfer document to another shelf, which everything after it uses.
     Sent(&'a str),
+    /// Sent from the second shelf to the first, and on its way.
+    Leaves(&'a str),
+    /// What was on its way is there.
+    Arrives,
+    /// Sold with a connection from the second shelf.
+    SoldLab(&'a str),
+    /// A customer brings goods back, at the cost named.
+    Returned(&'a str, &'a str),
+    /// Freight paid for the last goods entered.
+    Freight(i64),
+    /// The late sale of this number undone: how many it was.
+    Undone(usize, &'a str),
 }
 use Step::*;
 
@@ -52,6 +66,8 @@ struct Shop {
     /// What the supplier was paid, which no step here tells the books.
     paid: Decimal,
     late: usize,
+    /// The transfer on its way.
+    way: Option<String>,
 }
 
 impl Shop {
@@ -68,6 +84,7 @@ impl Shop {
             company: "the".into(),
             paid: Decimal::ZERO,
             late: 0,
+            way: None,
         })
     }
 
@@ -173,6 +190,30 @@ impl Shop {
             Across(qty) => {
                 self.moves("transfer", "LAB", self.shelf, qty, None).await?;
             }
+            Approved(qty) => {
+                self.handle
+                    .conn()
+                    .query(
+                        "CREATE approval_policy SET subject = 'stock.issuing',
+                             from_amount = 1dec, steps = ['manager']",
+                    )
+                    .await?
+                    .check()?;
+                let giving = Moving {
+                    sku: self.sku.into(),
+                    lot: None,
+                    from: "LAB".into(),
+                    to: self.shelf.into(),
+                    qty: d(qty),
+                    unit: None,
+                    value: None,
+                    reference: None,
+                };
+                let waiting = actions::issue(&self.keeper, giving).await?;
+                assert_eq!(waiting["waiting"], true, "{waiting}");
+                let manager = self.manager.as_ref().expect("a manager");
+                assert_eq!(approve_everything(&self.handle, manager).await?, 1);
+            }
             Sent(qty) => {
                 let sending = transfers::NewTransfer {
                     from: self.shelf.into(),
@@ -185,6 +226,64 @@ impl Shop {
                 transfers::send(&self.keeper, &made.id).await?;
                 transfers::receive(&self.keeper, &made.id).await?;
                 self.shelf = "LAB";
+            }
+            Leaves(qty) => {
+                let sending = transfers::NewTransfer {
+                    from: "LAB".into(),
+                    to: self.shelf.into(),
+                    note: None,
+                };
+                let made = transfers::new_transfer(&self.keeper, sending).await?;
+                let line = crate::counts::line(&made.id, self.sku, qty);
+                transfers::add_line(&self.keeper, line).await?;
+                transfers::send(&self.keeper, &made.id).await?;
+                self.way = Some(made.id);
+            }
+            Arrives => {
+                let id = self.way.take().expect("goods on their way");
+                transfers::receive(&self.keeper, &id).await?;
+            }
+            SoldLab(qty) => self.moves("issue", "LAB", "CUSTOMER", qty, None).await?,
+            Returned(qty, value) => {
+                self.moves("return", "CUSTOMER", self.shelf, qty, Some(d(value)))
+                    .await?;
+            }
+            Freight(amount) => {
+                let (handle, by) = (self.keeper.handle(), self.keeper.actor());
+                let entered: Vec<String> = handle
+                    .conn()
+                    .query(
+                        "SELECT VALUE record::id(id) FROM (SELECT id, at FROM stock_move
+                             WHERE reason = 'receipt' AND qty > 0dec ORDER BY at DESC LIMIT 1)",
+                    )
+                    .await?
+                    .take(0)?;
+                let paid = landed::NewLanded {
+                    code: "FREIGHT-1".into(),
+                    kind: "freight".into(),
+                    method: "qty".into(),
+                    amount: amount * 100,
+                    moves: entered,
+                    note: None,
+                };
+                let today = self.keeper.today().to_string();
+                let made = landed::add(handle, by, &today, paid).await?;
+                let at = landed::At {
+                    id: made.id,
+                    version: made.version,
+                };
+                landed::post(&self.keeper, at).await?;
+            }
+            Undone(number, qty) => {
+                let (handle, by) = (self.keeper.handle(), self.keeper.actor());
+                let mut line = self.line(qty);
+                line[0].reference = format!("LATE-{number}");
+                let (key, today) = (format!("late-{number}"), self.keeper.today().to_string());
+                published::recorded_return(handle, by, &key, line, &today)
+                    .await?
+                    .append_to(handle.guarded("LET $other_work = true;"))
+                    .run()
+                    .await?;
             }
         }
         Ok(())
@@ -211,9 +310,12 @@ impl Shop {
                 .iter()
                 .map(|line| d(line["cost"].as_str().expect("a cost")))
                 .sum();
-            assert_eq!(sum, amount, "an entry and its lines: {entry}");
+            // Freight names no goods.
+            if entry["kind"] != "receipt.stock" {
+                assert_eq!(sum, amount, "an entry and its lines: {entry}");
+            }
             account += match entry["kind"].as_str().expect("a kind") {
-                "stocktake.surplus" | "return.cost" => amount,
+                "stocktake.surplus" | "return.cost" | "receipt.stock" => amount,
                 "delivery.cost" | "stock.scrap" | "stocktake.shortage" => -amount,
                 kind => panic!("{kind}"),
             };
@@ -228,12 +330,51 @@ impl Shop {
         Ok((shown(account), shown(list), shown(fifo)))
     }
 
-    /// Every step, with what account and list hold after it.
+    /// What the goods that came settled, as the books were told.
+    async fn settled(&self) -> Result<Vec<Decimal>> {
+        let told: Vec<String> = self
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE payload.amount FROM (SELECT payload, at, id FROM _outbox
+                     WHERE name = 'books.entry_due'
+                       AND string::ends_with(payload.document, ':settled') ORDER BY at, id)",
+            )
+            .await?
+            .take(0)?;
+        Ok(told.iter().map(|amount| d(amount).normalize()).collect())
+    }
+
+    /// The running value, which the next line is costed from.
+    async fn running(&self) -> Result<Decimal> {
+        let values: Vec<Decimal> = self
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE value FROM stock_cost
+                 WHERE product.sku = $sku AND record::id(company) = $company",
+            )
+            .bind(("sku", self.sku))
+            .bind(("company", self.company.clone()))
+            .await?
+            .take(0)?;
+        Ok(values.iter().sum::<Decimal>().round_dp(2).normalize())
+    }
+
+    /// Every step, with what account and list hold after it. The running
+    /// value is the same but for goods on their way.
     async fn walks(&mut self, name: &str, steps: &[(Step<'_>, &str)]) -> Result<()> {
         for (at, (step, holds)) in steps.iter().enumerate() {
             self.take(step).await?;
             let (account, list, _) = self.stands().await?;
             assert_eq!((account, list), (d(holds), d(holds)), "{name}, step {at}");
+            if self.way.is_none() {
+                assert_eq!(
+                    self.running().await?,
+                    d(holds),
+                    "{name}, step {at}: running"
+                );
+            }
         }
         let (_, _, fifo) = self.stands().await?;
         if steps.last().is_some_and(|(_, holds)| *holds == "0") {
@@ -257,50 +398,46 @@ async fn a_short_shelf_counted_and_sold_out_leaves_account_and_list_equal() -> R
     Shop::open().await?.walks("counted", &steps).await
 }
 
-/// Five short, worth 50 less than nothing, and filled at another price. What
-/// is left carries the difference, and the line that empties the shelf takes
-/// it with its sign, whatever that line is.
+/// Five short, worth 50 less than nothing, and filled at another price. The
+/// five that cover them settle the difference at once, the one left is worth
+/// its own price, and whatever line takes it leaves nothing behind.
 #[tokio::test]
 async fn a_short_shelf_filled_at_another_price_ends_at_nothing() -> Result<()> {
     let short = || [(Enter("1", "10"), "10"), (Late("6"), "-50")];
     for (name, after) in [
         (
             "cheaper, sold",
-            vec![(Enter("6", "48"), "-2"), (Sold("1"), "0")],
+            vec![(Enter("6", "48"), "8"), (Sold("1"), "0")],
         ),
         (
             "cheaper, sold late",
-            vec![(Enter("6", "48"), "-2"), (Late("1"), "0")],
+            vec![(Enter("6", "48"), "8"), (Late("1"), "0")],
         ),
         (
             "cheaper, scrapped",
-            vec![(Enter("6", "48"), "-2"), (Scrap("1"), "0")],
+            vec![(Enter("6", "48"), "8"), (Scrap("1"), "0")],
         ),
         (
             "cheaper, not found",
-            vec![(Enter("6", "48"), "-2"), (Count("0"), "0")],
+            vec![(Enter("6", "48"), "8"), (Count("0"), "0")],
         ),
         (
             "cheaper, sent back",
-            vec![(Enter("6", "48"), "-2"), (Back("1", "8"), "0")],
+            vec![(Enter("6", "48"), "8"), (Back("1", "8"), "0")],
         ),
         (
             "cheaper, moved",
-            vec![
-                (Enter("6", "48"), "-2"),
-                (Sent("1"), "-2"),
-                (Sold("1"), "0"),
-            ],
+            vec![(Enter("6", "48"), "8"), (Sent("1"), "8"), (Sold("1"), "0")],
         ),
-        ("dearer", vec![(Enter("6", "72"), "22"), (Sold("1"), "0")]),
+        ("dearer", vec![(Enter("6", "72"), "12"), (Sold("1"), "0")]),
         (
-            // Three short at 34 carry 11.33 each, and so does the one sold
+            // Three stay short at the 10 they had, and so does the one sold
             // late meanwhile.
             "in parts",
             vec![
-                (Enter("2", "16"), "-34"),
-                (Late("1"), "-45.33"),
-                (Enter("5", "40"), "-5.33"),
+                (Enter("2", "16"), "-30"),
+                (Late("1"), "-40"),
+                (Enter("5", "40"), "8"),
                 (Sold("1"), "0"),
             ],
         ),
@@ -312,49 +449,38 @@ async fn a_short_shelf_filled_at_another_price_ends_at_nothing() -> Result<()> {
     Ok(())
 }
 
-/// Goods moved by hand from a full shelf to the short one are the same goods:
-/// nothing they carry changes, below zero or at it.
+/// Goods moved from a full shelf to the short one, by hand or on a manager's
+/// yes, are the same goods: nothing they carry changes, below zero or at it.
 #[tokio::test]
 async fn goods_moved_onto_a_short_shelf_change_no_worth() -> Result<()> {
     let steps = [
         (Enter("1", "10"), "10"),
         (Late("6"), "-50"),
-        (EnterLab("3", "24"), "-26"),
-        (Across("3"), "-26"),
-        (EnterLab("2", "20"), "-6"),
-        (Across("2"), "-6"),
-        (Enter("1", "10"), "4"),
+        (EnterLab("3", "24"), "-20"),
+        (Across("1"), "-20"),
+        (Approved("2"), "-20"),
+        (EnterLab("2", "20"), "0"),
+        (Across("2"), "0"),
+        (Enter("1", "10"), "10"),
         (Sold("1"), "0"),
     ];
     Shop::open().await?.walks("across", &steps).await
 }
 
-/// The one that empties the shelf costs less than nothing. Undone, it comes
-/// back at that: one on the shelf again, and the difference with it.
+/// The one left is worth its own price, and a late sale takes it at that.
+/// Undone, it comes back at what it took.
 #[tokio::test]
-async fn a_late_sale_that_took_the_difference_brings_it_back_when_undone() -> Result<()> {
+async fn a_late_sale_undone_brings_back_what_it_took() -> Result<()> {
     let mut shop = Shop::open().await?;
     let steps = [
         (Enter("1", "10"), "10"),
         (Late("6"), "-50"),
-        (Enter("6", "48"), "-2"),
+        (Enter("6", "48"), "8"),
         (Late("1"), "0"),
     ];
     shop.walks("undone", &steps).await?;
-    let handle = shop.keeper.handle();
-    let today = shop.keeper.today().to_string();
-    published::recorded_return(
-        handle,
-        shop.keeper.actor(),
-        "late-2",
-        shop.line("1"),
-        &today,
-    )
-    .await?
-    .append_to(handle.guarded("LET $other_work = true;"))
-    .run()
-    .await?;
-    assert_eq!(shop.stands().await?, (d("-2"), d("-2"), d("-2")));
+    shop.take(&Undone(2, "1")).await?;
+    assert_eq!(shop.stands().await?, (d("8"), d("8"), d("8")));
     shop.walks("sold again", &[(Sold("1"), "0")]).await
 }
 
@@ -374,16 +500,316 @@ async fn a_short_shelf_of_one_company_leaves_the_other_s_goods_alone() -> Result
         company: company.into(),
         paid,
         late: 0,
+        way: None,
     };
     let first = shop(world.a, "STOCK", "the", d("40"));
     let mut south = shop(world.b, "SOUTH-STOCK", "south", d("300"));
     let steps = [
         (Late("16"), "-180"),
-        (Enter("7", "140"), "-40"),
+        (Enter("7", "140"), "20"),
         (Sold("1"), "0"),
     ];
     south.walks("the south", &steps).await?;
     assert_eq!(first.stands().await?, (d("40"), d("40"), d("40")));
+    Ok(())
+}
+
+/// Goods that cover what is missing settle the sales before them, and nothing
+/// stays on a shelf that has no goods.
+#[tokio::test]
+async fn goods_that_fill_a_short_shelf_settle_what_was_already_sold() -> Result<()> {
+    let short = || vec![(Enter("1", "10"), "10"), (Late("6"), "-50")];
+    let then = |step| short().into_iter().chain([step]).collect::<Vec<_>>();
+    for (name, steps, settled) in [
+        (
+            "nothing there",
+            vec![(Late("5"), "0"), (Enter("5", "50"), "0")],
+            vec!["50"],
+        ),
+        (
+            "all of it, cheaper",
+            then((Enter("5", "40"), "0")),
+            vec!["-10"],
+        ),
+        ("one more", then((Enter("6", "48"), "8")), vec!["-10"]),
+        ("a part", then((Enter("2", "16"), "-30")), vec!["-4"]),
+        ("for nothing", then((Enter("5", "0"), "0")), vec!["-50"]),
+        ("at the same price", then((Enter("7", "70"), "20")), vec![]),
+        (
+            "nearly all, and counted",
+            vec![
+                (Enter("1", "10"), "10"),
+                (Late("11"), "-100"),
+                (Enter("9", "72"), "-10"),
+                (Count("5"), "50"),
+                (Sold("5"), "0"),
+            ],
+            vec!["-18"],
+        ),
+        (
+            // What a customer brings back at a cost of its own: that cost
+            // comes out of cost of sales, and 4 more with it.
+            "brought back by a customer",
+            then((Returned("2", "16"), "-30")),
+            vec!["-4"],
+        ),
+        (
+            // Thirds, where no division comes out even.
+            "thirds",
+            vec![
+                (Enter("3", "10"), "10"),
+                (Late("5"), "-6.67"),
+                (Enter("3", "10"), "3.33"),
+                (Sold("1"), "0"),
+            ],
+            vec![],
+        ),
+    ] {
+        let mut shop = Shop::open().await?;
+        shop.walks(name, &steps).await?;
+        let settled: Vec<Decimal> = settled.into_iter().map(d).collect();
+        assert_eq!(shop.settled().await?, settled, "{name}");
+    }
+    Ok(())
+}
+
+/// The books are told of it once, as cost of sales, on the day the goods came
+/// and under the line they came by. The sale's own document is not touched.
+#[tokio::test]
+async fn what_the_goods_settle_is_told_on_their_own_day() -> Result<()> {
+    let mut shop = Shop::open().await?;
+    shop.take(&Enter("1", "10")).await?;
+    shop.take(&Late("6")).await?;
+    let moving = Moving {
+        sku: "INK".into(),
+        lot: None,
+        from: "SUPPLIER".into(),
+        to: "STOCK".into(),
+        qty: d("6"),
+        unit: None,
+        value: Some(d("48")),
+        reference: Some("R-1".into()),
+    };
+    let (day, by) = ("2026-12-01", shop.keeper.actor());
+    assert_ne!(shop.keeper.today().to_string(), day);
+    actions::move_stock(shop.keeper.handle(), by, "receipt", moving, day).await?;
+    let mut found = shop
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due' ORDER BY at, id;
+             SELECT VALUE record::id(id) FROM stock_move
+                 WHERE reference = 'R-1' AND location.kind = 'internal';
+             SELECT VALUE <string> settled FROM stock_move_cost WHERE reference = 'R-1'",
+        )
+        .await?;
+    let told: Vec<serde_json::Value> = found.take(0)?;
+    let line: Vec<String> = found.take(1)?;
+    let settled: Vec<String> = found.take(2)?;
+    assert_eq!(told.len(), 2, "the sale and the goods: {told:?}");
+    let (sale, goods) = (&told[0], &told[1]);
+    assert_eq!(d(sale["amount"].as_str().expect("an amount")), d("60"));
+    assert_eq!(goods["document"], format!("stock_move:{}:settled", line[0]));
+    assert_eq!(goods["kind"], books::kind::DELIVERY_COST);
+    assert_eq!(goods["day"], day);
+    assert_eq!(goods["reference"], "R-1");
+    assert_eq!(d(goods["amount"].as_str().expect("an amount")), d("-10"));
+    assert_eq!(goods["lines"][0]["sku"], "INK");
+    assert_eq!(goods["lines"][0]["qty"], "0", "no goods moved");
+    assert_eq!(d(&settled[0]), d("-10"), "kept on the line");
+    Ok(())
+}
+
+/// A till sells three that nobody entered. The warehouse enters three, which
+/// settle them, and sends them to the till. They left at nothing, the product
+/// having no average, and arrive at nothing, whatever came in meanwhile.
+#[tokio::test]
+async fn goods_sent_at_nothing_arrive_at_nothing() -> Result<()> {
+    let steps = [
+        (Late("3"), "0"),
+        (EnterLab("3", "30"), "0"),
+        (Leaves("3"), "0"),
+        (EnterLab("10", "100"), "100"),
+        (Arrives, "100"),
+        (SoldLab("10"), "0"),
+    ];
+    let mut shop = Shop::open().await?;
+    shop.walks("sent at nothing", &steps).await?;
+    assert_eq!(shop.settled().await?, [d("30")], "once, for the three sold");
+    Ok(())
+}
+
+/// Goods on their way are not sold. What comes in meanwhile is not settled
+/// against them, and what they left at arrives with them.
+#[tokio::test]
+async fn goods_on_their_way_are_not_missing() -> Result<()> {
+    for (name, steps, settled) in [
+        (
+            // Two left and five sold: three short by the shelves, and ten on
+            // their way.
+            "only on their way",
+            vec![
+                (EnterLab("12", "120"), "120"),
+                (Leaves("10"), "120"),
+                (Late("5"), "70"),
+                (Enter("4", "80"), "150"),
+                (Arrives, "150"),
+                (SoldLab("2"), "122.73"),
+                (Sold("9"), "0"),
+            ],
+            vec![],
+        ),
+        (
+            // All there was is on its way, and three are sold meanwhile at
+            // nothing. They settle those three as they arrive.
+            "sold meanwhile",
+            vec![
+                (EnterLab("3", "30"), "30"),
+                (Leaves("3"), "30"),
+                (Late("3"), "30"),
+                (Arrives, "0"),
+            ],
+            vec!["30"],
+        ),
+        (
+            // Eight sold and three on their way: five are missing.
+            "some of both",
+            vec![
+                (EnterLab("3", "30"), "30"),
+                (Leaves("3"), "30"),
+                (Late("8"), "30"),
+                (Enter("5", "50"), "30"),
+                (Arrives, "0"),
+            ],
+            vec!["50", "30"],
+        ),
+    ] {
+        let mut shop = Shop::open().await?;
+        shop.walks(name, &steps).await?;
+        let settled: Vec<Decimal> = settled.into_iter().map(d).collect();
+        assert_eq!(shop.settled().await?, settled, "{name}");
+    }
+    Ok(())
+}
+
+/// A late sale undone is not new goods: it brings back exactly what it took,
+/// and settles only what would be left on a shelf with no goods.
+#[tokio::test]
+async fn a_late_sale_undone_settles_nothing_of_its_own() -> Result<()> {
+    for (name, steps, settled) in [
+        (
+            "still short",
+            vec![
+                (Enter("1", "10"), "10"),
+                (Late("3"), "-20"),
+                (Late("2"), "-40"),
+                (Undone(1, "3"), "-10"),
+                (Enter("1", "10"), "0"),
+            ],
+            vec![],
+        ),
+        (
+            // The first took nothing, the second its 20. With the first back
+            // there is nothing there, and the 10 it is not worth is settled.
+            "nothing left",
+            vec![
+                (Late("1"), "0"),
+                (Enter("3", "30"), "20"),
+                (Late("3"), "-10"),
+                (Undone(1, "1"), "0"),
+            ],
+            vec!["10", "-10"],
+        ),
+    ] {
+        let mut shop = Shop::open().await?;
+        shop.walks(name, &steps).await?;
+        let settled: Vec<Decimal> = settled.into_iter().map(d).collect();
+        assert_eq!(shop.settled().await?, settled, "{name}");
+    }
+    Ok(())
+}
+
+/// Freight is part of what the goods cost. Where none of them is left, or less
+/// than none, they are sold, and the freight goes on to cost of sales. Goods on
+/// their way still carry it.
+#[tokio::test]
+async fn freight_for_goods_that_are_sold_is_cost_of_sales() -> Result<()> {
+    for (name, steps) in [
+        (
+            "there",
+            vec![
+                (Enter("1", "10"), "10"),
+                (Freight(5), "15"),
+                (Sold("1"), "0"),
+            ],
+        ),
+        (
+            "none left",
+            vec![
+                (Enter("1", "10"), "10"),
+                (Sold("1"), "0"),
+                (Freight(5), "0"),
+            ],
+        ),
+        (
+            "short",
+            vec![
+                (Enter("1", "10"), "10"),
+                (Late("6"), "-50"),
+                (Freight(5), "-50"),
+                (Enter("5", "50"), "0"),
+            ],
+        ),
+        (
+            "on their way",
+            vec![
+                (EnterLab("3", "30"), "30"),
+                (Leaves("3"), "30"),
+                (Freight(5), "35"),
+                (Arrives, "35"),
+                (Sold("3"), "0"),
+            ],
+        ),
+    ] {
+        Shop::open().await?.walks(name, &steps).await?;
+    }
+    Ok(())
+}
+
+/// A workspace that never was below zero: every door, at the amounts it had
+/// before the rule, and no line that settled anything.
+#[tokio::test]
+async fn a_shelf_that_never_was_short_keeps_every_amount() -> Result<()> {
+    let steps = [
+        (Enter("10", "100"), "100"),
+        (Sold("3"), "70"),
+        (Enter("3", "42"), "112"),
+        (Late("2"), "89.6"),
+        (Undone(1, "2"), "112"),
+        (Count("11"), "123.2"),
+        (Scrap("1"), "112"),
+        (Back("2", "20"), "92"),
+        (EnterLab("2", "28"), "120"),
+        (Leaves("2"), "120"),
+        (Enter("2", "48"), "168"),
+        (Arrives, "168"),
+        (Returned("1", "13"), "181"),
+        (Sent("13"), "181"),
+        (Sold("13"), "0"),
+    ];
+    let mut shop = Shop::open().await?;
+    shop.walks("never short", &steps).await?;
+    assert_eq!(shop.settled().await?, [], "the books");
+    let lines: Vec<bool> = shop
+        .handle
+        .conn()
+        .query("SELECT VALUE settled = NONE FROM stock_move_cost")
+        .await?
+        .take(0)?;
+    assert!(
+        lines.len() > 15 && lines.iter().all(|none| *none),
+        "{lines:?}"
+    );
     Ok(())
 }
 
@@ -484,6 +910,7 @@ async fn a_shelf_to_count_again_is_its_own_company_s() -> Result<()> {
         sku: "ACID-1",
         shelf: "SOUTH-STOCK",
         company: "south".into(),
+        way: None,
         paid: d("300"),
         late: 0,
     };

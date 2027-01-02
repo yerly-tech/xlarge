@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 67
+schema_version = 68
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -227,6 +227,9 @@ quantities = [
   "stock_cost.qty", "stock_cost.value", "stock_cost.unvalued",
   "stock_move_cost.qty", "stock_move_cost.value", "stock_move_cost.on_hand_qty",
   "stock_move_cost.on_hand_value", "stock_move_cost.average", "stock_move_cost.unvalued",
+  # What goods with a price settled of the sales before them, where they came
+  # onto a product below zero: a fact of that moment, told to the books once.
+  "stock_move_cost.settled",
   # What is held for one sales order line (spec 015). Stored, not derivable: a
   # promise made to a customer is a fact of its own, not a sum of moves.
   "stock_reservation.qty",
@@ -287,7 +290,7 @@ quantities = [
   "stock_landed_cost.amount", "stock_landed_cost.places", "stock_landed_cost.version",
   "stock_landed_cost_line.position", "stock_landed_cost_line.qty",
   "stock_landed_cost_line.weight_kg", "stock_landed_cost_line.base_value",
-  "stock_landed_cost_line.amount",
+  "stock_landed_cost_line.amount", "stock_landed_cost_line.left_already",
   # What a supplier's bill added to the stock value or took off it, receipt by
   # receipt, and the part of it the shelf could not carry: facts of the moment
   # the bill was entered, since what was on the shelf then is not kept.

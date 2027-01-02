@@ -465,6 +465,8 @@ fn move_body(books: &str) -> String {
                  value_currency = $rate_currency ?? NONE,
                  value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  value_rate_day = $rate_day ?? NONE;
+             -- What goods with a price settled of the sales before them.
+             IF $to_is_a_shelf AND $paid != NONE {{ {settle} }};
              -- `$paid` is what the supplier's return invoice takes off 153.
              -- Where the shelf gave up another amount, the last of it or less
              -- than that being there, the rest goes between 153 and 621, as a
@@ -524,7 +526,40 @@ fn move_body(books: &str) -> String {
                  IF $books_kind != 'stock.scrap' OR $books_amount != 0dec {{
                      {books};
                  }};
-             }};"
+             }};",
+        settle = tell_what_was_settled("$in_id"),
+    )
+}
+
+/// Goods with a price of their own that come onto a product below zero settle
+/// what was sold before they came (`stock_move_cost.settled`, written by the
+/// cost rule in the schema). The books are told here, in the transaction and
+/// on the day of the goods and never on the sale's own document: as cost of
+/// sales, with its sign. `line` is the id of the line that came. Every door
+/// such goods come by runs this once: [`move_body`] and a transfer's arrival.
+pub(crate) fn tell_what_was_settled(line: &str) -> String {
+    format!(
+        "LET $settled_line = {line};
+         LET $settled = (SELECT VALUE settled FROM stock_move_cost
+             WHERE move = type::record('stock_move', $settled_line))[0] ?? 0dec;
+         -- The remainder of a division is no money.
+         IF math::abs($settled) > 0.000001dec {{
+             LET $books_kind = '{kind}';
+             LET $books_amount = $settled;
+             LET $books_document = 'stock_move:' + $settled_line + ':settled';
+             LET $books_day = $on_day;
+             LET $books_company = record::id($move_company);
+             -- No customer's: which of them took the goods is not known.
+             LET $books_partner = NONE;
+             LET $books_lines = SELECT record::id(product) AS product,
+                     product.sku AS sku, product.name AS name,
+                     '0' AS qty, <string> settled AS cost
+                 FROM stock_move_cost
+                 WHERE move = type::record('stock_move', $settled_line);
+             {books};
+         }};",
+        kind = books::kind::DELIVERY_COST,
+        books = books::statement(),
     )
 }
 

@@ -98,11 +98,10 @@ async fn advance(
          RETURN time::format(time::now() - 1h, '%+');
          SELECT record::id(product) AS product, $company AS company,
                 IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
-                time::format(at, '%+') AS at, moved_on AS day, qty, value, unvalued,
-                on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied
+                time::format(at, '%+') AS at, moved_on AS day, {MOVED}
          FROM stock_move_cost WHERE product = $p AND at > $since
             AND (company ?? type::record('company','the')) = $c
-            AND reason NOT IN ['transit','transfer'] {READ_AND} ORDER BY at,id {timeout};
+            AND {COUNTS} {READ_AND} ORDER BY at,id {timeout};
          SELECT record::id(product) AS product, $company AS company,
                 IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
                 time::format(at, '%+') AS at, day, 0dec AS qty, value
@@ -111,7 +110,7 @@ async fn advance(
          SELECT record::id(product) AS product, $company AS company,
                 time::format(landed.posted_at ?? landed.at, '%+') AS at,
                 landed.day AS day, 0dec AS qty,
-                <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value
+                {LANDED}
          FROM stock_landed_cost_line WHERE product = $p AND landed.state = 'posted'
             AND (landed.posted_at ?? landed.at) > $since
             AND (landed.company ?? type::record('company','the')) = $c
