@@ -920,3 +920,319 @@ async fn second_refund_leaves_only_the_current_drawer() -> Result<()> {
     }
     Ok(())
 }
+
+/// A product of its own, so that the amounts are the test's.
+async fn ink(world: &World) -> Result<String> {
+    let made = xlarge_module_products::actions::create(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({
+            "sku": "INK", "name": "Ink", "unit": "PCS"
+        }))
+        .expect("a product"),
+    )
+    .await?;
+    xlarge_module_sales::actions::set_price(
+        &world.owner,
+        serde_json::from_value(serde_json::json!({
+            "id": format!("product:{}", made.id), "price": "100", "vat": "KDV20"
+        }))
+        .expect("a price"),
+    )
+    .await?;
+    Ok(made.id)
+}
+
+async fn ink_arrives(world: &World, qty: &str, value: &str, day: &str) -> Result<()> {
+    xlarge_module_stock::published::receive(
+        &world.handle,
+        &world.owner.principal().user,
+        xlarge_module_stock::published::Receiving {
+            sku: "INK".into(),
+            lot: None,
+            produced_on: None,
+            expires_on: None,
+            to: "STOCK".into(),
+            qty: d(qty),
+            unit: None,
+            value: d(value),
+            reference: "INK-IN".into(),
+            rate: None,
+            variant: None,
+        },
+        day,
+    )
+    .await
+}
+
+fn clock_at(world: &World, instant: &str) {
+    world
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed(instant).expect("an instant"));
+}
+
+/// A sale made with a connection, at the clock's own moment.
+async fn ink_sold_online(world: &World, qty: &str) -> Result<()> {
+    use xlarge_module_pos::{
+        counter,
+        model::{NewLine, NewSale, Paying},
+    };
+    let ctx = &world.owner;
+    let draft = counter::open(
+        ctx,
+        NewSale {
+            till: world.till.clone(),
+            partner: None,
+        },
+    )
+    .await?;
+    let draft = counter::add_line(
+        ctx,
+        NewLine {
+            id: draft.row.id.clone(),
+            version: draft.row.version,
+            product: "INK".into(),
+            qty: d(qty),
+            price: None,
+        },
+    )
+    .await?;
+    counter::complete(
+        ctx,
+        Paying {
+            id: draft.row.id.clone(),
+            version: draft.row.version,
+            cash: Some(draft.gross),
+            card: None,
+            transfer: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// The same sale made without one at `sold`, and sent at the clock's moment.
+async fn ink_sent_late(world: &World, qty: &str, sold: &str) -> Result<serde_json::Value> {
+    let now = world.owner.now().to_rfc3339();
+    let queue = serde_json::from_value(serde_json::json!({
+        "till": world.till, "tillNow": now,
+        "sales": [{ "key": format!("ink-{sold}"), "localCode": "L-INK", "cash": "1000",
+                    "soldAt": sold, "lines": [{ "product": "INK", "qty": qty }] }]
+    }))
+    .expect("a queue");
+    let made = offline::flush(&world.owner, queue).await?.sales.remove(0);
+    Ok(serde_json::to_value(made).expect("the answer"))
+}
+
+/// What the stock list shows at the end of `day`, and what the stock account
+/// holds then: `paid` less every cost of goods told to the books by that day.
+async fn ink_on(world: &World, day: &str, paid: &str) -> Result<(Decimal, Decimal, Decimal)> {
+    let rows = xlarge_module_stock::worth::on_day(
+        &world.handle,
+        day.parse().expect("a day"),
+        world.owner.timezone(),
+    )
+    .await?;
+    let (qty, listed) = rows
+        .iter()
+        .find(|row| row.sku == "INK")
+        .map_or((Decimal::ZERO, Decimal::ZERO), |row| (row.qty, row.value));
+    let costs: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE payload.amount FROM _outbox WHERE name = 'books.entry_due'
+             AND payload.kind = 'delivery.cost' AND payload.day <= $day",
+        )
+        .bind(("day", day.to_owned()))
+        .await?
+        .take(0)?;
+    let out: Decimal = costs.iter().map(|cost| d(cost)).sum();
+    Ok((
+        qty.normalize(),
+        listed.round_dp(2).normalize(),
+        (d(paid) - out).round_dp(2).normalize(),
+    ))
+}
+
+/// Ten for 100, four sold, then a bill dated before that sale asks 20 more.
+/// A late sale between two others takes nothing of the bill away.
+#[tokio::test]
+async fn late_sale_keeps_a_bill_entered_between_two_days() -> Result<()> {
+    use xlarge_module_stock::value_share::{BilledDifference, BilledReceipt, billed};
+    let world = ready().await?;
+    let product = ink(&world).await?;
+    clock_at(&world, "2026-12-01T09:00:00Z");
+    ink_arrives(&world, "10", "100", "2026-12-01").await?;
+    clock_at(&world, "2026-12-05T09:00:00Z");
+    ink_sold_online(&world, "4").await?;
+    clock_at(&world, "2026-12-06T09:00:00Z");
+    let bill = billed(
+        &world.handle,
+        &world.owner.principal().user,
+        &BilledDifference {
+            bill: "supplier_invoice:ink".into(),
+            reference: "INK-BILL".into(),
+            company: "the".into(),
+            day: "2026-12-03".into(),
+            difference: d("20"),
+            places: 2,
+            receipts: vec![BilledReceipt {
+                document: "receipt:ink".into(),
+                product,
+                variant: None,
+                place: "STOCK".into(),
+                qty: d("10"),
+                value: d("100"),
+            }],
+        },
+    )?;
+    let mut write = world.handle.guarded(bill.statement);
+    for (key, value) in bill.binds {
+        write = write.bind(key, value);
+    }
+    write.run().await?;
+    clock_at(&world, "2026-12-08T09:00:00Z");
+    ink_sold_online(&world, "1").await?;
+    let late = ink_sent_late(&world, "1", "2026-12-07T09:00:00Z").await?;
+    assert_eq!(late["completedOn"], "2026-12-07");
+    for (day, qty, value) in [
+        ("2026-12-05", "6", "80"),
+        ("2026-12-07", "5", "66.67"),
+        ("2026-12-08", "4", "53.33"),
+    ] {
+        assert_eq!(
+            ink_on(&world, day, "120").await?,
+            (d(qty), d(value), d(value)),
+            "{day}"
+        );
+    }
+    Ok(())
+}
+
+/// Two worth 20 on the shelf, three sold on 31 December, and the ten that
+/// covered them entered on 2 January before the sale arrived.
+#[tokio::test]
+async fn late_sale_of_goods_entered_afterwards_leaves_list_and_account_equal() -> Result<()> {
+    let world = ready().await?;
+    ink(&world).await?;
+    clock_at(&world, "2026-12-28T09:00:00Z");
+    ink_arrives(&world, "2", "20", "2026-12-28").await?;
+    clock_at(&world, "2027-01-02T09:00:00Z");
+    ink_arrives(&world, "10", "100", "2027-01-02").await?;
+    let late = ink_sent_late(&world, "3", "2026-12-31T09:00:00Z").await?;
+    assert_eq!(late["completedOn"], "2026-12-31");
+    assert_eq!(
+        ink_on(&world, "2026-12-31", "20").await?,
+        (d("-1"), d("-10"), d("-10"))
+    );
+    assert_eq!(
+        ink_on(&world, "2027-01-02", "120").await?,
+        (d("9"), d("90"), d("90"))
+    );
+    Ok(())
+}
+
+/// November holds the receipt and its freight, and is closed. December is
+/// open, so a sale of 10 December stays on it and gives no reason.
+#[tokio::test]
+async fn late_sale_keeps_its_open_day_after_an_earlier_month_closed() -> Result<()> {
+    use xlarge_module_stock::landed::{self, At, NewLanded};
+    let world = ready().await?;
+    ink(&world).await?;
+    clock_at(&world, "2026-11-20T09:00:00Z");
+    ink_arrives(&world, "10", "100", "2026-11-20").await?;
+    let moves: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM stock_move
+             WHERE product.sku = 'INK' AND location.kind = 'internal'",
+        )
+        .await?
+        .take(0)?;
+    clock_at(&world, "2026-11-25T09:00:00Z");
+    let freight = landed::add(
+        &world.handle,
+        &world.owner.principal().user,
+        "2026-11-25",
+        NewLanded {
+            code: "FREIGHT-1".into(),
+            kind: "freight".into(),
+            method: "qty".into(),
+            amount: 2_000,
+            moves,
+            note: None,
+        },
+    )
+    .await?;
+    landed::post(
+        &world.owner,
+        At {
+            id: freight.id,
+            version: freight.version,
+        },
+    )
+    .await?;
+    clock_at(&world, "2026-12-15T09:00:00Z");
+    close_month(&world, "2026-11").await?;
+    ink_sold_online(&world, "1").await?;
+    let late = ink_sent_late(&world, "1", "2026-12-10T09:00:00Z").await?;
+    assert_eq!(late["completedOn"], "2026-12-10");
+    assert_eq!(late["dateReason"], serde_json::Value::Null);
+    assert_eq!(late["dateNote"], serde_json::Value::Null);
+    for (day, qty, value) in [
+        ("2026-11-30", "10", "120"),
+        ("2026-12-10", "9", "108"),
+        ("2026-12-15", "8", "96"),
+    ] {
+        assert_eq!(
+            ink_on(&world, day, "120").await?,
+            (d(qty), d(value), d(value)),
+            "{day}"
+        );
+    }
+    Ok(())
+}
+
+async fn close_month(world: &World, month: &str) -> Result<()> {
+    xlarge_module_accounting::ledger::close(
+        &world.owner,
+        xlarge_module_accounting::model::Closing { id: month.into() },
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The close has read December as open and is not written yet when the late
+/// sale lands. Only one of them may stand on what it read.
+#[tokio::test]
+async fn late_sale_and_a_month_closing_at_the_same_moment_do_not_both_land() -> Result<()> {
+    let world = ready().await?;
+    after_midnight(&world);
+    let closing = surrealdb::Surreal::clone(world.handle.conn())
+        .begin()
+        .await?;
+    closing
+        .query("CREATE type::record('fiscal_period', '2026-12') SET state = 'closed'")
+        .await?
+        .check()?;
+    let first =
+        offline::flush(&world.owner, dated(&world, "first", "2027-01-07T20:00:00Z")).await?;
+    assert_eq!(
+        first.sales[0].sale.row.completed_on.as_deref(),
+        Some("2026-12-31")
+    );
+    assert!(
+        closing.commit().await.is_err(),
+        "the close stood on a month without the sale"
+    );
+    assert!(!xlarge_module_accounting::ledger::closed(&world.handle, "2026-12").await?);
+    // The close is made again and sees the sale. What comes after it does not
+    // enter December.
+    close_month(&world, "2026-12").await?;
+    let next = offline::flush(&world.owner, dated(&world, "next", "2027-01-07T20:00:00Z")).await?;
+    let row = &next.sales[0].sale.row;
+    assert_eq!(row.completed_on.as_deref(), Some("2027-01-01"));
+    assert_eq!(row.date_reason.as_deref(), Some("closed"));
+    Ok(())
+}
