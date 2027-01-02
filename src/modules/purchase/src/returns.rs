@@ -2,12 +2,17 @@
 //!
 //! A return, TIA-2026-0001, takes some or all of one receipt — never more than
 //! it brought less what went back before — with a reason and the supplier's
-//! own invoice for the goods. The stock leaves the receipt's batch at the cost
-//! it came in at, prorated; and the return writes the invoice its returner
+//! own invoice for the goods. The stock leaves the receipt's batch at what the
+//! books take off 153 for it: in the workspace's own currency the net of the
+//! return invoice, in another the cost the goods came in at, prorated. What the
+//! shelf cannot give at that is stock's to book, once. The return keeps the
+//! cost they came in at (`value`); and it writes the invoice its returner
 //! issues (accountant question 21, a), through the invoice module: of type
 //! IADE, to the supplier, naming their invoice, its line the purchase's — the
 //! VAT rate and the price as bought, the quantity sent back — sealed, to be
-//! issued from its own screen. When the number it names is an invoice entered
+//! issued from its own screen. That price has no VAT in it; where the
+//! workspace's own prices do, the invoice module writes the one that comes to
+//! the same net. When the number it names is an invoice entered
 //! here that asked another price or another VAT than the order, the line is at
 //! that invoice's: goods that all go back leave nothing of it to pay.
 
@@ -302,6 +307,17 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
     value.rescale(places);
     let id = ids::new_id();
     let today = ctx.today().to_string();
+    let asked = supplier_invoices::named(handle, &found.company, &found.partner, &number).await?;
+    let line_places = places_of(handle, &found.currency).await?;
+    let (unit_price, vat_rate) = found.at(input.qty, asked.as_ref(), line_places);
+    // What the return invoice takes off 153 when it is posted, and so what
+    // leaves the shelf: a bill at another price moved both, and the cost of
+    // the receipt would leave the difference behind in one of them.
+    let off_the_stock = if found.currency.eq_ignore_ascii_case(&base) {
+        money(input.qty * unit_price, line_places)
+    } else {
+        value
+    };
     let goods = xlarge_module_stock::published::return_move(
         handle,
         &ctx.principal().user,
@@ -311,7 +327,7 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
             from: found.place.clone(),
             qty: input.qty,
             unit: found.unit.clone(),
-            value,
+            value: off_the_stock,
             // The receipt's, not the line's: an older receipt went to the
             // default whatever the line named.
             variant: found.variant.clone(),
@@ -319,12 +335,6 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
         &today,
     )
     .await?;
-    let asked = supplier_invoices::named(handle, &found.company, &found.partner, &number).await?;
-    let (unit_price, vat_rate) = found.at(
-        input.qty,
-        asked.as_ref(),
-        places_of(handle, &found.currency).await?,
-    );
     let (invoice, draft) = xlarge_module_invoice::published::return_to_supplier_in_company(
         ctx,
         xlarge_module_invoice::published::ReturnToSupplier {

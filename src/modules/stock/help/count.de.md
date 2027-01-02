@@ -22,3 +22,5 @@ Eine Inventur vergleicht, was im Regal liegt, mit dem Buchbestand. Eine Differen
 - Eine Inventur gehört zum Unternehmen des Lagerplatzes, den sie zählt. Nur Personen dieses Unternehmens sehen, zählen, schließen oder brechen sie ab, und Sie eröffnen eine nur auf einem Lagerplatz eines Unternehmens, in dem Sie arbeiten.
 - Eine abgeschlossene oder abgebrochene Inventur ändert sich nicht; eröffnen Sie für eine neue Zählung eine neue. Eine offene lässt sich mit **Inventur abbrechen** aufgeben.
 - Öffnen Sie für eine einzelne Differenz **Inventurdifferenz**. Geben Sie Produkt, beide Orte und Menge an. Falls angezeigt, tragen Sie unter **Charge** die Chargen- oder Seriennummer ein und wählen die gezählte **Variante**. Bleibt **Variante** leer, wird die Differenz beim Produkt selbst gebucht, nicht bei einer Größe. Klicken Sie auf **Weiter**, dann auf **Beantragen**.
+
+Die Differenz gilt am Abschlusstag der Inventur. Ist der Monat inzwischen abgeschlossen, gilt der Tag der Freigabe.

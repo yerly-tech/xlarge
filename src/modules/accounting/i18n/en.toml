@@ -488,3 +488,4 @@
 "audit.action.accounting.restore_budget" = "Budget brought back"
 "audit.action.accounting.add_budget_line" = "Budget line added"
 "audit.action.accounting.update_budget_line" = "Budget line's amount changed"
+"accounting.finding.stock_rebuilt" = "Daily stock totals rebuilt"

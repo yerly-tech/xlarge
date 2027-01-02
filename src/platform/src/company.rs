@@ -568,6 +568,8 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("stock_landed_cost_line", "landed", "stock_landed_cost"),
     ("stock_location", "warehouse", "stock_warehouse"),
     ("stock_on_hand", "location", "stock_location"),
+    ("stock_counter_sale", "company", "company"),
+    ("stock_day", "company", "company"),
     ("stock_operation_type", "warehouse", "stock_warehouse"),
     ("repair_goods", "repair_order", "repair_order"),
     ("repair_quote", "repair_order", "repair_order"),

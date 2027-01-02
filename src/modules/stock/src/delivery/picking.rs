@@ -149,10 +149,14 @@ pub(super) async fn pick_list(
     states: &[LineState],
     today: &str,
     withheld: &mut Option<AppError>,
-) -> Result<Vec<Pick>> {
+) -> Result<(Vec<Pick>, bool)> {
+    let mut restricted = false;
     let mut picks = Vec::new();
     // What earlier lines of the same product and size already took from a batch.
     let mut taken: BTreeMap<Shelf, Decimal> = BTreeMap::new();
+    // Only unreserved units are shared between order lines. A hold is
+    // consumed by its own line, even after scrap has reduced the balance.
+    let mut used = BTreeMap::<(String, Option<String>), Decimal>::new();
     for state in states.iter().filter(|state| state.to_ship > Decimal::ZERO) {
         let Some(line) = order.lines.iter().find(|line| line.id == state.line) else {
             continue;
@@ -163,6 +167,7 @@ pub(super) async fn pick_list(
         let parts = crate::kits::components(handle, product).await?;
         if !parts.is_empty() {
             let mut possible = state.to_ship;
+            let mut physical = state.to_ship;
             for part in &parts {
                 let mut free = Decimal::ZERO;
                 for found in on_shelves(
@@ -181,7 +186,25 @@ pub(super) async fn pick_list(
                         free += left;
                     }
                 }
-                possible = possible.min(crate::kits::kits_from(free, part.qty));
+                physical = physical.min(crate::kits::kits_from(free, part.qty));
+                let shared =
+                    reserving::free_of(handle, &part.component, None, &order.company, today)
+                        .await?
+                        - used
+                            .get(&(part.component.clone(), None))
+                            .copied()
+                            .unwrap_or_default();
+                possible = possible.min(
+                    state.reserved + crate::kits::kits_from(shared.max(Decimal::ZERO), part.qty),
+                );
+            }
+            restricted |= possible < physical;
+            possible = possible.min(physical);
+            if possible > state.reserved {
+                for part in &parts {
+                    *used.entry((part.component.clone(), None)).or_default() +=
+                        (possible - state.reserved) * part.qty;
+                }
             }
             if possible <= Decimal::ZERO {
                 continue;
@@ -224,10 +247,24 @@ pub(super) async fn pick_list(
             }
             continue;
         }
-        let mut needs = state.to_ship;
         let shelf_variant =
             crate::actions::receipt_variant(handle, product, line.variant.as_deref()).await?;
-        for found in on_shelves(
+        let shared = used
+            .entry((product.clone(), shelf_variant.clone()))
+            .or_default();
+        let free = reserving::free_of(
+            handle,
+            product,
+            shelf_variant.as_deref(),
+            &order.company,
+            today,
+        )
+        .await?;
+        let limit = state
+            .to_ship
+            .min(state.reserved + (free - *shared).max(Decimal::ZERO));
+        let mut needs = limit;
+        let shelves = on_shelves(
             handle,
             product,
             Some(today),
@@ -235,8 +272,13 @@ pub(super) async fn pick_list(
             &order.company,
             withheld,
         )
-        .await?
-        {
+        .await?;
+        let physical: Decimal = shelves
+            .iter()
+            .map(|p| p.qty - taken.get(&shelf(p)).copied().unwrap_or_default())
+            .sum();
+        restricted |= limit < state.to_ship.min(physical);
+        for found in shelves {
             if needs <= Decimal::ZERO {
                 break;
             }
@@ -256,8 +298,9 @@ pub(super) async fn pick_list(
                 ..found
             });
         }
+        *shared += (limit - needs - state.reserved).max(Decimal::ZERO);
     }
-    Ok(picks)
+    Ok((picks, restricted))
 }
 
 async fn deliveries_of(handle: &Handle, order: &str) -> Result<Vec<DeliveryRef>> {
@@ -278,12 +321,14 @@ pub async fn view(handle: &Handle, id: &str, today: &str) -> Result<OrderDeliver
     let order = order_named(handle, id).await?;
     let lines = line_states(handle, &order).await?;
     let confirmed = order.state == "confirmed";
-    let picks = if confirmed {
+    let (picks, restricted) = if confirmed {
         pick_list(handle, &order, &lines, today, &mut None).await?
     } else {
-        Vec::new()
+        (Vec::new(), false)
     };
     Ok(OrderDelivery {
+        partly_held: restricted && !picks.is_empty(),
+        all_held: restricted && picks.is_empty(),
         reservable: confirmed
             && lines.iter().any(|line| {
                 line.kind.as_deref() == Some("stocked") && line.reserved < line.to_ship

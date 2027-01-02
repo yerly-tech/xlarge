@@ -136,7 +136,7 @@ pub(super) async fn named(handle: &Handle, input: &Moving) -> Result<Named> {
 /// A refusal on the second line takes the first with it. The previous system
 /// wrote one row per move and left the other side implicit, so a half-written
 /// transfer was a real state it could reach.
-/// `on_day` is the workspace's day the move is made on (`ctx.today()`), and
+/// `on_day` is the business day of the move in the workspace, and
 /// the day the expiry rule judges the lot against.
 pub async fn move_stock(
     handle: &Handle,
@@ -189,6 +189,24 @@ pub(crate) async fn move_stock_booked(
     kinds: (&'static str, &'static str),
     variant: Option<String>,
 ) -> Result<Vec<Move>> {
+    checked_move(
+        handle, by, reason, input, on_day, rate, kinds, variant, None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn checked_move(
+    handle: &Handle,
+    by: &str,
+    reason: &str,
+    input: Moving,
+    on_day: &str,
+    rate: Option<crate::model::RateUsed>,
+    kinds: (&'static str, &'static str),
+    variant: Option<String>,
+    check_count: Option<bool>,
+) -> Result<Vec<Move>> {
     if input.qty <= Decimal::ZERO {
         return Err(AppError::new("stock.quantity_must_be_positive").on_field("qty"));
     }
@@ -224,8 +242,8 @@ pub(crate) async fn move_stock_booked(
              LET $incoming = [type::record('product', $product_id)];
              {SHELF_RULE}
              {body}
-             RETURN SELECT {MOVE_FIELDS} FROM stock_move
-                    WHERE product = $product {READ_AND} ORDER BY at DESC LIMIT 2;"
+             RETURN SELECT {MOVE_FIELDS} FROM type::record('stock_move', $out_id), type::record('stock_move', $in_id)
+                    WHERE product = $product {READ_AND} ORDER BY at DESC;"
             ))
             .bind("product_id", &product)
             .bind("variant_id", &variant)
@@ -239,6 +257,7 @@ pub(crate) async fn move_stock_booked(
             .bind("reference", tidy(input.reference.clone()))
             .bind("by", by)
             .bind("on_day", on_day)
+            .bind("check_count", check_count)
             .bind(
                 "rate_currency",
                 rate.as_ref().map(|rate| rate.currency.clone()),
@@ -423,6 +442,7 @@ fn move_body(books: &str) -> String {
              CREATE type::record('stock_move', $in_id) SET
                  product = $product, variant = $variant, lot = $lot,
                  location = $to, company = $move_company, guard_slot = $stock_slot,
+                 count_checked = $check_count ?? NONE,
                  qty = type::decimal($qty), reason = $reason,
                  value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,
@@ -434,6 +454,7 @@ fn move_body(books: &str) -> String {
              CREATE type::record('stock_move', $out_id) SET
                  product = $product, variant = $variant, lot = $lot,
                  location = $from, company = $move_company,
+                 counter_sale = $counter_id ?? NONE,
                  qty = -type::decimal($qty), reason = $reason,
                  value = IF $from_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,
@@ -442,6 +463,29 @@ fn move_body(books: &str) -> String {
                  value_currency = $rate_currency ?? NONE,
                  value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  value_rate_day = $rate_day ?? NONE;
+             -- `$paid` is what the supplier's return invoice takes off 153.
+             -- Where the shelf gave up another amount, the last of it or less
+             -- than that being there, the rest goes between 153 and 621, as a
+             -- supplier bill's does.
+             IF $reason = 'return' AND $from_is_a_shelf AND $paid != NONE
+                 AND (SELECT VALUE kind FROM $to)[0] = 'supplier' {{
+                 LET $written = (SELECT VALUE value FROM stock_move_cost
+                     WHERE company = $move_company AND move = type::record('stock_move', $out_id))[0];
+                 LET $difference = $paid - $written;
+                 IF $difference != 0dec {{
+                     LET $books_kind = IF $difference > 0dec THEN $delivery_cost ELSE $return_cost END;
+                     LET $books_amount = math::abs($difference);
+                     LET $books_document = 'stock_move:' + $out_id + ':left';
+                     LET $books_company = record::id($move_company);
+                     LET $books_partner = NONE;
+                     LET $books_lines = SELECT record::id(product) AS product,
+                             product.sku AS sku, product.name AS name,
+                             '0' AS qty, <string>$books_amount AS cost
+                         FROM stock_move_cost WHERE company = $move_company
+                             AND move = type::record('stock_move', $out_id);
+                     {books};
+                 }};
+             }};
              -- Goods that went out to a customer, or came back from one, take
              -- their cost out of the books or put it back (spec 079): the
              -- shelf line's cost, as its move just wrote it. A delivery note
@@ -592,6 +636,7 @@ pub(super) async fn serial_receipt(
     serials: Vec<String>,
     day: &str,
     variant: Option<String>,
+    check_count: Option<bool>,
 ) -> Result<Vec<Move>> {
     let mut remaining = input.value;
     let each = input.value.map(|total| total / input.qty);
@@ -621,7 +666,8 @@ pub(super) async fn serial_receipt(
                  WHERE {READ_IN})[0])
              .filter(|$line| $line != NONE);"
         ))
-        .bind("outputs", &rows);
+        .bind("outputs", &rows)
+        .bind("check_count", check_count);
     for (key, value) in move_binds(handle, by, day)? {
         write = write.bind(key, value);
     }
@@ -652,6 +698,23 @@ pub(super) async fn serial_receipt(
 /// own transaction. The caller binds `$moves` and what `move_binds` gives.
 pub(crate) fn moves_statement() -> String {
     each_move("$m.reference", "$m.books_reference")
+}
+
+/// Claim the company's sale key in the transaction that writes its movements.
+pub(crate) fn counter_statement(moves: &str) -> String {
+    format!(
+        "LET $counter_id = type::record('stock_counter_sale', [$writer, $counter_key]);
+         IF !record::exists($counter_id) {{
+             LET $only_company = $writer;
+             LET $on_day = IF fn::books_closed_between($on_day, $counter_today)
+                 THEN $counter_today ELSE $on_day END;
+             LET $books_day = $on_day;
+             CREATE type::record('stock_counter_sale', [$writer, $counter_key])
+                 SET company = type::record('company', $writer), pending = true;
+             {moves}
+             UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET pending = false;
+         }};"
+    )
 }
 
 /// The same, every move named by `$return_code`: a document whose number is

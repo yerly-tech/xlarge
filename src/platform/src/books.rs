@@ -274,6 +274,28 @@ pub fn statement() -> &'static str {
          last_error = NONE, asked_by = $event_origin, approval_chain = $event_approvals, triggered_by = $event_trigger ?? NONE, unknown_origin = $event_origin_unknown, script_depth = $script_depth"
 }
 
+/// A repair changes a derived report, never a journal entry. Keep it
+/// visible to the ledger check for a week, including across a weekend.
+#[derive(surrealdb::types::SurrealValue)]
+pub struct Rebuilt {
+    pub id: String,
+    pub sku: String,
+    pub day: String,
+    pub company: String,
+}
+
+pub async fn rebuilt(ctx: &crate::context::Ctx) -> Result<Vec<Rebuilt>> {
+    let (open, companies) = crate::company::bound(ctx.handle());
+    let since = ctx.today().date - chrono::Duration::days(6);
+    let mut response = ctx.handle().conn().query(
+        "SELECT record::id(id) AS id, after.sku AS sku, after.day AS day, after.company AS company
+         FROM audit WHERE action = 'stock.rebuilt_days' AND after.day >= $since
+           AND ($xl_open = true OR after.company IN $xl_companies)"
+    ).bind(("since",since.to_string())).bind(("xl_open",open)).bind(("xl_companies",companies))
+        .await?.check()?;
+    Ok(response.take(0)?)
+}
+
 /// How long before and after its moment a document's entry is looked for.
 const NEAR: chrono::Duration = chrono::Duration::minutes(10);
 
