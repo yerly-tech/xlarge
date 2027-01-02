@@ -169,8 +169,10 @@ name it (spec 020).
   before tax and after its discount (BT-146), with no more places than its
   amount needs, so the quantity times the price is the line's amount
   (`ubl/price.rs`). A line typed without tax and with no discount keeps the
-  typed price at the currency's places, and an invoice issued under the rules
-  before keeps the price its file had (`file_rules`). A GLN is the
+  typed price at the currency's places where that is enough, and has more of its
+  places where it is not (1000 at 0.0375); one that took what rounding on the
+  whole invoice left over keeps it within the norm's two cents. An invoice
+  issued under the rules before keeps the price its file had (`file_rules`). A GLN is the
   electronic address, scheme 0088, when the partner has one. The tax number
   is the VAT id. XRechnung's buyer reference is the partner's Leitweg-ID
   when one is stored, otherwise the invoice note, otherwise the customer's

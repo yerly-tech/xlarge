@@ -886,13 +886,20 @@ async fn a_european_file_issued_before_keeps_its_price() -> Result<()> {
     let seller = fiscal::get(&world.handle).await?;
     let taxed = sold(&world, true, &[["10", "12", "0", "KDV20"]], 0).await?;
     let less = sold(&world, false, &[["3", "10.99", "7.5", "KDV20"]], 0).await?;
-    let plain = [["7", "0.333", "0", "KDV20"], ["1", "10.1267", "0", "KDV20"]];
+    // At two places the price comes to the amount, so it needs no more.
+    let plain = [["10", "0.33", "0", "KDV20"], ["1", "10.1267", "0", "KDV20"]];
     let plain = sold(&world, false, &plain, 0).await?;
+    let small = [
+        ["1000", "0.0375", "0", "KDV20"],
+        ["7", "0.333", "0", "KDV20"],
+    ];
+    let small = sold(&world, false, &small, 0).await?;
     for kind in KINDS {
         for (invoice, had, same) in [
             (&taxed, &["12.00"][..], false),
             (&less, &["10.17"][..], false),
             (&plain, &["0.33", "10.13"][..], true),
+            (&small, &["0.04", "0.33"][..], false),
         ] {
             let now = files::written(&world.handle, invoice, &seller, kind).await?;
             for rules in [None, Some("2026-12")] {
@@ -902,6 +909,62 @@ async fn a_european_file_issued_before_keeps_its_price() -> Result<()> {
                 assert_eq!(prices(kind, &kept).0, had, "{rules:?}: {kept}");
                 assert_eq!(kept == now, same, "{rules:?}: {now}");
             }
+        }
+    }
+    Ok(())
+}
+
+/// A price typed without tax and with no discount takes the places its amount
+/// needs too: a small part is sold by the thousand.
+#[tokio::test]
+async fn a_small_price_typed_without_tax_comes_to_its_amount() -> Result<()> {
+    let world = ready().await?;
+    let seller = fiscal::get(&world.handle).await?;
+    let lines = [
+        ["1000", "0.0375", "0", "KDV20"],
+        ["10", "10.125", "0", "KDV20"],
+        ["3", "10.125", "0", "KDV20"],
+        ["1", "10.1267", "0", "KDV20"],
+        ["10", "10", "0", "KDV20"],
+        ["0.37", "9.99", "0", "KDV20"],
+    ];
+    let invoice = sold(&world, false, &lines, 0).await?;
+    for kind in KINDS {
+        let xml = files::written(&world.handle, &invoice, &seller, kind).await?;
+        let (prices, nets) = prices(kind, &xml);
+        assert_eq!(
+            prices,
+            ["0.0375", "10.125", "10.125", "10.13", "10.00", "9.99"],
+            "{xml}"
+        );
+        for ((price, net), line) in prices.iter().zip(&nets).zip(&invoice.lines) {
+            let worth = (line.row.qty * d(price))
+                .round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero);
+            assert_eq!((worth, *net), (line.net, line.net), "{price}: {xml}");
+        }
+    }
+    Ok(())
+}
+
+/// The last line may take what rounding on the whole invoice left over. Within
+/// the two cents the norm allows its price is the typed one; beyond them it is
+/// the one its amount gives.
+#[tokio::test]
+async fn a_line_that_took_the_rounding_keeps_the_norm_s_two_cents() -> Result<()> {
+    let world = ready().await?;
+    let seller = fiscal::get(&world.handle).await?;
+    let sold = sold(&world, false, &[["10", "10", "0", "KDV20"]], 0).await?;
+    for (net, price) in [
+        ("100.02", "10.00"),
+        ("100.03", "10.003"),
+        ("99.95", "9.995"),
+    ] {
+        let mut invoice = sold.clone();
+        invoice.lines[0].net = d(net);
+        invoice.net = d(net);
+        for kind in KINDS {
+            let xml = files::written(&world.handle, &invoice, &seller, kind).await?;
+            assert_eq!(prices(kind, &xml).0, [price], "{net}: {xml}");
         }
     }
     Ok(())

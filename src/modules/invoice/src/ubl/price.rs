@@ -109,16 +109,17 @@ pub(super) fn said(line: &Line, rules: Option<&str>) -> (Decimal, Option<Allowan
 ///
 /// None is a line whose price stays what those files always gave: one of an
 /// invoice issued under the rules before, an advance's, and one typed without
-/// tax and with no discount.
+/// tax and with no discount whose price at `least` places is enough
+/// ([`typed_further`]).
 pub(crate) fn after_discount(line: &Line, rules: Option<&str>, least: u32) -> Option<Decimal> {
     let row = &line.row;
     let inside = rules == Some(TAX_INSIDE);
     let reduced = is_reduced(row);
-    if rules.is_none_or(|rules| rules == AS_TYPED)
-        || row.line_kind == "down_payment"
-        || !(inside || reduced)
-    {
+    if rules.is_none_or(|rules| rules == AS_TYPED) || row.line_kind == "down_payment" {
         return None;
+    }
+    if !(inside || reduced) {
+        return typed_further(row, line.net, least);
     }
     let price = if reduced {
         line.net.checked_div(row.qty)?
@@ -126,6 +127,25 @@ pub(crate) fn after_discount(line: &Line, rules: Option<&str>, least: u32) -> Op
         row.unit_price / taken_out(row, inside)
     };
     Some(shortest(price, row.qty, line.net, 2, least))
+}
+
+/// The typed price with more places than `least`, where the quantity times it
+/// comes to the net only then: 1000 at 0.0375 is 37.50, and at 0.04 it is not.
+///
+/// A line that took what rounding on the whole invoice left over comes to its
+/// net at no place of its typed price. It keeps that price as far as the norm
+/// lets the two be apart, and past that has the one its net gives.
+fn typed_further(row: &LineRow, net: Decimal, least: u32) -> Option<Decimal> {
+    /// The slack of PEPPOL-EN16931-R120.
+    const APART: Decimal = Decimal::from_parts(2, 0, 0, false, 2);
+    let typed = row.unit_price;
+    let before = rounded(typed, least);
+    if rounded(row.qty * before, 2) == net {
+        return None;
+    }
+    let price = shortest(typed, row.qty, net, 2, least);
+    let is_typed = price == rounded(typed, price.scale());
+    (is_typed || (row.qty * before - net).abs() > APART).then_some(price)
 }
 
 fn is_reduced(row: &LineRow) -> bool {
