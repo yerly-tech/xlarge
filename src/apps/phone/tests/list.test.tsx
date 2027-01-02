@@ -227,3 +227,31 @@ describe("a line that is lost", () => {
     expect(server.rows.every((row) => row["archived"] === false)).toBe(true);
   });
 });
+
+test("Show refreshes the fields beside a list and keeps its original company", async () => {
+  const { app, server } = await signedIn(5);
+  const name = "screen:partners.partner";
+  server.screens.set(name, screen(name, [
+    { component: "Card", children: ["filter", "table", "warnings"] },
+    { id: "filter", component: "Form", filters: "table", children: ["month"], submitLabel: "action.show" },
+    { id: "month", component: "Field", input: "choice", field: "firstMonth", options: ["01", "07"],
+      default: { saved: "/sheet/firstMonth", company: "/sheet/company" } },
+    { id: "table", component: "Table", rows: { "@path": "/sheet/rows" }, searchAction: "partners.list",
+      columns: [{ field: "name", label: "partners.field.name" }] },
+    { id: "warnings", component: "Table", rows: { "@path": "/sheet/differences" },
+      columns: [{ field: "name", label: "partners.field.name" }] },
+  ], { sheet: { rows: [], differences: [], company: "south", firstMonth: "07" } }));
+  let sent: unknown;
+  server.page = (input) => {
+    sent = input;
+    return { rows: [server.rows[2]!], differences: [{ name: "Carry differs" }], firstMonth: "07",
+      company: "south", nextCursor: null };
+  };
+  await app.press("label:Customer 1 of one");
+  const show = "id:partners.partner:filter:submit";
+  await app.waitFor(show);
+  await app.press(show);
+  await app.waitFor("text:Customer 3 of one");
+  expect(sent).toEqual({ company: "south" });
+  expect(app.shows("text:Carry differs")).toBe(true);
+});
