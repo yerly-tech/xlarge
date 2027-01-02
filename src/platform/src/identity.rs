@@ -214,7 +214,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// manual job requests. Waiting work can also recover older parent links.
 /// 121 distinguishes the execution principal of a queue pass from
 /// the accounts that asked for a subsequent approval or import.
-pub const SCHEMA_VERSION: u32 = 122;
+/// 122 clears company lists on loss of membership. 123 binds both
+/// keys before deleting those notices.
+pub const SCHEMA_VERSION: u32 = 123;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;
