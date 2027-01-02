@@ -575,6 +575,40 @@ async fn the_aging_puts_what_is_open_in_its_bucket() -> Result<()> {
     Ok(())
 }
 
+/// An invoice keeps the name it was written with (385), so a customer renamed
+/// between two of them is still one row, and two of one name are two.
+#[tokio::test]
+async fn the_aging_goes_by_the_customer_and_not_by_the_name() -> Result<()> {
+    let world = ready().await?;
+    issued(&world.ctx, &world.customer, 0, &[("1", "100", "KDV0")]).await?;
+    let kept = xlarge_module_partners::actions::get(&world.handle, &world.customer).await?;
+    xlarge_module_partners::actions::update(
+        &world.handle,
+        &world.customer,
+        serde_json::from_value(json!({ "version": kept.version, "name": "Mavi Gida" }))
+            .expect("a change"),
+    )
+    .await?;
+    issued(&world.ctx, &world.customer, 0, &[("1", "40", "KDV0")]).await?;
+    issued(&world.ctx, &world.other, 0, &[("1", "10", "KDV0")]).await?;
+
+    let aged = collections::aging(&world.ctx).await?;
+    let mut open: Vec<(&str, &str, Decimal)> = aged
+        .rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.customer_name.as_str(), row.total))
+        .collect();
+    open.sort_by_key(|(_, _, total)| *total);
+    assert_eq!(
+        open,
+        [
+            (world.other.as_str(), "Mavi Gida", d("10.00")),
+            (world.customer.as_str(), "Mavi Gida", d("140.00")),
+        ]
+    );
+    Ok(())
+}
+
 /// The overdue rule tells the managers about an invoice still open past its
 /// due day, once; the escalation tells the owner after thirty days, as
 /// danger; a paid invoice is nobody's news.

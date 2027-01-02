@@ -88,7 +88,9 @@ pub async fn credits(ctx: &Ctx) -> Result<Listing<Credit>> {
 
 /// Each customer's open amount in each currency by how long past due — not
 /// yet due, 1–30, 31–60, 61–90 and over 90 days — the total the sum of those,
-/// and their credit in a column of its own (373, 376, 377).
+/// and their credit in a column of its own (373, 376, 377). A customer is one
+/// row however often their name changed, under the name of their newest open
+/// invoice; two customers of one name are two.
 pub async fn aging(ctx: &Ctx) -> Result<Listing<AgingRow>> {
     let mut rows: BTreeMap<(String, String), AgingRow> = BTreeMap::new();
     for row in book(ctx, None).await? {
@@ -96,7 +98,7 @@ pub async fn aging(ctx: &Ctx) -> Result<Listing<AgingRow>> {
             continue;
         }
         let aged = rows
-            .entry((row.customer_name.clone(), row.currency.clone()))
+            .entry((row.partner.clone(), row.currency.clone()))
             .or_insert_with(|| AgingRow {
                 id: row.partner.clone(),
                 customer_name: row.customer_name.clone(),
@@ -120,8 +122,10 @@ pub async fn aging(ctx: &Ctx) -> Result<Listing<AgingRow>> {
         aged.total += row.open;
         aged.credit += row.credit;
     }
+    let mut rows: Vec<AgingRow> = rows.into_values().collect();
+    rows.sort_by(|a, b| (&a.customer_name, &a.currency).cmp(&(&b.customer_name, &b.currency)));
     Ok(Listing {
-        rows: rows.into_values().collect(),
+        rows,
         next_cursor: None,
     })
 }

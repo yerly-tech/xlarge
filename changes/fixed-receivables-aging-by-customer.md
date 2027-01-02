@@ -1,0 +1,1 @@
+- Receivables aging gives each customer one row, also after their name changed between two invoices. Before, two customers of one name shared a row, and one renamed had two.
