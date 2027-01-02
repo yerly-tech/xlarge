@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, press, signIn, unique } from "./session";
+import { labels, managerWhoSignedIn, openEntry, press, signIn, unique } from "./session";
 
 // Stocktakes and transfers between shelves (spec 017): a shelf counted line by
 // line and closed into a difference somebody else decides; a transfer sent,
@@ -29,7 +29,7 @@ test("a shelf is counted and its difference is asked for", async ({ page }) => {
   await call("stock.receive", { sku, from: "SUPPLIER", to: shelf, qty: "10" });
   // A second manager, who decides a difference the first one asks for: one
   // person never decides their own.
-  await call("identity.invite", { email: `counter-${tag}@example.com`, name: "Counter", role: "manager" });
+  await managerWhoSignedIn(page, token, "Counter");
 
   // Opened for the shelf: its own screen opens, listing what the books hold.
   await openEntry(page, text("stock.nav.counts"));

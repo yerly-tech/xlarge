@@ -110,7 +110,7 @@
 "field.required" = "Bu alan boş bırakılamaz."
 "field.not_an_email" = "Bu bir e-posta adresine benzemiyor; ad@alan.com gibi yazılır."
 "approvals.nobody_has_said_who_decides" = "Bu, onay gerektiriyor ve onayı kimin vereceğini kimse belirlememiş. Çalışma alanını yöneten biri bunu bir kez tanımlar."
-"approvals.nobody_could_decide_this" = "Bu çalışma alanında {role} rolünde başka kimse yok, yani bunu onaylayabilecek kimse yok. Birine bu rolün verilmesini isteyin ya da talebi onun açmasını rica edin."
+"approvals.nobody_could_decide_this" = "Bu çalışma alanında {role} rolünde başka kimse yok, yani bunu onaylayabilecek kimse yok. Birine bu rolün verilmesini isteyin ya da talebi onun açmasını rica edin. Davet edilen kişi, oturum açtıktan sonra sayılır."
 "approvals.not_asked" = "Onay istenirken bizim tarafımızda bir sorun oldu."
 "approvals.not_senior_enough" = "Bu adım sizden daha kıdemli birini istiyor."
 "approvals.not_taken_back" = "Bu kayıt geri alınmadı; onay talebi açık kalıyor."

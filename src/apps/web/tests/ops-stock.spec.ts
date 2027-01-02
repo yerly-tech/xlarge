@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, press, revealEntry, signIn, unique } from "./session";
+import { labels, managerWhoSignedIn, press, revealEntry, signIn, unique } from "./session";
 
 // Routes, a lot's expiry warning and a stock count (spec 178). Three delivery
 // steps put a pick on the warehouse's routes; the steps are put back to one
@@ -67,7 +67,8 @@ for (const [width, height, name] of [
     await call("products.create", { sku: counted, name: "Sodium chloride", unit: "KG" });
     await call("stock.add_location", { code: shelf, name: "Store room", kind: "internal" });
     await call("stock.receive", { sku: counted, from: "SUPPLIER", to: shelf, qty: "10" });
-    await call("identity.invite", { email: `counter-${stamp}@example.com`, name: "Counter", role: "manager" });
+    // Somebody else who could decide the difference the count below asks for.
+    await managerWhoSignedIn(page, token, "Counter");
     await menu(page, text("stock.nav.counts"));
     await press(page.getByRole("button", { name: text("stock.action.open_count"), exact: true }));
     const opening = page.getByRole("dialog");
