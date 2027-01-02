@@ -504,30 +504,28 @@ pub(crate) async fn lender_for(
     handle: &Handle,
     decider: &str,
     step: &str,
+    refuse: bool,
 ) -> Result<Option<String>> {
-    let mut response = handle
+    let response = handle
         .conn()
         .query(
             "LET $s = (SELECT * FROM type::record('approval_step', $step))[0];
-             LET $r = (SELECT * FROM $s.request)[0];
-             LET $me = (SELECT * FROM type::record('app_user', $decider))[0];
-             LET $need = fn::role_rank($s.needs_role);
-             LET $lent = IF $me = NONE OR fn::role_rank($me.role) >= $need THEN []
-                 ELSE (SELECT VALUE lender FROM approval_delegation
-                       WHERE delegate = $me.id AND ended_at = NONE
-                             AND starts_at <= time::now() AND ends_at > time::now()
-                             AND lender != $r.requested_by
-                       ORDER BY created_at) END;
-             LET $able = (SELECT VALUE record::id(id) FROM app_user
-                          WHERE id IN $lent AND state NOT IN ['disabled', 'deleted']
-                                AND fn::in_company(id, $r.company ?? type::record('company', 'the'))
-                                AND fn::role_rank(role) >= $need);
-             RETURN $able[0];",
+             LET $choices = fn::step_choices($s.request, $s.id, $refuse, fn::approval_roster()).choices;
+             LET $mine = array::filter($choices, |$c| record::id($c.person) = $decider);
+             IF $s.decision = NONE AND $s.request.state = 'pending'
+                AND type::record('app_user', $decider) IN fn::behind($s.request)
+                AND array::len($mine) = 0 {
+                 THROW '{\"code\":\"approvals.asker_cannot_decide\",\"field\":\"decidedBy\",\"params\":{\"role\":\"identity.role.'
+                       + $s.needs_role + '\"}}'
+             };
+             RETURN IF $mine[0].lender = NONE THEN NONE ELSE record::id($mine[0].lender) END;",
         )
         .bind(("step", step.to_string()))
         .bind(("decider", decider.to_string()))
+        .bind(("refuse", refuse))
         .await
         .map_err(AppError::from)?;
+    let mut response = response.check()?;
     let last = response.num_statements().saturating_sub(1);
     let found: Option<String> = response.take(last).map_err(AppError::from)?;
     Ok(found)

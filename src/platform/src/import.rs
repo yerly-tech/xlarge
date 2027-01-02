@@ -180,7 +180,10 @@ pub(crate) async fn prepare_load(
     ctx: &crate::context::Ctx,
     id: &str,
 ) -> Result<crate::context::Ctx> {
-    Ok(ctx.also_asked_by(job::stored(ctx.handle(), id).await?.asked_by))
+    let job = job::stored(ctx.handle(), id).await?;
+    Ok(ctx
+        .continuing(job.asked_by, job.participants)
+        .with_missing_history(job.unknown_origin == Some(true)))
 }
 
 pub use doors::definitions;

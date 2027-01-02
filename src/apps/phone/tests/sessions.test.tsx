@@ -2,8 +2,8 @@
 
 import { describe, expect, test } from "nsh/test";
 import en from "../client/i18n/en.json";
-import { CODE, FakeSafe, FakeServer } from "./fake";
-import { place, sessionOf, signIn, xl } from "./steps";
+import { CODE, FakeSafe, FakeServer, screen } from "./fake";
+import { asked, place, sessionOf, signIn, xl } from "./steps";
 
 const ONE = "https://one.example.com";
 const TWO = "https://two.example.com";
@@ -127,12 +127,36 @@ describe("a session", () => {
     }
   });
 
-  test("what needs a browser says so", async () => {
+  test("the sign-in form leaves out the passkey button without a missing part", async () => {
     const app = await xl([new FakeServer(ONE, { key: "one" })], {
       storage: { place: place(ONE, "one") },
     });
-    await app.waitFor("id:auth.sign-in:passkey");
-    await app.press("id:auth.sign-in:passkey");
+    await app.waitFor("id:auth.sign-in:root:submit");
+    expect(app.shows("id:auth.sign-in:passkey")).toBe(false);
+    expect(app.texts()).not.toContain("Sign in with a passkey");
+    expect(app.texts()).not.toContain(en["part.missing"]);
+    expect(app.shows("id:auth.sign-in:forgot")).toBe(true);
+    expect(app.shows("id:auth.sign-in:have_a_code")).toBe(true);
+    await signIn(app);
+    await app.waitFor("id:partners.list:table");
+    expect(asked(app, "auth.passkey_start")).toBe(0);
+  });
+
+  test("the action identifies a passkey button, and downloads still say what needs a browser", async () => {
+    const server = new FakeServer(ONE, { key: "one" });
+    const home = "screen:partners.list";
+    server.screens.set(home, screen(home, [
+      { component: "Card", children: ["key", "download"] },
+      { id: "key", component: "Button", action: "auth.passkey_start", label: "Use a key" },
+      { id: "download", component: "Button", action: "export:partners", label: "Download" },
+    ]));
+    const app = await xl([server], { storage: { place: place(ONE, "one") } });
+    await signIn(app);
+    await app.waitFor("id:partners.list:download");
+    expect(app.shows("id:partners.list:key")).toBe(false);
+    expect(app.texts()).not.toContain(en["part.missing"]);
+    await app.press("id:partners.list:download");
     await app.waitFor(`text:${en["screen.not_here"]}`);
+    expect(asked(app, "export:partners")).toBe(0);
   });
 });

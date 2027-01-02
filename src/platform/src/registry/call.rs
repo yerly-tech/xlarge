@@ -204,6 +204,7 @@ impl Registry {
             && let (Some(step), Some(decision)) =
                 (input["step"].as_str(), input["decision"].as_str())
         {
+            crate::approval::may_say(&ctx, decision)?;
             ctx = crate::approval::prepare_decision(&ctx, step, decision).await?;
         }
         if def.name == "imports.commit"
@@ -482,7 +483,7 @@ impl Registry {
         let Some(found) = crate::proposal::approved(ctx.handle(), &id).await? else {
             return Ok(approved);
         };
-        let ctx = &ctx.also_asked_by(found.askers());
+        let ctx = &ctx.continuing(found.askers(), found.participants.clone());
         let ran = Box::pin(self.call_once(ctx, &found.action, found.input, None)).await;
         let how = match &ran {
             Ok(did) if did.approval.is_some() => "waiting".to_string(),
@@ -539,7 +540,9 @@ impl Registry {
         let Some(write) = crate::approval::approved_write(ctx.handle(), &request).await? else {
             return Ok(decided);
         };
-        let ctx = &ctx.also_asked_by(write.asked_by);
+        let ctx = &ctx
+            .continuing(write.asked_by, write.approval_chain)
+            .with_missing_history(write.unknown_origin);
         let run = Box::pin(self.call_once(ctx, &write.action, write.input, Some(&write.company)));
         // Asked from an assistant's card: held to what that card showed, now
         // that somebody has decided on it.

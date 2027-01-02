@@ -140,7 +140,7 @@ impl Catalog {
     CREATE type::record('_outbox', rand::ulid()) SET
         name = '{DONE}', payload = {{ entry: $entry{marker} }}, at = time::now(),
         attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
-        asked_by = $event_origin, script_depth = $script_depth;
+        asked_by = $event_origin, approval_chain = $event_approvals, triggered_by = $event_trigger ?? NONE, unknown_origin = $event_origin_unknown, script_depth = $script_depth;
 ",
             erase = self.erase_one()
         )
@@ -179,6 +179,7 @@ pub fn effect(catalog: &Catalog) -> crate::approval::EffectDef {
         subject: SUBJECT,
         summary: "Erase a person's fields, mark their files and log it, with no value",
         body: Box::leak(catalog.run_body().into_boxed_str()),
+        stopped: "",
     }
 }
 

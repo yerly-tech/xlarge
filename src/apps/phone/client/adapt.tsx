@@ -1,9 +1,8 @@
 /**
- * What a phone changes in how the server's screens are laid out. Every value,
- * every word and every action stays the server's.
+ * What a phone changes in how the server's screens are laid out.
  */
 
-import { Scroll, Text, View, fontScale, windowSize } from "nsh";
+import { ErrorBoundary, Scroll, Text, View, fontScale, windowSize } from "nsh";
 import {
   unwrapBinding,
   unwrapOptionalString,
@@ -11,6 +10,7 @@ import {
   type A2uiComponentRenderer,
   type ComponentRegistry,
 } from "a2ui-nsh";
+import { say } from "./words";
 import { Code } from "./Code";
 import { Picture, type PictureParts } from "./Picture";
 import { RowList, onlyRows } from "./RowList";
@@ -74,12 +74,25 @@ function card(component: Json): readonly Json[] {
   ];
 }
 
-function laidOut(component: unknown, width: number): readonly unknown[] {
+function laidOut(component: unknown, width: number, registry?: ComponentRegistry): readonly unknown[] {
   if (!isObject(component)) return [component];
+  const type = component["component"];
+  const catalog = component["@catalogId"] ?? component["catalogId"] ?? CATALOG_ID;
+  // The resolver drops bindings on unknown types. Give the line the original
+  // place and guards before resolution, so even a hidden parent stays quiet.
+  if (registry && (catalog !== CATALOG_ID || typeof type !== "string" || !registry.has(CATALOG_ID, type))) {
+    const { id, when, unless } = component;
+    return [{
+      id, component: "Text", text: say("part.missing"), tone: "muted",
+      ...(when !== undefined && { when }),
+      ...(unless !== undefined && { unless }),
+    }];
+  }
+  if (type === "Card" && width < NARROW) return card(component);
   // The renderer understands data bindings, but the saved filter also
   // names the company to send when the person asks again.
   const fallback = component["default"];
-  if (component["component"] === "Field" && isObject(fallback)) {
+  if (type === "Field" && isObject(fallback)) {
     if (typeof fallback["saved"] === "string" && typeof fallback["company"] === "string") {
       return [{ ...component, default: { "@path": fallback["saved"] }, savedCompany: fallback["company"] }];
     }
@@ -87,22 +100,24 @@ function laidOut(component: unknown, width: number): readonly unknown[] {
       return [{ ...component, default: { "@path": fallback["path"] } }];
     }
   }
-  if (component["component"] === "Card" && width < NARROW) return card(component);
   return [table(component, width)];
 }
 
 /** The server's messages, laid out for `width` points. */
-export function adapted(messages: readonly unknown[], width: number): readonly unknown[] {
+export function adapted(
+  messages: readonly unknown[], width: number, registry?: ComponentRegistry,
+): readonly unknown[] {
   return messages.map((message) => {
-    if (!isObject(message) || !isObject(message["updateComponents"])) return message;
-    const update = message["updateComponents"];
-    if (!Array.isArray(update["components"])) return message;
+    if (!isObject(message)) return message;
+    const key = "createSurface" in message ? "createSurface" : "updateComponents";
+    const update = message[key];
+    if (!isObject(update) || !Array.isArray(update["components"])) return message;
     return {
       ...message,
-      updateComponents: {
+      [key]: {
         ...update,
         components: update["components"].flatMap((component: unknown) =>
-          laidOut(component, width),
+          laidOut(component, width, registry),
         ),
       },
     };
@@ -256,6 +271,15 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
     const draw = registry.resolve(CATALOG_ID, type);
     if (draw !== undefined) registry.register(CATALOG_ID, type, sideways(draw, need));
   }
+  // This button needs a browser. Leave it out before drawing its wrapper.
+  const button = registry.resolve(CATALOG_ID, "Button");
+  if (button !== undefined) {
+    registry.register(CATALOG_ID, "Button", (props) => (
+      <If when={unwrapOptionalString(props.bridge.prop("action")()) !== "auth.passkey_start"}>
+        {button(props)}
+      </If>
+    ));
+  }
   registry.register(CATALOG_ID, "Image", (props) => <Picture part={props} parts={words} />);
   const code = registry.resolve(CATALOG_ID, "QrCode");
   if (code !== undefined) {
@@ -279,6 +303,20 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
   for (const type of HOLDS_TYPING) {
     const draw = registry.resolve(CATALOG_ID, type);
     if (draw !== undefined) registry.register(CATALOG_ID, type, closing(draw, words));
+  }
+  // A child the server never supplied has no renderer to replace. Show
+  // the line only when its parent actually asks to draw it.
+  const missing = () => <Text class="text-sm text-muted-foreground">{say("part.missing")}</Text>;
+  for (const type of registry.componentTypes(CATALOG_ID)) {
+    const draw = registry.resolve(CATALOG_ID, type)!;
+    registry.register(CATALOG_ID, type, (props) => (
+      <ErrorBoundary fallback={missing}>
+        {draw({
+          ...props,
+          renderNode: (child) => child.state === "resolved" ? props.renderNode(child) : missing(),
+        })}
+      </ErrorBoundary>
+    ));
   }
   return registry;
 }

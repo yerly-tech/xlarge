@@ -5,7 +5,7 @@ use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
-use xlarge_platform::{ids, series};
+use xlarge_platform::{approval, ids, series};
 
 use super::{
     SERIES, approve_again, ask_for_approval, base_of, currency_named, get, money, places_of,
@@ -360,12 +360,13 @@ pub async fn submit(ctx: &Ctx, at: At) -> Result<Order> {
     get(ctx.handle(), &order.row.id).await
 }
 
-/// Take a waiting order back to draft, to correct it after a no.
+/// Take a waiting order back to draft. Whoever may change the order may, and
+/// the request it waited on ends with it.
 pub async fn withdraw(ctx: &Ctx, at: At) -> Result<Order> {
     set_state(ctx, at, "draft").await
 }
 
-/// Cancel an order before anything arrived for it.
+/// Cancel an order before anything arrived for it, and the request it waited on.
 pub async fn cancel(ctx: &Ctx, at: At) -> Result<Order> {
     set_state(ctx, at, "cancelled").await
 }
@@ -375,15 +376,24 @@ async fn set_state(ctx: &Ctx, at: At, state: &str) -> Result<Order> {
     let found = row(handle, &at.id).await?;
     stale(&found, at.version)?;
     let (open, companies) = company::bound(handle);
+    // The mark comes first: an assignment reads the ones before it.
     handle
         .guarded(format!(
             "{RELEASE_ORDER}
-             UPDATE type::record('purchase_order', $id) SET state = $state,
+             LET $changed = (UPDATE type::record('purchase_order', $id) SET
+                 taken_back = IF state = 'waiting' AND request != NONE THEN {{
+                     request: request, by: type::record('app_user', $by),
+                     how: IF $state = 'cancelled' THEN 'cancelled' ELSE 'taken_back' END
+                 }} ELSE taken_back END,
+                 state = $state,
                  cancelled_on = IF $state = 'cancelled' THEN $today ELSE cancelled_on END,
                  request = IF $state = 'draft' THEN NONE ELSE request END,
                  version = version + 1
-             WHERE {READ_IN};"
+             WHERE version = $version AND {READ_IN} RETURN VALUE id);
+             IF array::len($changed) = 0 {{ THROW '{{\"code\":\"purchase.stale\",\"field\":\"version\"}}' }};"
         ))
+        .bind("by", ctx.actor())
+        .bind("version", at.version)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("id", found.id.clone())
@@ -391,5 +401,12 @@ async fn set_state(ctx: &Ctx, at: At, state: &str) -> Result<Order> {
         .bind("today", ctx.today().to_string())
         .run()
         .await?;
+    if let Some(request) = found
+        .request
+        .as_deref()
+        .filter(|_| found.state == "waiting")
+    {
+        approval::note_taken_back(ctx, request).await;
+    }
     get(handle, &found.id).await
 }

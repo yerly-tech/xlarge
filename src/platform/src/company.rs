@@ -399,12 +399,17 @@ pub(crate) fn wall_at(table: &str, link: &str) -> Option<String> {
     })
 }
 
+/// Whether a table's own records say their company.
+pub(crate) fn tagged(table: &str) -> bool {
+    TAGGED.contains(&table)
+}
+
 /// The connection [`wall`] is read on. A tagged table is read on the person's
 /// company session. A row reached through its parent stays on the editor: that
 /// session cannot see another company's parent, so the company comes back
 /// empty and the fallback to `company:the` would let the row through.
 pub(crate) fn reading(handle: &Handle, table: &str) -> Handle {
-    if TAGGED.contains(&table) {
+    if tagged(table) {
         handle.company_read()
     } else {
         handle.clone()

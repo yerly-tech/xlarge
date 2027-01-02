@@ -66,7 +66,8 @@ async fn ready() -> Result<(Db, Handle)> {
                 email: email.into(),
                 name: email.into(),
                 role,
-                password: None,
+                // Somebody who could decide: an invitation alone is nobody.
+                password: Some("a long enough password".into()),
             },
         )
         .await?;

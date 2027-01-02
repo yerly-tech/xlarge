@@ -70,6 +70,16 @@ pub struct Principal {
 }
 
 impl Principal {
+    /// A pass or portal subject must never travel to a subscriber or card.
+    pub(crate) fn trigger(&self) -> Option<String> {
+        match self.kind.as_str() {
+            "portal" => Some("portal:".into()),
+            "guest" => Some("guest:".into()),
+            "public" => Some("public".into()),
+            _ => self.account().map(str::to_owned),
+        }
+    }
+
     pub(crate) fn account(&self) -> Option<&str> {
         (self.is_person()
             || self.is_agent()

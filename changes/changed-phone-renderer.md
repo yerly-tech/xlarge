@@ -1,0 +1,1 @@
+- The phone app uses a renderer that knows the splitter role in nsh 0.12.0. Both builds pass the type check without a local fix.

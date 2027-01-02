@@ -1,0 +1,1 @@
+- On a phone with no room left, signing out of the app takes the session out of the phone's safe all the same, and signing in works: the app says that the session lasts as long as it is open.

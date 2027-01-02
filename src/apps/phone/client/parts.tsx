@@ -52,6 +52,30 @@ export function Action(props: {
   );
 }
 
+/**
+ * A button in the system's bar at the top. The bar is 44 points high at every
+ * text size and, on iOS, draws a button's shape itself, so this one has none of
+ * its own and grows only as far as the bar's own title does.
+ */
+export function BarAction(props: {
+  label: string;
+  testID: string;
+  onPress: () => void;
+}): JSX.Element {
+  return (
+    <Button
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      class="h-[44px] justify-center px-2 active:opacity-60"
+    >
+      <Text maxFontSizeMultiplier={1.2} class="truncate text-base font-medium text-foreground">
+        {props.label}
+      </Text>
+    </Button>
+  );
+}
+
 export function Box(props: {
   label: string;
   example: string;

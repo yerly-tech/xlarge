@@ -184,8 +184,14 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     // audit found a database at version 2 that refused every stream ticket for
     // exactly that reason. With OVERWRITE the file is the truth, and this number
     // is what tells a database to read it again.
+    // Include the list in the fingerprint so a new platform app reaches
+    // existing databases even when the surrounding schema stays the same.
+    let schema = SCHEMA.replace(
+        "/* PLATFORM */ []",
+        &serde_json::json!(crate::entitlement::PLATFORM.as_slice()).to_string(),
+    );
     let applied =
-        crate::schema::apply_leaving(handle, "identity", SCHEMA_VERSION, SCHEMA, &ASSIGNED_BELOW)
+        crate::schema::apply_leaving(handle, "identity", SCHEMA_VERSION, &schema, &ASSIGNED_BELOW)
             .await?;
     // Every workspace, including one that already held records, has one
     // company (spec 189). A second call finds it and writes nothing.

@@ -19,9 +19,9 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
     let mut all = vec![
         crate::registry::ActionDef {
             name: "approvals.decide",
-            // The coarse gate. Which step this person may decide is the step's
-            // own business, and the database's.
-            permission: "approvals.approve",
+            // Anyone who can open the card can stop their own work. A yes
+            // still needs approvals.approve and the step's own authority.
+            permission: "approvals.read",
             kind: crate::registry::ActionKind::Write,
             confirm: true,
             script_safe: false,
@@ -34,6 +34,7 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                     struct Args {
                         step: String,
                         decision: String,
+                        reason: Option<String>,
                     }
                     let args: Args = crate::wire::read(input)?;
                     // What it looked like before, so the chain carries the
@@ -43,11 +44,12 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                         .as_deref()
                         .ok_or_else(|| crate::error::AppError::internal("approvals.not_decided"))?;
                     ctx.remember(before);
-                    let (outcome, on_behalf_of) = decide_with_lender(
+                    let (outcome, on_behalf_of, only_decider) = decide_with_lender(
                         &ctx,
                         EFFECTS.get().copied().unwrap_or(&[]),
                         &args.step,
                         &args.decision,
+                        args.reason.as_deref(),
                     )
                     .await?;
                     Ok(serde_json::json!({
@@ -56,6 +58,7 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                         "subject": before.subject,
                         "decision": args.decision,
                         "onBehalfOf": on_behalf_of,
+                        "onlyDecider": only_decider,
                         "outcome": match outcome {
                             Outcome::Approved => "approved",
                             Outcome::Rejected => "rejected",
@@ -81,6 +84,21 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                     }
                     let args: Args = crate::wire::read(input)?;
                     super::waiting::card(&ctx, &args.id).await
+                })
+            },
+        },
+        crate::registry::ActionDef {
+            name: "approvals.mine",
+            permission: "approvals.read",
+            kind: crate::registry::ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Requests I made or triggered, including recent decisions",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let page = crate::wire::read(input)?;
+                    crate::page::answer(super::waiting::mine(&ctx, page).await?).await
                 })
             },
         },

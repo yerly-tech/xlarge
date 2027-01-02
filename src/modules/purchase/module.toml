@@ -2,7 +2,7 @@ key = "purchase"
 name = "Purchase"
 group = "commercial"
 edition = "community"
-schema_version = 34
+schema_version = 35
 # Suppliers are partners, lines are products at a buying VAT rate in a
 # currency the workspace offers, and receipts are stock's moves (stock turns
 # the unit ordered into its own); a return to a supplier writes the invoice
@@ -327,6 +327,15 @@ money = [
 [[automation]]
 table = "purchase_order"
 company = "company"
+
+# Whoever may change a waiting order takes it back or cancels it, and its
+# approval request ends in that write.
+[[taken_back]]
+table = "purchase_order"
+waiting = "waiting"
+to = ["draft", "cancelled"]
+action = "purchase.approve"
+permission = "purchase.write"
 
 [[approval_labels]]
 actions = ["purchase.approve", "purchase.submit", "purchase.update_order", "purchase.withdraw", "purchase.cancel", "purchase.lock_order", "purchase.unlock_order", "purchase.send_order", "purchase.set_billing", "purchase.add_line"]

@@ -1,0 +1,1 @@
+- A module says in `EffectDef::stopped` what it lets go of when its approval request is refused or withdrawn. The platform runs it in the transaction that ends the request. Every `EffectDef` names the field, empty when nothing waits.

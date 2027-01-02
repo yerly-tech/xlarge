@@ -20,4 +20,4 @@ declare module "node:path" {
 }
 
 // The test process. The web client's typecheck does not list Node's types.
-declare const process: { cwd(): string };
+declare const process: { cwd(): string; env: { [name: string]: string | undefined } };

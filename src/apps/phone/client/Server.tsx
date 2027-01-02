@@ -7,7 +7,7 @@ import type { Place } from "./address";
 import { Door } from "./door";
 import { unresolved, vault } from "./kept";
 import { asker } from "./net";
-import { Action, NoticeBar, ServerBar } from "./parts";
+import { Action, BarAction, NoticeBar, ServerBar } from "./parts";
 import { createShell } from "./shell";
 import { language, say } from "./words";
 
@@ -36,10 +36,10 @@ export function Server(props: {
   const side = (): JSX.Element => (
     <View class="flex-row gap-2">
       <If when={shell.signedIn()}>
-        <Action testID="sign-out" quiet label={say("bar.sign_out")} onPress={() => void out()} />
+        <BarAction testID="sign-out" label={say("bar.sign_out")} onPress={() => void out()} />
       </If>
       <If when={!shell.signedIn() && props.onLeave !== undefined}>
-        <Action testID="change" quiet label={say("bar.change")} onPress={() => void leave()} />
+        <BarAction testID="change" label={say("bar.change")} onPress={() => void leave()} />
       </If>
     </View>
   );

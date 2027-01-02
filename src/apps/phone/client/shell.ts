@@ -155,6 +155,8 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   /** Which session this is, counted. What was asked in one that is over changes
    *  nothing after it, a refusal of its token included. */
   let era = 0;
+  let timeZone: string | undefined;
+  let clockReady: Promise<void> | undefined;
   /** The e-mail of whoever is signed in, once the server has said it since the
    *  app was opened. Pages and typed text are kept for this person alone. Whom
    *  the phone only remembers is never here: that is `door.sender()`, which names
@@ -185,6 +187,9 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   /** Whatever is on its way belongs to a session that is over. */
   function newEra(): void {
     era += 1;
+    timeZone = undefined;
+    clockReady = undefined;
+    reads = null;
     turn += 1;
     running.set(0);
     for (const reopen of writing.values()) reopen();
@@ -258,6 +263,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     const clock = typingClock();
     const drawing = registerXlargeCatalogComponents(new ComponentRegistry(), {
       translate,
+      timeZone,
       numberEdit(input) {
         let text = "";
         const languages = new Set<string>();
@@ -317,9 +323,8 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       // A server newer than this app may send what its catalog has not; the
       // rest of the screen is still worth drawing.
       strictMode: false,
-      onError: () => undefined,
     });
-    const laidOut = adapted(messages, untracked(windowSize).width);
+    const laidOut = adapted(messages, untracked(windowSize).width, registry);
     try {
       store.processMessages(laidOut as never);
     } catch {
@@ -421,6 +426,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
         Promise.all([
           door.send({ name, context, surfaceId: nav.routes().at(-1)?.surface.surfaceId ?? "" }),
           learn(name.slice("screen:".length)),
+          clockReady,
         ]),
       { retry },
     );
@@ -518,13 +524,13 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       await open(`screen:${next}`, {}, "root");
       return;
     }
-    reads = null;
     const kept = await door.keep(token);
     if (gone) return;
     who = emailOf(user);
     if (who !== null) await sendsAs(who);
     if (gone) return;
     signedIn.set(true);
+    startClock();
     const before = left;
     let going = pending;
     left = pending = null;
@@ -541,7 +547,6 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     }
     if (going !== null && signedIn()) await open(going.name, going.context, "push");
     if (!kept && signedIn() && notice() === null) notKept();
-    if (signedIn() && who === null) await meet();
   }
 
   /** The session lasts as long as the app is open, and the person is told. */
@@ -567,10 +572,10 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       return;
     }
     signedIn.set(session === "in");
+    if (signedIn()) startClock();
     // The app may have been closed before this was written down.
     void counted();
     await open(signedIn() ? HOME : SIGN_IN, {}, "root");
-    if (signedIn() && who === null) await meet();
   }
 
   /** What a session that is named by now sent under its own name is the person's. */
@@ -587,24 +592,40 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
 
   /** What the shell says of the person and of the actions that only read. */
   function met(described: Json): void {
-    who = emailOf(described["person"]) ?? who;
-    if (who !== null) void sendsAs(who);
+    const person = emailOf(described["person"]);
+    if (person !== null && person !== who) {
+      who = person;
+      void sendsAs(person);
+    }
     const names = described["reads"];
     if (Array.isArray(names)) reads = new Set(names);
   }
 
   const DESCRIBE = { name: "shell.describe", context: { reads: true } };
 
-  /** Asks whose the session is that the phone had kept: should it end, what was
-   *  typed is kept for that person alone. Nobody waits for the answer. */
+  /** Ask alongside the first page. A late answer can still name the sender
+   *  and set the clock for later pages without redrawing what is on screen. */
   async function meet(): Promise<void> {
     const mine = era;
     try {
       const answer = await door.send(DESCRIBE);
-      if (mine === era && answer.kind === "record") met(answer.record);
+      if (gone || mine !== era || answer.kind !== "record") return;
+      met(answer.record);
+      const workspace = answer.record["workspace"];
+      const zone = isObject(workspace) ? workspace["timezone"] : undefined;
+      if (typeof zone === "string") timeZone = zone;
     } catch (error) {
       if (!(error instanceof NetFault)) throw error;
     }
+  }
+
+  /** Never hold the first page for the full network timeout. */
+  function startClock(): void {
+    let timer: ReturnType<typeof setTimeout>;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 500);
+    });
+    clockReady = Promise.race([meet(), limit]).finally(() => clearTimeout(timer));
   }
 
   /** Rows a list was asked for, and where they stop, put where it reads them. */
@@ -1022,7 +1043,6 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       locked.set(false);
       left = pending = null;
       who = null;
-      reads = null;
       const token = await door.leave();
       // Then the server, with the token taken along for this one request.
       if (token !== null) void door.over(token);
