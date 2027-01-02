@@ -145,7 +145,7 @@ for (const language of ["tr", "en", "de"] as const) {
       const sheetLedger = page.getByLabel(text("accounting.field.ledger"), { exact: true });
       await expect(sheetLedger).toHaveValue("VUK");
       await sheetLedger.selectOption("TFRS_IFRS");
-      await page.getByRole("button", { name: text("accounting.action.show"), exact: true }).click();
+      await page.getByRole("button", { name: text("accounting.action.show_sheet"), exact: true }).click();
       await expect(page.getByRole("row").filter({ hasText: asset })).toContainText(shown("121.45", language));
 
       await open(page, text, text("accounting.nav.profitability"));

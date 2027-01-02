@@ -227,7 +227,7 @@ async fn one_real_screen_shows_each_component_of_the_catalog() {
         (
             "imports.job",
             serde_json::json!({ "id": job["id"] }),
-            &["/problems"],
+            &["/problems/rows"],
         ),
         ("stock.adjust_form", serde_json::json!({}), &[]),
         ("agents.assistant", serde_json::json!({}), &[]),

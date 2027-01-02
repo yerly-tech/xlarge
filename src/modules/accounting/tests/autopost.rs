@@ -84,6 +84,7 @@ async fn entries(ctx: &Ctx) -> Result<Vec<PostedEntry>> {
 
 fn rent(amount: &str) -> SimpleEntry {
     SimpleEntry {
+        year_end: None,
         day: Some("2026-12-01".into()),
         description: "Rent for December".into(),
         debit_account: "100".into(),
@@ -182,6 +183,7 @@ async fn today_is_not_held() -> Result<()> {
     let err = autopost::hold_simple(
         &ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-11-01".into()),
             description: "Today".into(),
             debit_account: "100".into(),
@@ -230,6 +232,7 @@ async fn a_draft_posts_into_the_company_it_was_held_in() -> Result<()> {
     autopost::hold_simple(
         &there,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-12-01".into()),
             description: "Rent for the subsidiary".into(),
             debit_account: "100".into(),
@@ -292,6 +295,7 @@ async fn another_companys_draft_stays_behind_the_company_session() -> Result<()>
     autopost::hold_simple(
         &ada_ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-12-01".into()),
             description: "Rent for the workspace".into(),
             debit_account: "100".into(),
@@ -304,6 +308,7 @@ async fn another_companys_draft_stays_behind_the_company_session() -> Result<()>
     autopost::hold_simple(
         &bey_ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-12-01".into()),
             description: "Rent for the subsidiary".into(),
             debit_account: "100".into(),
@@ -360,6 +365,7 @@ async fn a_draft_already_written_is_not_posted_twice() -> Result<()> {
     let held = autopost::hold_simple(
         &ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-12-01".into()),
             description: "Rent for December".into(),
             debit_account: "100".into(),

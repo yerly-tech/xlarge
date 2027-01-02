@@ -58,6 +58,7 @@ fn laptop(code: &str) -> NewAsset {
         name: "Laptop".into(),
         category: "computers".into(),
         acquired_on: "2026-08-20".into(),
+        first_month: None,
         cost: Decimal::from_str_exact("12000.00").expect("a decimal"),
         salvage: None,
         life_months: 36,

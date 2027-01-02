@@ -3,7 +3,7 @@ id = "accounting.closing"
 module = "accounting"
 lang = "de"
 title = "Belege buchen und einen Monat abschließen"
-screens = ["accounting.periods", "accounting.findings", "accounting.profiles"]
+screens = ["accounting.periods", "accounting.findings", "accounting.profiles", "accounting.deferrals"]
 asks = ["Monatsabschluss machen", "Rechnung taucht in der Buchhaltung nicht auf", "abgeschlossenen Zeitraum wieder aufmachen"]
 +++
 Ausgestellte Rechnungen, Zahlungen und Rückgaben werden jede Nacht gebucht. Nach der Prüfung kann der Inhaber den Monat abschließen.
@@ -26,3 +26,5 @@ Ausgestellte Rechnungen, Zahlungen und Rückgaben werden jede Nacht gebucht. Nac
 - Ein noch nie gebuchter Beleg, dessen Datum in einen abgeschlossenen Monat fällt, wird nicht gebucht; er wartet als Befund. Öffnen Sie den Monat wieder oder fragen Sie den Steuerberater.
 - Inhaber oder Manager ändern die Profile. Bereits erfasste Buchungen bleiben unverändert.
 - Die Buchhaltung wird zweimal täglich geprüft; bei Fehlern werden Inhaber und Buchhaltung benachrichtigt.
+- Kann eine Abgrenzung nicht gebucht werden, sehen Sie Beschreibung, Monat und Grund. Die anderen Pläne laufen weiter. Wiederholen Sie den Lauf nach der Korrektur.
+- Für Abschreibungen in geschlossenen Monaten erhält jede zuständige Person eine gemeinsame Meldung. Hat das Unternehmen weder einen aktiven Inhaber noch eine aktive Buchhaltungskraft, erhält der Inhaber des Arbeitsbereichs die Meldung.

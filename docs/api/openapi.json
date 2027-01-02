@@ -1283,6 +1283,22 @@
       "confirm": false
     },
     {
+      "name": "assets.carried",
+      "module": "assets",
+      "summary": "Confirm that the earlier months are in the opening balances",
+      "permission": "assets.admin",
+      "kind": "write",
+      "confirm": true
+    },
+    {
+      "name": "assets.catch_up",
+      "module": "assets",
+      "summary": "Post the earlier missing months of this asset",
+      "permission": "assets.admin",
+      "kind": "write",
+      "confirm": true
+    },
+    {
       "name": "assets.categories",
       "module": "assets",
       "summary": "The asset categories and their three accounts, those in use first",
@@ -1317,7 +1333,7 @@
     {
       "name": "assets.depreciate",
       "module": "assets",
-      "summary": "Tell the books one month's depreciation of every asset, once per asset and month: the month just ended unless one is named",
+      "summary": "Post depreciation for the named month or all missing ended months",
       "permission": "assets.admin",
       "kind": "write",
       "confirm": false

@@ -107,8 +107,7 @@ pub fn dictionary(language: &str) -> &'static str {
 /// every development database is new.
 /// `no_module_declares_a_job_inside_its_seed` is the check that says so now.
 pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
-    // Every night the month just ended is told to the books; the first night
-    // of a month posts it, the others find it done (spec 114).
+    // Each night catches up every ended month once (spec 114).
     xlarge_platform::jobs::ensure(
         handle,
         xlarge_platform::jobs::NewJob {

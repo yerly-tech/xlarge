@@ -546,3 +546,18 @@ async fn a_formula_tile_asks_the_port_before_the_engine_is_pure() -> Result<()> 
     assert_eq!(backwards.code, "figures.range_backwards");
     Ok(())
 }
+
+#[test]
+fn formula_help_distinguishes_movements_from_a_balance() {
+    for (language, movement, balance) in [
+        ("en", "movement", "balance sheet"),
+        ("de", "Bewegung", "Bilanz"),
+        ("tr", "hareket", "bilan"),
+    ] {
+        let help = xlarge_platform::i18n::dictionary(language)
+            .lines()
+            .find(|line| line.starts_with("\"dashboards.help.formula\""))
+            .expect("formula help");
+        assert!(help.contains(movement) && help.contains(balance), "{help}");
+    }
+}

@@ -102,6 +102,7 @@ async fn ready() -> Result<World> {
 
 fn hand(description: &str) -> NewEntry {
     NewEntry {
+        year_end: None,
         day: Some("2026-09-30".into()),
         description: description.into(),
         lines: vec![

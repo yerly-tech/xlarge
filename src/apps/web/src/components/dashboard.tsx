@@ -257,6 +257,9 @@ function DashboardBuild(props: { ctx: RenderContext }): JSX.Element {
           onInput={(event) => setColumns(event.currentTarget.value)}
         />
       </div>
+      <Show when={kind() === "formula"}>
+        <p class="text-sm">{props.ctx.t("dashboards.help.formula")}</p>
+      </Show>
       <div class="flex flex-wrap gap-2">
         <button type="button" class="xl-button" onClick={add}>
           {props.ctx.t("dashboards.action.add")}

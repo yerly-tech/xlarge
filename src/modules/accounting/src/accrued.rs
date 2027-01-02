@@ -647,6 +647,7 @@ fn draft(accrual: &AccrualRow, preview: &Preview, accounts: &(String, String)) -
         });
     }
     Draft {
+        year_end: None,
         day: accrual.day.clone(),
         description: format!("Accrued {} {}", preview.direction.as_str(), accrual.day),
         source: "posting",

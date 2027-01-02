@@ -68,6 +68,16 @@ pub struct RecognizeAsk {
 pub struct Recognized {
     pub day: String,
     pub posted: i64,
+    pub waiting: Vec<Waiting>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Waiting {
+    pub id: String,
+    pub description: String,
+    pub period: String,
+    pub reason: String,
+    pub message: String,
 }
 
 fn months_of<'de, D>(deserializer: D) -> std::result::Result<i64, D::Error>
@@ -304,6 +314,7 @@ pub async fn recognize(ctx: &Ctx, input: RecognizeAsk) -> Result<Recognized> {
     let schedules = schedules(handle).await?;
     let places = crate::intake::places(ctx).await?;
     let mut posted = 0_i64;
+    let mut waiting = Vec::new();
     for schedule in schedules {
         if schedule.start > through {
             continue;
@@ -325,82 +336,116 @@ pub async fn recognize(ctx: &Ctx, input: RecognizeAsk) -> Result<Recognized> {
             } else {
                 share
             };
-            let (debit_code, credit_code) = if schedule.kind == "revenue" {
-                (REVENUE_HELD, schedule.account.as_str())
-            } else {
-                (schedule.account.as_str(), EXPENSE_HELD)
-            };
-            let debit = account_of(handle, debit_code).await?;
-            let credit = account_of(handle, credit_code).await?;
-            let posting = format!("deferral:{}:{period}", schedule.id);
-            // The entry belongs to the schedule's company. A row from before
-            // the field is `company:the`, not whichever company is current.
-            let company = schedule
-                .company
-                .clone()
-                .filter(|id| !id.is_empty())
-                .unwrap_or_else(|| DEFAULT_COMPANY.to_string());
-            let written = ledger::write(
-                handle,
-                &ctx.principal().user,
-                Draft {
-                    day: format!("{period}-01"),
-                    description: format!("{} {period}", schedule.description),
-                    source: "manual",
-                    posting: Some(posting.clone()),
-                    reverses: None,
-                    document: Some(posting.clone()),
-                    journal: "general".into(),
-                    company: Some(company),
-                    lines: vec![
-                        DraftLine {
-                            account: debit.id,
-                            partner: None,
-                            debit: part,
-                            credit: Decimal::ZERO,
-                            note: None,
-                            analytic: Vec::new(),
-                        },
-                        DraftLine {
-                            account: credit.id,
-                            partner: None,
-                            debit: Decimal::ZERO,
-                            credit: part,
-                            note: None,
-                            analytic: Vec::new(),
-                        },
-                    ],
-                },
-            )
-            .await;
-            let entry = match written {
-                Ok(id) => id,
-                Err(err) if err.code == "db.duplicate" => {
-                    entry_for_posting(handle, &posting).await?.ok_or(err)?
+            match post_slice(ctx, &schedule, &period, part).await {
+                Ok(made) => posted += i64::from(made),
+                Err(err) => {
+                    let params: Vec<_> = err
+                        .params
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), v.as_str()))
+                        .collect();
+                    let message = xlarge_platform::i18n::say_from(
+                        crate::dictionary,
+                        ctx.language(),
+                        &err.code,
+                        &params,
+                    );
+                    waiting.push(Waiting {
+                        id: schedule.id.clone(),
+                        description: schedule.description.clone(),
+                        period,
+                        reason: err.code,
+                        message,
+                    });
+                    break;
                 }
-                Err(err) => return Err(err),
-            };
-            let slice = ids::new_id();
-            match handle
-                .guarded(
-                    "CREATE type::record('deferral_slice', $id) SET
-                         deferral = type::record('deferral', $deferral),
-                         period = $period, amount = <decimal> $amount,
-                         entry = type::record('journal_entry', $entry);",
-                )
-                .bind("id", slice)
-                .bind("deferral", schedule.id.clone())
-                .bind("period", period.clone())
-                .bind("amount", part.to_string())
-                .bind("entry", entry)
-                .run()
-                .await
-            {
-                Ok(_) => posted += 1,
-                Err(err) if err.code == "db.duplicate" => {}
-                Err(err) => return Err(err),
             }
         }
     }
-    Ok(Recognized { day, posted })
+    Ok(Recognized {
+        day,
+        posted,
+        waiting,
+    })
+}
+
+// A refused month holds its own schedule, including the final rounding remainder.
+async fn post_slice(ctx: &Ctx, schedule: &Schedule, period: &str, part: Decimal) -> Result<bool> {
+    let handle = ctx.handle();
+    let (debit_code, credit_code) = if schedule.kind == "revenue" {
+        (REVENUE_HELD, schedule.account.as_str())
+    } else {
+        (schedule.account.as_str(), EXPENSE_HELD)
+    };
+    let debit = account_of(handle, debit_code).await?;
+    let credit = account_of(handle, credit_code).await?;
+    let posting = format!("deferral:{}:{period}", schedule.id);
+    // The entry belongs to the schedule's company. A row from before
+    // the field is `company:the`, not whichever company is current.
+    let company = schedule
+        .company
+        .clone()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| DEFAULT_COMPANY.to_string());
+    let written = ledger::write(
+        handle,
+        &ctx.principal().user,
+        Draft {
+            year_end: None,
+            day: format!("{period}-01"),
+            description: format!("{} {period}", schedule.description),
+            source: "manual",
+            posting: Some(posting.clone()),
+            reverses: None,
+            document: Some(posting.clone()),
+            journal: "general".into(),
+            company: Some(company),
+            lines: vec![
+                DraftLine {
+                    account: debit.id,
+                    partner: None,
+                    debit: part,
+                    credit: Decimal::ZERO,
+                    note: None,
+                    analytic: Vec::new(),
+                },
+                DraftLine {
+                    account: credit.id,
+                    partner: None,
+                    debit: Decimal::ZERO,
+                    credit: part,
+                    note: None,
+                    analytic: Vec::new(),
+                },
+            ],
+        },
+    )
+    .await;
+    let entry = match written {
+        Ok(id) => id,
+        Err(err) if err.code == "db.duplicate" => {
+            entry_for_posting(handle, &posting).await?.ok_or(err)?
+        }
+        Err(err) => return Err(err),
+    };
+    let slice = ids::new_id();
+    match handle
+        .guarded(
+            "CREATE type::record('deferral_slice', $id) SET
+                         deferral = type::record('deferral', $deferral),
+                         period = $period, amount = <decimal> $amount,
+                         entry = type::record('journal_entry', $entry);",
+        )
+        .bind("id", slice)
+        .bind("deferral", schedule.id.clone())
+        .bind("period", period)
+        .bind("amount", part.to_string())
+        .bind("entry", entry)
+        .run()
+        .await
+    {
+        Ok(_) => Ok(true),
+        Err(err) if err.code == "db.duplicate" => Ok(false),
+        Err(err) => Err(err),
+    }
 }

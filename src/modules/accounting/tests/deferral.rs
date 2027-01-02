@@ -591,3 +591,30 @@ async fn a_stored_future_deferral_is_not_shared_yet() -> Result<()> {
     assert_eq!(amounts(&ctx, &schedule.id).await?, [d("0.001"); 3]);
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_closed_schedule_does_not_block_the_next() -> Result<()> {
+    let ctx = ready().await?;
+    let held = deferral::add(&ctx, spread("revenue", "600", "300", "2026-12", 3)).await?;
+    let next = deferral::add(&ctx, spread("expense", "770", "600", "2027-01", 3)).await?;
+    ctx.handle()
+        .conn()
+        .query("CREATE type::record('fiscal_period','2026-12') SET state='closed'")
+        .await?
+        .check()?;
+    let result = deferral::recognize(
+        &ctx,
+        RecognizeAsk {
+            day: "2027-01-05".into(),
+        },
+    )
+    .await?;
+    assert_eq!(result.posted, 1);
+    assert_eq!(amounts(&ctx, &next.id).await?, [d("200")]);
+    let waiting = &serde_json::to_value(result).expect("test input")["waiting"][0];
+    assert_eq!(waiting["id"], held.id);
+    assert_eq!(waiting["period"], "2026-12");
+    assert_eq!(waiting["reason"], "accounting.period_closed");
+    assert_eq!(recognize_through(&ctx, "2027-01-05").await?, 0);
+    Ok(())
+}

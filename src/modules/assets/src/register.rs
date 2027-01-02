@@ -8,6 +8,8 @@
 //! holder is left (`just rehearse custody`).
 
 use rust_decimal::Decimal;
+use xlarge_platform::books::RECONCILE_WAITS;
+use xlarge_platform::books::RETIRE_WAITS;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -26,10 +28,10 @@ use crate::plan;
 pub(crate) const FIELDS: &str = "record::id(id) AS id, code, name, \
      record::id(category) AS category, category.name AS category_name, \
      category.expense_account AS expense_account, \
-     category.depreciation_account AS depreciation_account, acquired_on, cost, salvage, \
+     category.depreciation_account AS depreciation_account, acquired_on, first_month, first_month_chosen, cost, salvage, \
      life_months, state, retired_on, holder, note, created_at, version";
 
-const STALE: &str = "{\"code\":\"assets.stale\",\"field\":\"version\"}";
+pub(crate) const STALE: &str = "{\"code\":\"assets.stale\",\"field\":\"version\"}";
 
 pub(crate) fn today(ctx: &Ctx) -> String {
     ctx.today().date.format("%Y-%m-%d").to_string()
@@ -74,15 +76,25 @@ async fn name_of(handle: &Handle, card: Option<&str>) -> Result<Option<String>> 
     }
 }
 
-async fn listed(ctx: &Ctx, row: AssetRow, places: u32) -> Result<Listed> {
+async fn listed(
+    ctx: &Ctx,
+    row: AssetRow,
+    places: u32,
+) -> Result<(Listed, Vec<crate::model::PlanMonth>)> {
     let holder_name = name_of(ctx.handle(), row.holder.as_deref()).await?;
     let posted = plan::posted_months(ctx.handle(), &row.id).await?;
-    let book_value = plan::book_value(&row, &posted, places, &today(ctx));
-    Ok(Listed {
-        row,
-        holder_name,
-        book_value,
-    })
+    let mut months = plan::plan(&row, &posted, places);
+    let pending = plan::classify(ctx, &row, &mut months).await?;
+    let book_value = plan::value_at(&row, &months, &today(ctx));
+    Ok((
+        Listed {
+            pending,
+            row,
+            holder_name,
+            book_value,
+        },
+        months,
+    ))
 }
 
 fn live(row: &AssetRow) -> bool {
@@ -93,9 +105,8 @@ fn live(row: &AssetRow) -> bool {
 pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
     let handle = ctx.handle();
     let row = row(handle, id).await?;
-    let posted = plan::posted_months(handle, &row.id).await?;
-    let places = plan::places(ctx).await?;
-    let months = plan::plan(&row, &posted, places);
+    let (listed, months) = listed(ctx, row, plan::places(ctx).await?).await?;
+    let row = &listed.row;
     let mut found = handle
         .conn()
         .query(
@@ -120,9 +131,10 @@ pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
     }
     let state = row.state.clone();
     let held = row.holder.is_some();
-    let live = live(&row);
-    let unposted = posted.is_empty();
+    let live = live(row);
+    let unposted = !months.iter().any(|m| m.posted);
     Ok(Asset {
+        needs_review: listed.pending > 0,
         unposted,
         plan: months,
         custody,
@@ -131,7 +143,7 @@ pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
         live,
         edit_basis: live && unposted,
         held,
-        listed: listed(ctx, row, places).await?,
+        listed,
     })
 }
 
@@ -173,7 +185,7 @@ pub async fn list(ctx: &Ctx, filter: AssetFilter) -> Result<Listing<Listed>> {
     let places = plan::places(ctx).await?;
     let mut rows = Vec::new();
     for row in listing.rows {
-        rows.push(listed(ctx, row, places).await?);
+        rows.push(listed(ctx, row, places).await?.0);
     }
     Ok(Listing {
         rows,
@@ -203,6 +215,15 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
         .ok_or_else(|| AppError::new("assets.name_needed").on_field("name"))?;
     let category = categories::named(handle, &input.category).await?;
     let acquired_on = a_day(&input.acquired_on, "acquiredOn")?;
+    let chosen = tidy(input.first_month);
+    let first_month_chosen = chosen.is_some();
+    let first_month = chosen.unwrap_or_else(|| acquired_on[..7].to_string());
+    if first_month.len() != 7
+        || plan::a_month(&first_month).is_err()
+        || first_month.as_str() < &acquired_on[..7]
+    {
+        return Err(AppError::new("assets.bad_month").on_field("firstMonth"));
+    }
     let salvage = input.salvage.unwrap_or(Decimal::ZERO);
     amounts(input.cost, salvage, input.life_months)?;
     let id = ids::new_id();
@@ -216,7 +237,7 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
              };
              CREATE type::record('fixed_asset', $id) SET code = $code, name = $name,
                  company = type::record('company', $company),
-                 category = type::record('asset_category', $category), acquired_on = $acquired_on,
+                 category = type::record('asset_category', $category), acquired_on = $acquired_on, first_month = $first_month, first_month_chosen = $first_month_chosen,
                  cost = <decimal> $cost, salvage = <decimal> $salvage, life_months = $life,
                  note = $note ?? NONE, created_by = type::record('app_user', $me);",
         )
@@ -225,6 +246,8 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
         .bind("code", code)
         .bind("name", name)
         .bind("category", category)
+        .bind("first_month",first_month)
+        .bind("first_month_chosen",first_month_chosen)
         .bind("acquired_on", acquired_on)
         .bind("cost", input.cost.to_string())
         .bind("salvage", salvage.to_string())
@@ -255,25 +278,67 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
         .as_deref()
         .map(|day| a_day(day, "acquiredOn"))
         .transpose()?;
+    let purchase = &acquired_on.as_deref().unwrap_or(&was.acquired_on)[..7];
+    // Older cards only stored the value. A later month was always chosen.
+    // A legacy card with no boundary stays subject to review.
+    let chosen = tidy(change.first_month);
+    let first_month_chosen = chosen.is_some()
+        || was.first_month_chosen.unwrap_or_else(|| {
+            was.first_month
+                .as_deref()
+                .is_some_and(|m| m != &was.acquired_on[..7])
+        });
+    let first_month = match chosen {
+        Some(month) => Some(month),
+        None if !first_month_chosen && was.first_month.is_some() => Some(purchase.to_owned()),
+        None => was.first_month.clone(),
+    };
+    if let Some(month) = &first_month
+        && (month.len() != 7 || plan::a_month(month).is_err() || month.as_str() < purchase)
+    {
+        return Err(AppError::new("assets.bad_month").on_field("firstMonth"));
+    }
     let cost = change.cost.unwrap_or(was.cost);
     let salvage = change.salvage.unwrap_or(was.salvage);
     let life = change.life_months.unwrap_or(was.life_months);
     amounts(cost, salvage, life)?;
+    let revised = AssetRow {
+        acquired_on: acquired_on
+            .clone()
+            .unwrap_or_else(|| was.acquired_on.clone()),
+        first_month: first_month.clone(),
+        cost,
+        salvage,
+        life_months: life,
+        ..was.clone()
+    };
+    let posted = plan::posted_months(handle, &was.id).await?;
+    let mut months = plan::plan(&revised, &posted, plan::places(ctx).await?);
+    plan::classify(ctx, &revised, &mut months).await?;
+    let due: Vec<_> = months
+        .iter()
+        .filter(|m| plan::due(m))
+        .map(|m| format!("fixed_asset:{}:{}", was.id, m.month))
+        .collect();
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            "LET $changed = (UPDATE type::record('fixed_asset', $id) SET
+            "LET $asset = type::record('fixed_asset', $id);
+             LET $changed = (UPDATE $asset SET
                  name = $name ?? name,
                  note = IF $set_note THEN $note ?? NONE ELSE note END,
                  category = IF ($category ?? NONE) = NONE THEN category ELSE type::record('asset_category', $category) END,
-                 acquired_on = $acquired_on ?? acquired_on,
+                 acquired_on = $acquired_on ?? acquired_on, first_month = $first_month ?? NONE,
+                 first_month_chosen = $first_month_chosen,
                  cost = IF ($cost ?? NONE) = NONE THEN cost ELSE <decimal> $cost END,
                  salvage = IF ($salvage ?? NONE) = NONE THEN salvage ELSE <decimal> $salvage END,
                  life_months = $life ?? life_months,
                  version = version + 1
                  WHERE version = $version{READ_AND} RETURN VALUE id);
-             IF array::len($changed) = 0 {{ THROW '{STALE}' }};"
+             IF array::len($changed) = 0 {{ THROW '{STALE}' }};
+             {RECONCILE_WAITS}"
         ))
+        .bind("due",due)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("id", &was.id)
@@ -282,6 +347,8 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
         .bind("set_note", change.note.is_some())
         .bind("note", tidy(change.note))
         .bind("category", category)
+        .bind("first_month", first_month)
+        .bind("first_month_chosen",first_month_chosen)
         .bind("acquired_on", acquired_on)
         .bind("cost", change.cost.map(|cost| cost.to_string()))
         .bind("salvage", change.salvage.map(|salvage| salvage.to_string()))
@@ -359,6 +426,7 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
                  version = version + 1
                  WHERE version = $version AND state IN ['active', 'in_repair']{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
+             {RETIRE_WAITS}
              UPDATE asset_custody SET until_day = IF from_day > $day THEN from_day ELSE $day END
                  WHERE asset = $asset AND until_day = NONE;"
         ))
@@ -366,6 +434,7 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
         .bind("xl_companies", companies)
         .bind("id", &was.id)
         .bind("version", retiring.version)
+        .bind("retired_month", &day[..7])
         .bind("day", day)
         .run()
         .await?;

@@ -124,6 +124,7 @@ async fn every_report_reads_and_labels_one_ledger() -> Result<()> {
     let base = ledger::add_entry(
         &world.ctx,
         NewEntry {
+            year_end: None,
             day: Some("2026-09-10".into()),
             description: "Invoice base".into(),
             lines: vec![
@@ -228,6 +229,8 @@ async fn every_report_reads_and_labels_one_ledger() -> Result<()> {
     let vuk_sheet = statements::balance_sheet(
         &world.ctx,
         At {
+            company: None,
+            first_month: None,
             at: Some("2026-09-30".into()),
             ledger: LedgerKind::VUK,
         },
@@ -236,6 +239,8 @@ async fn every_report_reads_and_labels_one_ledger() -> Result<()> {
     let tfrs_sheet = statements::balance_sheet(
         &world.ctx,
         At {
+            company: None,
+            first_month: None,
             at: Some("2026-09-30".into()),
             ledger: LedgerKind::TfrsIfrs,
         },
@@ -469,6 +474,7 @@ async fn printed_totals_match_both_sides_of_the_journal_in_the_books_currency() 
         ledger::add_entry(
             &world.ctx,
             NewEntry {
+                year_end: None,
                 day: Some("2026-09-10".into()),
                 description: "Cash sale".into(),
                 lines: vec![
@@ -486,4 +492,609 @@ async fn printed_totals_match_both_sides_of_the_journal_in_the_books_currency() 
         assert_eq!(report.printed["closing"][1]["value"], total);
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_keeps_the_sale_and_carries_its_result_once() -> Result<()> {
+    let world = ready().await?;
+    for (day, debit, credit, mark) in [
+        ("2026-09-01", "100", "600", None),
+        ("2026-12-31", "600", "500", Some("closing")),
+        ("2026-12-31", "500", "100", Some("closing")),
+        ("2027-01-01", "100", "500", Some("opening")),
+    ] {
+        let input = serde_json::from_value(serde_json::json!({
+            "day":day,"description":"Year turn","yearEnd":mark,
+            "debitAccount":debit,"creditAccount":credit,"amount":"10"
+        }))
+        .expect("test input");
+        ledger::add_simple_entry(&world.ctx, input).await?;
+    }
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        let range = Range {
+            from: Some("2026-01-01".into()),
+            to: Some("2026-12-31".into()),
+            ledger,
+        };
+        assert_eq!(
+            statements::trial_balance(&world.ctx, range.clone())
+                .await?
+                .debit,
+            d("30")
+        );
+        let income = statements::income_statement(&world.ctx, range).await?;
+        assert_eq!(income.net, d("10"));
+        assert_eq!(income.excluded_count, 2);
+        assert!(
+            income
+                .excluded
+                .iter()
+                .all(|e| e.year_end.as_deref() == Some("closing"))
+        );
+        for (day, current, prior) in [("2026-12-31", "10", "0"), ("2027-01-01", "0", "10")] {
+            let sheet = statements::balance_sheet(
+                &world.ctx,
+                At {
+                    company: None,
+                    first_month: None,
+                    at: Some(day.into()),
+                    ledger,
+                },
+            )
+            .await?;
+            assert_eq!(
+                (sheet.assets, sheet.sources, sheet.result),
+                (d("10"), d("10"), d(current))
+            );
+            assert_eq!(sheet.prior_result, d(prior));
+            // The sale stays in earnings. The carry adds no equity.
+            assert_eq!(sheet.equity, d("0"));
+            assert_eq!(
+                sheet.excluded_count,
+                if day == "2026-12-31" { 2 } else { 3 }
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_first_opening_is_cash() -> Result<()> {
+    let world = ready().await?;
+    let input=serde_json::from_value(serde_json::json!({"day":"2026-01-01","description":"Opening cash","yearEnd":"initial","debitAccount":"100","creditAccount":"500","amount":"50"})).expect("entry");
+    ledger::add_simple_entry(&world.ctx, input).await?;
+    let sheet = statements::balance_sheet(
+        &world.ctx,
+        At {
+            company: None,
+            first_month: None,
+            at: Some("2026-12-31".into()),
+            ledger: LedgerKind::VUK,
+        },
+    )
+    .await?;
+    assert_eq!((sheet.assets, sheet.sources), (d("50"), d("50")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_management_keeps_the_sale() -> Result<()> {
+    let world = ready().await?;
+    for (debit, credit, mark) in [("100", "600", None), ("600", "500", Some("closing"))] {
+        let input=serde_json::from_value(serde_json::json!({"day":"2026-12-31","description":"Revenue","yearEnd":mark,"debitAccount":debit,"creditAccount":credit,"amount":"10"})).expect("entry");
+        ledger::add_simple_entry(&world.ctx, input).await?;
+    }
+    let period = Period::asked(
+        "between",
+        Some("2026-01-01"),
+        Some("2026-12-31"),
+        "2027-01-05".parse().expect("day"),
+    )?;
+    let report = profit::profitability(&world.ctx, period.clone()).await?;
+    let overview = profit::overview(&world.ctx, &period).await?;
+    assert_eq!(report.revenue, d("10"));
+    assert_eq!(overview["revenue"], serde_json::json!(d("10")));
+    Ok(())
+}
+
+async fn turn(
+    ctx: &Ctx,
+    day: &str,
+    debit: &str,
+    credit: &str,
+    amount: &str,
+    mark: &str,
+) -> Result<String> {
+    let input=serde_json::from_value(serde_json::json!({"day":day,"description":"Year boundary","yearEnd":mark,"debitAccount":debit,"creditAccount":credit,"amount":amount})).expect("entry");
+    Ok(ledger::add_simple_entry(ctx, input).await?.id)
+}
+
+async fn undo_turn(ctx: &Ctx, id: String, day: &str) -> Result<()> {
+    ledger::reverse(
+        ctx,
+        xlarge_module_accounting::model::Reversing {
+            id,
+            day: Some(day.into()),
+            reason: Some("Correction".into()),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn check_turn(
+    ctx: &Ctx,
+    day: &str,
+    cash: &str,
+    current: &str,
+    prior: &str,
+    warn: bool,
+) -> Result<()> {
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        let sheet = statements::balance_sheet(
+            ctx,
+            At {
+                company: None,
+                first_month: None,
+                at: Some(day.into()),
+                ledger,
+            },
+        )
+        .await?;
+        assert_eq!(
+            (
+                sheet.assets,
+                sheet.sources,
+                sheet.result,
+                sheet.prior_result
+            ),
+            (d(cash), d(cash), d(current), d(prior)),
+            "{day}"
+        );
+        assert_eq!(!sheet.differences.is_empty(), warn, "{day}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_june_and_same_day_closings() -> Result<()> {
+    for close in ["2026-06-30", "2027-01-01"] {
+        let world = ready().await?;
+        let ctx = &world.ctx;
+        let open = if close == "2026-06-30" {
+            "2026-07-01"
+        } else {
+            "2027-01-01"
+        };
+        turn(ctx, "2026-02-01", "100", "500", "10", "initial").await?;
+        turn(ctx, close, "500", "100", "10", "closing").await?;
+        check_turn(ctx, close, "10", "0", "0", false).await?;
+        turn(ctx, open, "100", "500", "10", "opening").await?;
+        check_turn(ctx, open, "10", "0", "0", false).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_correct_first_opening() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    let first = turn(ctx, "2025-01-01", "100", "500", "50", "initial").await?;
+    turn(ctx, "2025-12-31", "500", "100", "50", "closing").await?;
+    turn(ctx, "2026-01-01", "100", "500", "50", "opening").await?;
+    undo_turn(ctx, first, "2026-01-02").await?;
+    turn(ctx, "2026-01-02", "100", "500", "60", "initial").await?;
+    check_turn(ctx, "2025-12-31", "50", "0", "0", false).await?;
+    check_turn(ctx, "2026-01-05", "60", "0", "0", false).await?;
+    check_turn(ctx, "2026-01-02", "60", "0", "0", false).await
+}
+
+#[tokio::test]
+async fn year_turn_three_years_of_carries_and_reclosings() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2025-01-01", "100", "500", "10", "initial").await?;
+    for year in 2025..=2027 {
+        let end = format!("{year}-12-31");
+        let next = format!("{}-01-01", year + 1);
+        turn(ctx, &next, "100", "500", "10", "opening").await?;
+        check_turn(ctx, &next, "10", "0", "0", false).await?;
+        let id = turn(ctx, &end, "500", "100", "10", "closing").await?;
+        check_turn(ctx, &next, "10", "0", "0", false).await?;
+        undo_turn(ctx, id, &next).await?;
+        check_turn(ctx, &next, "10", "0", "0", false).await?;
+        turn(ctx, &end, "500", "100", "10", "closing").await?;
+        check_turn(ctx, &next, "10", "0", "0", false).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_overview_keeps_receivables() -> Result<()> {
+    let world = ready().await?;
+    turn(&world.ctx, "2026-01-01", "120", "500", "10", "initial").await?;
+    turn(&world.ctx, "2026-12-31", "500", "120", "10", "closing").await?;
+    let period = Period::asked(
+        "between",
+        Some("2026-01-01"),
+        Some("2026-12-31"),
+        "2027-01-05".parse().expect("day"),
+    )?;
+    assert_eq!(
+        profit::overview(&world.ctx, &period).await?["owed"],
+        serde_json::json!(d("10"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_new_year_close_transfers_last_years_profit() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2026-12-30", "100", "600", "10", "ordinary").await?;
+    check_turn(ctx, "2026-12-31", "10", "10", "0", false).await?;
+    turn(ctx, "2027-01-01", "600", "500", "10", "closing").await?;
+    turn(ctx, "2027-01-01", "500", "100", "10", "closing").await?;
+    check_turn(ctx, "2027-01-01", "10", "0", "10", false).await?;
+    turn(ctx, "2027-01-01", "100", "500", "10", "opening").await?;
+    check_turn(ctx, "2027-01-01", "10", "0", "10", false).await
+}
+
+#[tokio::test]
+async fn year_turn_carry_before_split_close() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2026-12-30", "100", "600", "10", "ordinary").await?;
+    turn(ctx, "2027-01-01", "100", "500", "10", "opening").await?;
+    check_turn(ctx, "2027-01-01", "10", "0", "10", false).await?;
+    turn(ctx, "2026-12-31", "600", "500", "10", "closing").await?;
+    check_turn(ctx, "2027-01-01", "10", "0", "10", false).await?;
+    turn(ctx, "2026-12-31", "500", "100", "10", "closing").await?;
+    check_turn(ctx, "2027-01-01", "10", "0", "10", false).await
+}
+
+#[tokio::test]
+async fn year_turn_june_year_includes_both_halves() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2025-11-01", "100", "600", "5", "ordinary").await?;
+    turn(ctx, "2026-03-01", "100", "600", "10", "ordinary").await?;
+    turn(ctx, "2026-06-30", "600", "590", "15", "closing").await?;
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        for (day, current, prior) in [("2026-06-30", "15", "0"), ("2026-07-01", "0", "15")] {
+            let mut at: At =
+                serde_json::from_value(serde_json::json!({"at":day,"firstMonth":"07"}))
+                    .expect("filter");
+            at.ledger = ledger;
+            let sheet = statements::balance_sheet(ctx, at).await?;
+            assert_eq!(
+                (
+                    sheet.assets,
+                    sheet.sources,
+                    sheet.result,
+                    sheet.prior_result
+                ),
+                (d("15"), d("15"), d(current), d(prior))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_reversed_close_each_day() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2026-12-01", "100", "600", "10", "ordinary").await?;
+    let close = turn(ctx, "2026-12-31", "600", "100", "10", "closing").await?;
+    turn(ctx, "2027-01-01", "100", "570", "10", "opening").await?;
+    undo_turn(ctx, close, "2027-01-02").await?;
+    turn(ctx, "2027-01-04", "600", "100", "10", "closing").await?;
+    for day in 1..=5 {
+        check_turn(ctx, &format!("2027-01-{day:02}"), "10", "0", "10", false).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_late_sale_without_close_and_distribution() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2026-12-01", "100", "600", "10", "ordinary").await?;
+    let id = turn(ctx, "2027-01-01", "100", "570", "10", "opening").await?;
+    check_turn(ctx, "2027-01-01", "10", "0", "10", false).await?;
+    turn(ctx, "2026-12-30", "100", "600", "5", "ordinary").await?;
+    check_turn(ctx, "2027-01-01", "15", "0", "15", true).await?;
+    turn(ctx, "2027-01-03", "570", "100", "4", "ordinary").await?;
+    check_turn(ctx, "2027-01-05", "11", "0", "11", true).await?;
+    let sheet = statements::balance_sheet(
+        ctx,
+        At {
+            at: Some("2027-01-05".into()),
+            ..At::default()
+        },
+    )
+    .await?;
+    assert!(sheet.rows.iter().all(|r| r.amount >= d("0")));
+    let warning = &serde_json::to_value(&sheet).expect("sheet")["differences"][0];
+    assert_eq!(
+        warning["number"],
+        ledger::entry(ctx.handle(), &id).await?.number
+    );
+    assert!(
+        warning["difference"]
+            .as_str()
+            .expect("difference")
+            .contains("100 -5")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_mistaken_carry_warns_and_reversal_clears_it() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    let id = turn(ctx, "2026-01-01", "100", "500", "50", "opening").await?;
+    check_turn(ctx, "2026-01-01", "0", "0", "0", true).await?;
+    undo_turn(ctx, id, "2026-01-02").await?;
+    check_turn(ctx, "2026-01-02", "0", "0", "0", false).await
+}
+
+#[tokio::test]
+async fn year_turn_partner_opening_and_movements_ignore_carries() -> Result<()> {
+    let world = ready().await?;
+    world
+        .handle
+        .conn()
+        .query("CREATE partner:customer SET code='P', name='Customer', kind='customer'")
+        .await?
+        .check()?;
+    for (day, mark, amount) in [
+        ("2025-01-01", "initial", "50"),
+        ("2026-01-01", "opening", "50"),
+        ("2026-01-02", "ordinary", "10"),
+    ] {
+        ledger::add_entry(
+            &world.ctx,
+            NewEntry {
+                year_end: Some(mark.into()),
+                day: Some(day.into()),
+                description: "Customer".into(),
+                lines: vec![
+                    line("120", Some("customer"), amount, ""),
+                    line("500", None, "", amount),
+                ],
+            },
+        )
+        .await?;
+    }
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        let report = statements::partner_statement(
+            &world.ctx,
+            OfPartner {
+                id: Some("customer".into()),
+                from: Some("2026-01-01".into()),
+                to: Some("2026-01-05".into()),
+                ledger,
+            },
+        )
+        .await?;
+        assert_eq!(
+            (report.opening, report.closing, report.rows.len()),
+            (d("50"), d("60"), 3)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_first_balances_on_the_form() -> Result<()> {
+    let world = ready().await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_accounting::actions::definitions())?;
+    let entries = registry
+        .call(&world.ctx, "accounting.entries", serde_json::json!({}))
+        .await?;
+    assert_eq!(
+        entries["yearEndChoices"],
+        serde_json::json!(["ordinary", "closing", "initial"])
+    );
+    turn(&world.ctx, "2025-01-01", "100", "500", "50", "initial").await?;
+    let entries = registry
+        .call(&world.ctx, "accounting.entries", serde_json::json!({}))
+        .await?;
+    assert_eq!(
+        entries["yearEndChoices"],
+        serde_json::json!(["ordinary", "closing", "opening", "initial"])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_equal_totals_still_find_a_missing_account() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2026-12-01", "100", "500", "10", "ordinary").await?;
+    turn(ctx, "2026-12-01", "102", "500", "5", "ordinary").await?;
+    turn(ctx, "2027-01-01", "100", "500", "15", "opening").await?;
+    check_turn(ctx, "2027-01-01", "15", "0", "0", true).await?;
+    let sheet = statements::balance_sheet(
+        ctx,
+        At {
+            at: Some("2027-01-01".into()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert_eq!(
+        json(&sheet)["differences"][0]["difference"],
+        "100 +5, 102 -5"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_legacy_close_is_counted_and_reported() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2026-12-01", "100", "500", "10", "ordinary").await?;
+    turn(ctx, "2026-12-31", "500", "100", "10", "ordinary").await?;
+    turn(ctx, "2027-01-01", "100", "500", "10", "opening").await?;
+    check_turn(ctx, "2027-01-01", "0", "0", "0", true).await
+}
+
+#[tokio::test]
+async fn year_turn_first_income() -> Result<()> {
+    let world = ready().await?;
+    turn(&world.ctx, "2026-06-01", "100", "600", "10", "initial").await?;
+    let income = statements::income_statement(
+        &world.ctx,
+        Range {
+            to: Some("2026-12-31".into()),
+            ..Range::default()
+        },
+    )
+    .await?;
+    assert_eq!((income.net, income.excluded_count), (d("10"), 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_first_revenue() -> Result<()> {
+    let world = ready().await?;
+    turn(&world.ctx, "2026-06-01", "100", "600", "10", "initial").await?;
+    let period = Period::asked(
+        "between",
+        Some("2026-01-01"),
+        Some("2026-12-31"),
+        "2027-01-05".parse().expect("day"),
+    )?;
+    assert_eq!(
+        profit::profitability(&world.ctx, period.clone())
+            .await?
+            .revenue,
+        d("10")
+    );
+    assert_eq!(
+        profit::overview(&world.ctx, &period).await?["revenue"],
+        serde_json::json!(d("10"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_remembers_start() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2025-11-01", "100", "600", "10", "ordinary").await?;
+    let mut at = At {
+        at: Some("2026-03-31".into()),
+        first_month: Some("07".into()),
+        ..At::default()
+    };
+    statements::balance_sheet(ctx, at.clone()).await?;
+    at.first_month = None;
+    assert_eq!(statements::balance_sheet(ctx, at).await?.result, d("10"));
+    let income = statements::income_statement(
+        ctx,
+        Range {
+            to: Some("2026-03-31".into()),
+            ..Range::default()
+        },
+    )
+    .await?;
+    assert_eq!(income.from, "2025-07-01");
+    assert_eq!(income.net, d("10"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_warning_names_company_and_remedy() -> Result<()> {
+    let world = ready().await?;
+    world
+        .handle
+        .conn()
+        .query("CREATE company:south SET name = 'South'")
+        .await?
+        .check()?;
+    turn(&world.ctx, "2026-01-01", "100", "500", "50", "opening").await?;
+    let sheet = statements::balance_sheet(
+        &world.ctx,
+        At {
+            at: Some("2026-01-31".into()),
+            ..At::default()
+        },
+    )
+    .await?;
+    let warning = &json(&sheet)["differences"][0];
+    let name = identity::company_of(&world.handle, "the").await?.name;
+    assert_eq!(warning["company"], name);
+    assert!(!warning["advice"].as_str().unwrap_or_default().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_split_opening() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2025-12-31", "100", "500", "50", "ordinary").await?;
+    turn(ctx, "2026-01-02", "100", "500", "20", "opening").await?;
+    turn(ctx, "2026-01-03", "100", "600", "10", "ordinary").await?;
+    turn(ctx, "2026-01-05", "100", "500", "30", "opening").await?;
+    check_turn(ctx, "2026-01-03", "60", "10", "0", false).await?;
+    check_turn(ctx, "2026-01-05", "60", "10", "0", false).await
+}
+
+#[test]
+// turkish-on-purpose: Verify the Turkish term in the localized help.
+fn year_turn_tax_provision_help() {
+    for (help, phrase) in [
+        (include_str!("../help/statements.en.md"), "tax provision"),
+        (include_str!("../help/statements.tr.md"), "vergi karşılığı"),
+        (
+            include_str!("../help/statements.de.md"),
+            "Steuerrückstellung",
+        ),
+    ] {
+        assert!(help.contains(phrase), "{phrase}");
+    }
+}
+
+#[tokio::test]
+async fn year_turn_show_is_read_only_and_an_edit_belongs_to_the_requested_company() -> Result<()> {
+    let world = ready().await?;
+    let db = world.handle.conn();
+    db.query("CREATE company:south SET name='South'")
+        .await?
+        .check()?;
+    let ask = |input| {
+        statements::balance_sheet(&world.ctx, serde_json::from_value(input).expect("sheet"))
+    };
+    ask(serde_json::json!({"at":"2027-01-01","company":"south","firstMonth":"01"})).await?;
+    let saved: Vec<String> = db
+        .query("SELECT VALUE first_month FROM statement_year")
+        .await?
+        .take(0)?;
+    assert!(saved.is_empty(), "{saved:?}");
+    ask(serde_json::json!({"at":"2027-01-01","company":"south","firstMonth":"07"})).await?;
+    for (company, first) in [("the", "01"), ("south", "07")] {
+        assert_eq!(
+            ask(serde_json::json!({"at":"2027-01-01","company":company}))
+                .await?
+                .first_month,
+            first
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_a_reversed_later_part_cannot_complete_an_opening() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2025-12-31", "100", "500", "50", "ordinary").await?;
+    turn(ctx, "2026-01-02", "100", "500", "20", "opening").await?;
+    let later = turn(ctx, "2026-01-05", "100", "500", "30", "opening").await?;
+    undo_turn(ctx, later, "2026-01-06").await?;
+    check_turn(ctx, "2026-01-03", "50", "0", "0", true).await
 }

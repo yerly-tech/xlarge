@@ -176,3 +176,151 @@ async fn an_assets_month_of_depreciation_reaches_the_journal_once() {
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["code"], "vehicles.odometer_back");
 }
+
+#[tokio::test]
+async fn year_turn_closed_depreciation_stays_in_the_check() {
+    let server = ready().await;
+    server
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-10T09:00:00Z").expect("fixed"));
+    for module in ["assets", "accounting"] {
+        entitlement::grant(&server.db, server.tenant.as_str(), module, None, None)
+            .await
+            .expect("grant");
+    }
+    let owner = server.owner().await;
+    server
+        .joins(xlarge_platform::identity::Role::Accountant)
+        .await;
+    call(&server,&owner,"assets.create",json!({"code":"OLD","name":"Desk","category":"computers","acquiredOn":"2026-11-01","cost":"100","lifeMonths":2})).await;
+    call(
+        &server,
+        &owner,
+        "accounting.close_period",
+        json!({"id":"2026-12"}),
+    )
+    .await;
+    let handle = server.db.tenant(&server.tenant).await.expect("workspace");
+    for day in ["2027-01-10T09:00:00Z", "2027-01-11T09:00:00Z"] {
+        server
+            .db
+            .set_clock(xlarge_platform::clock::Clock::fixed(day).expect("fixed"));
+        let run = call(&server, &owner, "assets.depreciate", json!({})).await;
+        assert_eq!(run["waiting"][0]["month"], "2026-12", "{run}");
+        let mut rows = handle
+            .conn()
+            .query("SELECT VALUE reference FROM posting_wait")
+            .await
+            .expect("waits")
+            .check()
+            .expect("wait query");
+        assert_eq!(
+            rows.take::<Vec<String>>(0).expect("waiting assets"),
+            ["OLD"]
+        );
+        call(&server, &owner, "events.drain", json!({})).await;
+        let findings = call(&server, &owner, "accounting.findings", json!({})).await;
+        assert_eq!(findings["rows"][0]["kind"], "closed_month", "{findings}");
+        assert_eq!(findings["rows"][0]["reference"], "OLD");
+        let check = call(&server, &owner, "accounting.check", json!({})).await;
+        assert_eq!(check["errors"], 1);
+    }
+
+    let mut notices=handle.conn().query("SELECT VALUE type::record('app_user',user).role FROM notification WHERE code='accounting.alert.waits' ORDER BY user").await.expect("notices");
+    let mut roles: Vec<String> = notices.take(0).expect("roles");
+    roles.sort();
+    assert_eq!(roles, ["accountant", "owner"]);
+    handle
+        .conn()
+        .query("UPDATE posting_wait SET amount += 1dec WHERE company = company:the")
+        .await
+        .expect("change")
+        .check()
+        .expect("amount");
+    for _ in 0..2 {
+        call(&server, &owner, "accounting.check", json!({})).await;
+    }
+    let mut notices=handle.conn().query("SELECT VALUE type::record('app_user',user).role FROM notification WHERE code='accounting.alert.waits' ORDER BY user").await.expect("changed waits");
+    let mut roles: Vec<String> = notices.take(0).expect("roles");
+    roles.sort();
+    assert_eq!(roles, ["accountant", "accountant", "owner", "owner"]);
+    call(
+        &server,
+        &owner,
+        "accounting.reopen_period",
+        json!({"id":"2026-12","reopenReason":"Post depreciation"}),
+    )
+    .await;
+    let posted = call(&server, &owner, "assets.depreciate", json!({})).await;
+    assert_eq!(posted["posted"], 1);
+    let mut unread = handle
+        .conn()
+        .query("SELECT VALUE user FROM notification WHERE code='accounting.alert.waits' AND read_at=NONE")
+        .await
+        .expect("bell")
+        .check()
+        .expect("notice query");
+    assert!(unread.take::<Vec<String>>(0).expect("roles").is_empty());
+    call(&server, &owner, "events.drain", json!({})).await;
+    call(&server, &owner, "accounting.post", json!({})).await;
+    let findings = call(&server, &owner, "accounting.findings", json!({})).await;
+    assert_eq!(findings["rows"], json!([]));
+}
+
+#[tokio::test]
+async fn year_turn_one_notice_for_new_waits() {
+    let server = ready().await;
+    server
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-10T09:00:00Z").expect("fixed"));
+    for module in ["assets", "accounting"] {
+        entitlement::grant(&server.db, server.tenant.as_str(), module, None, None)
+            .await
+            .expect("grant");
+    }
+    let token = server.owner().await;
+    for n in 1..=6 {
+        call(&server,&token,"assets.create",json!({"code":format!("A{n}"),"name":"Desk","category":"computers","acquiredOn":"2026-10-01","cost":"100","lifeMonths":2})).await;
+    }
+    for month in ["2026-11", "2026-12"] {
+        call(
+            &server,
+            &token,
+            "accounting.close_period",
+            json!({"id":month}),
+        )
+        .await;
+    }
+    call(&server, &token, "assets.depreciate", json!({})).await;
+    for _ in 0..2 {
+        assert_eq!(
+            call(&server, &token, "accounting.check", json!({})).await["errors"],
+            12
+        );
+    }
+    let ctx = xlarge_platform::context::Ctx::open(
+        &server.db,
+        &server.files,
+        server.tenant.as_str(),
+        &token,
+    )
+    .await
+    .unwrap();
+    let notices = xlarge_platform::notify::unread(
+        ctx.handle(),
+        &ctx.principal().user,
+        xlarge_platform::identity::Role::Owner,
+    )
+    .await
+    .unwrap();
+    let waits: Vec<_> = notices
+        .iter()
+        .filter(|n| n.link.as_deref() == Some("screen:accounting.findings"))
+        .collect();
+    assert_eq!(waits.len(), 1);
+    let params = waits[0].params.as_ref().unwrap();
+    let items = params["items"].as_str().unwrap();
+    assert_eq!(items.matches("2026-").count(), 10);
+    assert!(items.contains("A1") && items.contains("2026-11") && items.contains("2026-12"));
+    assert_eq!(params["more"], 2);
+}

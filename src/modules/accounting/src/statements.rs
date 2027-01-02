@@ -3,11 +3,12 @@
 //! partner's balance and statement, the trial balance, the balance sheet and
 //! the income statement, and the dashboard's receivables.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -33,6 +34,9 @@ pub struct Range {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct At {
+    pub company: Option<String>,
+    /// First month of the business year, 01 through 12.
+    pub first_month: Option<String>,
     #[serde(default)]
     pub at: Option<String>,
     #[serde(default)]
@@ -121,7 +125,18 @@ pub struct TrialBalance {
     pub printed: serde_json::Value,
 }
 
-fn sums(entries: &[Entry]) -> BTreeMap<String, (Decimal, Decimal)> {
+/// Account movements used by statement figures, without closing or carrying twice.
+pub async fn statement_sums(
+    ctx: &Ctx,
+    range: Range,
+) -> Result<BTreeMap<String, (Decimal, Decimal)>> {
+    let ledger = range.ledger;
+    let (from, to) = range_of(ctx, range)?;
+    let entries = ledger::entries_in_ledger(ctx.handle(), Some(&from), &to, ledger).await?;
+    Ok(sums(entries.iter().filter(|e| e.counts_in_balance())))
+}
+
+fn sums<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> BTreeMap<String, (Decimal, Decimal)> {
     let mut out: BTreeMap<String, (Decimal, Decimal)> = BTreeMap::new();
     for entry in entries {
         for line in &entry.lines {
@@ -441,6 +456,11 @@ pub struct SheetRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BalanceSheet {
+    pub company: String,
+    pub first_month: String,
+    pub differences: Vec<CarryDifference>,
+    pub excluded_count: usize,
+    pub excluded: Vec<Entry>,
     pub at: String,
     /// The one ledger this report read (spec 204).
     pub ledger: LedgerKind,
@@ -448,11 +468,220 @@ pub struct BalanceSheet {
     pub assets: Decimal,
     pub liabilities: Decimal,
     pub equity: Decimal,
-    /// Income less expenses to the day, not yet closed into equity.
+    /// Prior earnings, including retained profits and distributions.
+    pub prior_result: Decimal,
+    /// Income less expenses since the start of this business year.
     pub result: Decimal,
-    /// Liabilities, equity and the result: equal to the assets.
+    /// Liabilities, equity and both results: equal to the assets.
     pub sources: Decimal,
     pub printed: serde_json::Value,
+}
+
+/// An opening may span several days in the financial year's first month.
+#[derive(Debug, Clone, Serialize)]
+pub struct CarryDifference {
+    pub company: Option<String>,
+    pub advice: String,
+    pub number: String,
+    pub difference: String,
+}
+
+type Totals<'a> = BTreeMap<&'a str, Decimal>;
+
+fn accumulate<'a>(totals: &mut Totals<'a>, entry: &'a Entry, names: &BTreeMap<String, Kinded>) {
+    for line in &entry.lines {
+        let net = line.debit - line.credit;
+        let (key, amount) = match names.get(&line.account).map(|a| a.kind.as_str()) {
+            Some("asset") => (line.account.as_str(), net),
+            Some("liability") => (line.account.as_str(), -net),
+            // A transfer within owners' funds changes no total.
+            _ => ("", -net),
+        };
+        *totals.entry(key).or_default() += amount;
+    }
+}
+
+/// An as-of sheet can fall between parts of one opening. Look only for
+/// another part, never bringing later amounts into the report.
+async fn opening_continues(handle: &Handle, entry: &Entry, at: &str) -> Result<bool> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE number FROM journal_entry
+             WHERE {READ_IN} AND (company ?? company:the) = type::record('company', $company)
+               AND (ledger ?? 'VUK') = $ledger AND period = $month AND day > $at
+               AND year_end = 'opening' AND reverses = NONE
+               AND id NOT IN (SELECT VALUE reverses FROM journal_entry
+                   WHERE {READ_IN} AND (company ?? company:the) = type::record('company', $company)
+                     AND (ledger ?? 'VUK') = $ledger AND reverses != NONE)
+             LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .bind(("company", entry.company.clone()))
+        .bind(("ledger", entry.ledger.as_str()))
+        .bind(("month", entry.period.clone()))
+        .bind(("at", at.to_owned()))
+        .await?;
+    let later: Vec<String> = response.take(0)?;
+    Ok(!later.is_empty())
+}
+
+/// Walk the included postings in day order once, stopping before each
+/// carry date. Reversed carries no longer make a claim about the balances.
+async fn differences(
+    ctx: &Ctx,
+    at: &str,
+    included: &[Entry],
+    excluded: &[Entry],
+    years: &BTreeMap<&str, String>,
+    names: &BTreeMap<String, Kinded>,
+) -> Result<Vec<CarryDifference>> {
+    let reversed: BTreeSet<_> = excluded
+        .iter()
+        .filter_map(|e| e.reverses.as_ref().map(|n| (&e.company, n)))
+        .collect();
+    let mut carries = BTreeMap::<_, Vec<_>>::new();
+    for e in excluded {
+        if e.year_end.as_deref() == Some("opening")
+            && e.reverses.is_none()
+            && !reversed.contains(&(&e.company, &e.number))
+        {
+            // The opening describes the position before trading in the new year.
+            let cutoff = if e.day[5..7] == years[e.company.as_str()][5..7] {
+                &e.day[..7]
+            } else {
+                &e.day
+            };
+            carries.entry((cutoff, &e.company)).or_default().push(e);
+        }
+    }
+    if carries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let several = xlarge_platform::identity::companies(ctx.handle())
+        .await?
+        .len()
+        > 1;
+    let advice = xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "accounting.correct_opening",
+        &[],
+    );
+    let equity = xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "accounting.field.equity",
+        &[],
+    );
+    let mut balances = BTreeMap::<_, Totals>::new();
+    let mut postings = included.iter().peekable();
+    let mut warnings = Vec::new();
+    for ((day, company), group) in carries {
+        while let Some(e) = postings.next_if(|e| e.day.as_str() < day) {
+            accumulate(balances.entry(&e.company).or_default(), e, names);
+        }
+        let mut delta = Totals::new();
+        for e in &group {
+            accumulate(&mut delta, e, names);
+        }
+        if let Some(expected) = balances.get(company) {
+            for (&key, amount) in expected {
+                *delta.entry(key).or_default() -= *amount;
+            }
+        }
+        let parts: Vec<_> = delta
+            .into_iter()
+            .filter(|(_, v)| !v.is_zero())
+            .map(|(code, v)| {
+                let label = if code.is_empty() {
+                    equity.as_str()
+                } else {
+                    code
+                };
+                format!("{label} {:+}", v.normalize())
+            })
+            .collect();
+        if !parts.is_empty() {
+            if day == &at[..7] && opening_continues(ctx.handle(), group[0], at).await? {
+                continue;
+            }
+            // The company comes only from a carry in this reader's ledger scope.
+            let company_name = if several {
+                Some(
+                    xlarge_platform::identity::company_of(ctx.handle(), company)
+                        .await?
+                        .name,
+                )
+            } else {
+                None
+            };
+            warnings.push(CarryDifference {
+                advice: match &company_name {
+                    Some(name) => format!("{name} — {advice}"),
+                    None => advice.clone(),
+                },
+                company: company_name,
+                number: group
+                    .iter()
+                    .map(|e| e.number.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                difference: parts.join(", "),
+            });
+        }
+    }
+    Ok(warnings)
+}
+
+async fn first_month(handle: &Handle, company: &str) -> Result<String> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE first_month FROM type::record('statement_year',$id)
+        WHERE company=type::record('company',$id)",
+        )
+        .bind(("id", company.to_owned()))
+        .await?;
+    let first: Option<String> = response.take(0)?;
+    Ok(first.unwrap_or_else(|| "01".into()))
+}
+
+async fn sheet_month(handle: &Handle, company: &str, selected: Option<String>) -> Result<String> {
+    let saved = first_month(handle, company).await?;
+    let Some(first) = selected.filter(|month| month != &saved) else {
+        return Ok(saved);
+    };
+    if first.len() != 2
+        || !first.bytes().all(|b| b.is_ascii_digit())
+        || !matches!(first.parse::<u8>(), Ok(1..=12))
+    {
+        return Err(AppError::new("accounting.bad_first_month").on_field("firstMonth"));
+    }
+    handle
+        .conn()
+        .query(
+            "UPSERT type::record('statement_year',$id)
+        SET company=type::record('company',$id), first_month=$first",
+        )
+        .bind(("id", company.to_owned()))
+        .bind(("first", first.clone()))
+        .await?
+        .check()?;
+    Ok(first)
+}
+
+fn year_start(day: &str, first: &str) -> Result<String> {
+    let year = day[..4]
+        .parse::<i32>()
+        .map_err(|_| AppError::new("accounting.bad_day"))?;
+    Ok(format!(
+        "{:04}-{first}-01",
+        year - i32::from(&day[5..7] < first)
+    ))
 }
 
 /// What the workspace has and owes on a day (429). An empty ledger's is
@@ -465,10 +694,36 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         None => ctx.today().to_string(),
     };
     let entries = ledger::entries_in_ledger(handle, None, &day, ledger).await?;
+    let (entries, excluded): (Vec<_>, Vec<_>) =
+        entries.into_iter().partition(Entry::counts_in_balance);
     let names = chart(handle).await?;
     let mut rows = Vec::new();
+    let company = xlarge_platform::company::write_company(handle, at.company.as_deref())?;
+    let first = sheet_month(handle, &company, tidy(at.first_month)).await?;
+    // The ledger can include several companies. Use only companies in
+    // this reader's entries, including those with just a carry.
+    let mut years = BTreeMap::from([(company.as_str(), year_start(&day, &first)?)]);
+    for entry in entries.iter().chain(&excluded) {
+        if let std::collections::btree_map::Entry::Vacant(slot) = years.entry(&entry.company) {
+            let month = first_month(handle, &entry.company).await?;
+            slot.insert(year_start(&day, &month)?);
+        }
+    }
+    let differences = differences(ctx, &day, &entries, &excluded, &years, &names).await?;
+    let mut prior_result: Decimal = entries
+        .iter()
+        .filter(|e| e.day < years[e.company.as_str()])
+        .flat_map(|e| &e.lines)
+        .filter(|line| {
+            names
+                .get(&line.account)
+                .is_some_and(|a| matches!(a.kind.as_str(), "income" | "expense"))
+        })
+        .map(|line| line.credit - line.debit)
+        .sum();
     let (mut assets, mut liabilities, mut equity, mut result) =
         (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
+    result -= prior_result;
     for (code, (debit, credit)) in sums(&entries) {
         let Some(account) = names.get(&code) else {
             continue;
@@ -477,6 +732,12 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         let (section, amount) = match account.kind.as_str() {
             "asset" => ("assets", net),
             "liability" => ("liabilities", -net),
+            // Net transfers and distributions against the earnings they
+            // draw on. The closing credit itself was never counted.
+            "equity" if matches!(code.split('.').next(), Some("570" | "580" | "590" | "591")) => {
+                prior_result -= net;
+                continue;
+            }
             "equity" => ("equity", -net),
             // Income and expenses come to the result, which belongs to the
             // owners until the year is closed.
@@ -498,12 +759,18 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         });
     }
     rows.push(SheetRow {
+        section: "prior_result".into(),
+        code: String::new(),
+        name: String::new(),
+        amount: prior_result,
+    });
+    rows.push(SheetRow {
         section: "result".into(),
         code: String::new(),
         name: String::new(),
         amount: result,
     });
-    let sources = liabilities + equity + result;
+    let sources = liabilities + equity + prior_result + result;
     for (section, amount) in [("assets_total", assets), ("sources_total", sources)] {
         rows.push(SheetRow {
             section: section.into(),
@@ -514,9 +781,15 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
     }
     let places = places(ctx).await?;
     Ok(BalanceSheet {
+        company,
+        first_month: first.clone(),
+        differences,
+        excluded_count: excluded.len(),
         printed: serde_json::json!({
             "heading": printed(vec![
                 ("accounting.field.at", day.clone()),
+                ("accounting.field.first_month",first),
+                ("accounting.field.excluded", excluded.len().to_string()),
                 ledger_printed(ledger),
             ]),
             "closing": printed(vec![
@@ -526,10 +799,12 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         }),
         at: day,
         ledger,
+        excluded,
         rows,
         assets,
         liabilities,
         equity,
+        prior_result,
         result,
         sources,
     })
@@ -548,6 +823,8 @@ pub struct IncomeRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IncomeStatement {
+    pub excluded_count: usize,
+    pub excluded: Vec<Entry>,
     pub from: String,
     pub to: String,
     /// The one ledger this report read (spec 204).
@@ -564,8 +841,15 @@ pub struct IncomeStatement {
 pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement> {
     let handle = ctx.handle();
     let ledger = range.ledger;
-    let (from, to) = range_of(ctx, range)?;
+    let default_start = range.from.as_deref().is_none_or(|v| v.trim().is_empty());
+    let (mut from, to) = range_of(ctx, range)?;
+    if default_start {
+        let company = xlarge_platform::company::write_company(handle, None)?;
+        from = year_start(&to, &first_month(handle, &company).await?)?;
+    }
     let entries = ledger::entries_in_ledger(handle, Some(&from), &to, ledger).await?;
+    let (entries, excluded): (Vec<_>, Vec<_>) =
+        entries.into_iter().partition(Entry::counts_in_balance);
     let names = chart(handle).await?;
     let mut rows = Vec::new();
     let (mut income, mut expense) = (Decimal::ZERO, Decimal::ZERO);
@@ -605,10 +889,12 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
     }
     let places = places(ctx).await?;
     Ok(IncomeStatement {
+        excluded_count: excluded.len(),
         printed: serde_json::json!({
             "heading": printed(vec![
                 ("accounting.field.first_day", from.clone()),
                 ("accounting.field.last_day", to.clone()),
+                ("accounting.field.excluded", excluded.len().to_string()),
                 ledger_printed(ledger),
             ]),
             "closing": printed(vec![
@@ -620,6 +906,7 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
         from,
         to,
         ledger,
+        excluded,
         rows,
         income,
         expense,
@@ -695,7 +982,7 @@ pub async fn partner_statement(ctx: &Ctx, input: OfPartner) -> Result<PartnerSta
     let mut opening = Decimal::ZERO;
     let mut rows = Vec::new();
     let mut balance = Decimal::ZERO;
-    for entry in &entries {
+    for entry in entries.iter().filter(|e| e.counts_in_balance()) {
         for (at, line) in entry.lines.iter().enumerate() {
             if line.partner.as_deref() != Some(fiscal.id.as_str()) {
                 continue;
@@ -781,7 +1068,7 @@ pub async fn partner_balance(ctx: &Ctx, id: &str) -> Result<PartnerBalance> {
     let today = ctx.today().to_string();
     let entries = ledger::entries_of_partner(handle, id.trim(), &today).await?;
     let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
-    for entry in &entries {
+    for entry in entries.iter().filter(|e| e.counts_in_balance()) {
         for line in &entry.lines {
             if line.partner.as_deref() == Some(id.trim()) {
                 debit += line.debit;
@@ -840,7 +1127,7 @@ async fn owed(
     let today = ctx.today().to_string();
     let entries = ledger::entries_in(handle, None, &today).await?;
     let mut by: BTreeMap<String, Decimal> = BTreeMap::new();
-    for entry in &entries {
+    for entry in entries.iter().filter(|e| e.counts_in_balance()) {
         for line in &entry.lines {
             if let Some(partner) = &line.partner
                 && line.account.starts_with(prefix)

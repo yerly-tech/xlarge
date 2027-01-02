@@ -186,6 +186,9 @@ struct FlatLine {
 
 #[derive(Debug, Deserialize, SurrealValue)]
 struct EntryLines {
+    day: String,
+    year_end: Option<String>,
+    reversal: bool,
     lines: Vec<FlatLine>,
 }
 fn is_credit_normal(kind: &str) -> bool {
@@ -205,13 +208,34 @@ fn signed(kind: &str, debit: Decimal, credit: Decimal) -> Decimal {
 /// The actuals of one stored line, read from the journal the way the block
 /// event reads them: VUK rows over the line's days, portions as whole minor
 /// units at the currency's `places`, nothing stored beside the line.
-fn usage(line: &StoredLine, flat: &[FlatLine], places: u32) -> Decimal {
+fn usage(line: &StoredLine, flat: &[EntryLines], places: u32) -> Decimal {
     let sign = if is_credit_normal(&line.account_kind) {
         -Decimal::ONE
     } else {
         Decimal::ONE
     };
-    let own = flat.iter().filter(|entry| entry.account == line.account);
+    let own = flat
+        .iter()
+        .filter(|entry| entry.day >= line.first_day && entry.day <= line.last_day)
+        // Only balance sheet accounts carry forward. An expense labelled
+        // opening is still a charge against a blocking budget.
+        .filter(|entry| {
+            entry.year_end.as_deref() != Some("opening")
+                || matches!(line.account_kind.as_str(), "income" | "expense")
+        })
+        .flat_map(|entry| {
+            entry.lines.iter().filter(move |item| {
+                item.account == line.account
+                    && if line.budget_action == "block" {
+                        // Limit consumption matches the schema guard even for
+                        // a charge someone marked as a closing or carry.
+                        entry.year_end.is_none()
+                            || (sign * (item.debit - item.credit) > Decimal::ZERO) != entry.reversal
+                    } else {
+                        crate::model::counts_in_balance(entry.year_end.as_deref())
+                    }
+            })
+        });
     match &line.analytic {
         Some(cost_centre) => {
             let kurus: i64 = own
@@ -291,7 +315,8 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
                 .company_read()
                 .conn()
                 .query(format!(
-                    "SELECT array::map(lines, |$l| {{
+                    "SELECT day, year_end, reverses != NONE AS reversal,
+                     array::map(lines, |$l| {{
                          account: record::id($l.account), debit: $l.debit, credit: $l.credit,
                          analytic: $l.analytic ?? []
                      }}) AS lines
@@ -304,8 +329,9 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
                 .bind(("xl_companies", companies))
                 .await
                 .map_err(AppError::from)?;
-            let entries: Vec<EntryLines> = response.take(0).map_err(AppError::from)?;
-            entries.into_iter().flat_map(|entry| entry.lines).collect()
+            response
+                .take::<Vec<EntryLines>>(0)
+                .map_err(AppError::from)?
         }
         _ => Vec::new(),
     };

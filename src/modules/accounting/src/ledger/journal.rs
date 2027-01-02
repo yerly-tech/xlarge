@@ -33,6 +33,7 @@ pub(crate) struct DraftLine {
 /// An entry to write.
 #[derive(Debug, Clone)]
 pub(crate) struct Draft {
+    pub year_end: Option<String>,
     pub day: String,
     pub description: String,
     pub source: &'static str,
@@ -311,7 +312,7 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
              }});
              CREATE type::record('journal_entry', $id) SET ledger = 'VUK',
                  number = $number, day = $day,
-                 period = $period, description = $description, source = $source,
+                 period = $period, year_end = $year_end ?? NONE, description = $description, source = $source,
                  journal = $journal,
                  company = type::record('company', $company),
                  posting = $posting ?? NONE,
@@ -333,7 +334,7 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
                      LIMIT 1)[0] END;
              CREATE type::record('journal_entry', $mirror_id) SET ledger = 'TFRS_IFRS',
                  base = type::record('journal_entry', $id), number = $mirror_number, day = $day,
-                 period = $period, description = $description, source = $source,
+                 period = $period, year_end = $year_end ?? NONE, description = $description, source = $source,
                  journal = $journal,
                  company = type::record('company', $company),
                  posting = $posting ?? NONE, reverses = $mirror_reverses,
@@ -368,6 +369,7 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
         ("mirror_id", serde_json::json!(mirror_id)),
         ("day", serde_json::json!(draft.day)),
         ("period", serde_json::json!(period)),
+        ("year_end", serde_json::json!(draft.year_end)),
         ("description", serde_json::json!(draft.description)),
         ("source", serde_json::json!(draft.source)),
         ("journal", serde_json::json!(journal)),

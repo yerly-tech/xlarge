@@ -105,6 +105,7 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
             company: document.company,
         });
     }
+    // Depreciation awaits its producer to retry.
     // A payment the closed month refused is not among the documents: posting
     // it when the month opens would record money that never left. It is a
     // finding for as long as that month stays closed (spec 142).
@@ -158,16 +159,25 @@ pub struct Checked {
 }
 
 /// The check run by the job: the owner and the accountant of a company are told
-/// how many errors are in its books, once a day.
+/// how many errors are in its books. A producer wait has its own lifetime,
+/// independent of the daily reminder for other errors.
 pub async fn check(ctx: &Ctx) -> Result<Checked> {
     let found = findings(ctx).await?;
-    let mut wrong: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut wrong = BTreeMap::<_, usize>::new();
+    let mut waits = BTreeMap::<_, Vec<_>>::new();
+    let mut errors = 0;
     for finding in found.iter().filter(|f| f.severity == "error") {
-        *wrong
-            .entry(finding.company.as_deref().unwrap_or("the"))
-            .or_default() += 1;
+        errors += 1;
+        let company = finding.company.as_deref().unwrap_or("the");
+        if finding.kind == "closed_month" && finding.document.starts_with("fixed_asset:") {
+            waits.entry(company).or_default().push(finding);
+        } else {
+            *wrong.entry(company).or_default() += 1;
+        }
     }
-    let errors: usize = wrong.values().sum();
+    for (company, rows) in waits {
+        tell_waits(ctx, company, &rows).await?;
+    }
     let checked = Checked {
         errors,
         notes: found.len() - errors,
@@ -176,21 +186,35 @@ pub async fn check(ctx: &Ctx) -> Result<Checked> {
     for (company, count) in wrong {
         let told = [Role::Owner, Role::Accountant];
         for role in notify::roles_to_tell(ctx.handle(), company, &told).await? {
-            let mut message =
-                notify::Message::to(notify::To::Role(role), "accounting.alert.findings")
-                    .at(notify::Level::Danger)
-                    .with(serde_json::json!({ "count": count }))
-                    .pointing_at("screen:accounting.findings")
-                    .in_company(company);
-            message.rule = Some("accounting.findings".into());
-            // Once a day for each of them: a notice is told once per rule and
-            // what it is about.
-            message.about = Some(company::series_key(
-                &format!("{today}:{}", role.as_str()),
-                company,
-            ));
+            let message = notify::Message::to(notify::To::Role(role), "accounting.alert.findings")
+                .at(notify::Level::Danger)
+                .with(serde_json::json!({ "count": count }))
+                .pointing_at("screen:accounting.findings")
+                .in_company(company)
+                .once_about(
+                    "accounting.findings",
+                    company::series_key(&format!("{today}:{}", role.as_str()), company),
+                );
             notify::raise(ctx.handle(), message).await?;
         }
     }
     Ok(checked)
+}
+
+// A role notice also reaches higher roles. Address each reader once and
+// keep their read receipt independent of everyone else's.
+async fn tell_waits(ctx: &Ctx, company: &str, rows: &[&Finding]) -> Result<()> {
+    let handle = ctx.handle();
+    let items: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.document.as_str(),
+                format!("{} ({})", row.reference, &row.day[..7]),
+            )
+        })
+        .collect();
+    xlarge_platform::books::WAITS
+        .tell_roles(handle, company, &[Role::Owner, Role::Accountant], &items)
+        .await
 }

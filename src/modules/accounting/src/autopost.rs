@@ -51,6 +51,7 @@ struct StoredLine {
 
 #[derive(Debug, Deserialize, SurrealValue)]
 struct Waiting {
+    year_end: Option<String>,
     id: String,
     day: String,
     description: String,
@@ -209,7 +210,7 @@ pub async fn hold_simple(ctx: &Ctx, input: SimpleEntry) -> Result<Held> {
         .conn()
         .query(
             "CREATE type::record('journal_draft', $id) SET
-                 day = $day, description = $description, journal = 'general',
+                 day = $day, year_end = $year_end ?? NONE, description = $description, journal = 'general',
                  lines = $lines, auto_post = 'at_date',
                  partner = IF ($partner ?? NONE) = NONE THEN NONE
                            ELSE type::record('partner', $partner) END,
@@ -219,6 +220,7 @@ pub async fn hold_simple(ctx: &Ctx, input: SimpleEntry) -> Result<Held> {
         )
         .bind(("id", id.clone()))
         .bind(("day", day.clone()))
+        .bind(("year_end", crate::ledger::year_end(input.year_end)))
         .bind(("description", description))
         .bind(("lines", lines))
         .bind(("partner", partner))
@@ -265,7 +267,7 @@ pub async fn post_drafts(ctx: &Ctx) -> Result<u32> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, day, description, journal, lines,
+            "SELECT record::id(id) AS id, day, year_end, description, journal, lines,
                     IF partner = NONE THEN NONE ELSE record::id(partner) END AS partner,
                     IF company = NONE THEN NONE ELSE record::id(company) END AS company
              FROM journal_draft
@@ -292,6 +294,7 @@ pub async fn post_drafts(ctx: &Ctx) -> Result<u32> {
             &ctx.principal().user,
             Draft {
                 day: row.day.clone(),
+                year_end: row.year_end,
                 description: row.description.clone(),
                 source: "manual",
                 posting: Some(posting.clone()),

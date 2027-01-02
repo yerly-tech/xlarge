@@ -1221,7 +1221,7 @@ _sides:
 # server's worker.
 [group('web')]
 [doc("The short browser walks every pull request runs (tagged @path)")]
-e2e-path grep="@path":
+e2e-path grep="@path" *flags:
     #!/usr/bin/env bash
     set -uo pipefail
     port="${XLARGE_E2E_PORT:-3001}"
@@ -1231,7 +1231,7 @@ e2e-path grep="@path":
       echo "Run the tests somewhere else: XLARGE_E2E_PORT=3011 just e2e-path"
       exit 1
     fi
-    cd {{web_dir}} && RUST_MIN_STACK=16777216 XLARGE_E2E_PORT="$port" XLARGE_GUARD=testing {{nice}} npx playwright test --grep {{quote(grep)}}
+    cd {{web_dir}} && RUST_MIN_STACK=16777216 XLARGE_E2E_PORT="$port" XLARGE_GUARD=testing {{nice}} npx playwright test --grep {{quote(grep)}} {{flags}}
 
 # ─────────────────────────── phone ───────────────────────────
 

@@ -1,0 +1,1 @@
+- On the phone, a list asked again for other dates shows the new figures in every row. Rows that stayed kept the values of the time before.
