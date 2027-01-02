@@ -3491,7 +3491,13 @@ async fn walk_every_field_of_every_form() {
                                         .expect("the screen supplies its choices"),
                                     None => &props["options"],
                                 };
-                                if let Some(key) = props["value"].as_str() {
+                                if name == "yearEnd" {
+                                    // An ordinary entry is kept with no mark,
+                                    // and its answer has none: only a mark
+                                    // shows that the box reached the record.
+                                    assert_eq!(choices[0], "ordinary", "{surface}: {choices}");
+                                    choices[1].clone()
+                                } else if let Some(key) = props["value"].as_str() {
                                     choices[0][key].clone()
                                 } else {
                                     choices[0].clone()
