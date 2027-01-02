@@ -212,7 +212,7 @@ fn level_queries(one: bool, full: bool) -> String {
                 {of} AS company, {apart} math::sum(qty) AS qty, math::min(qty) AS lowest
              FROM stock_on_hand
              WHERE {filter} AND {places}
-             GROUP BY product, sku, name, company{by} {timeout};
+             GROUP BY product, sku, name, company {by} {timeout};
          SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
                 reorder_point, version, cas, hazards, storage, shelf_life_days,
                 use_days, removal_days, alert_days, weight_kg, low_since, low_since_in
