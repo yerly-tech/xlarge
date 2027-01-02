@@ -422,6 +422,7 @@ pub async fn revise(ctx: &Ctx, at: At) -> Result<Quote> {
                  company = $old.company ?? type::record('company', 'the'),
                  code = $old.code, revision = $revision, partner = $old.partner,
                  currency = $old.currency, valid_until = $old.valid_until, note = $old.note,
+                 loyalty_discount = $old.loyalty_discount ?? 0,
                  prepayment_percent = $old.prepayment_percent,
                  created_by = type::record('app_user', $by);
              LET $placed = (SELECT VALUE team FROM sales_team_on WHERE kind = 'quote' AND document = $from);

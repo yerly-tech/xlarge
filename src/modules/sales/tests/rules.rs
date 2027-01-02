@@ -493,6 +493,41 @@ async fn quotes_are_numbered_gapless_and_a_revision_keeps_the_number() -> Result
     Ok(())
 }
 
+/// A revision comes to what the quote it replaces did, the loyalty discount
+/// included: the code it was given for is spent and cannot be used again.
+#[tokio::test]
+async fn a_revision_keeps_its_loyalty_discount() -> Result<()> {
+    let world = ready().await?;
+    let quote = actions::create(&world.ctx, new_quote(&world.customer)).await?;
+    let quote = add(
+        &world,
+        NewLine {
+            description: Some("Visit".into()),
+            unit_price: Some(d("100")),
+            vat_code: Some("KDV20".into()),
+            ..line(&quote)
+        },
+    )
+    .await?;
+    let statement = xlarge_module_sales::published::loyalty_discount_statement("quote")
+        .expect("a quote takes a loyalty discount");
+    world
+        .handle
+        .conn()
+        .query(statement)
+        .bind(("document", quote.row.id.clone()))
+        .bind(("amount", 1200))
+        .await?
+        .check()?;
+    let quote = actions::get(&world.handle, &quote.row.id).await?;
+    let sent = actions::send(&world.ctx, at(&quote)).await?;
+    assert_eq!(sent.gross, d("108.00"));
+    let revised = actions::revise(&world.ctx, at(&sent)).await?;
+    assert_eq!(revised.row.loyalty_discount, 1200);
+    assert_eq!((revised.net, revised.gross), (sent.net, sent.gross));
+    Ok(())
+}
+
 /// What was sent is what the customer decides on: nothing of it changes, by an
 /// action or by a write straight to the database.
 #[tokio::test]

@@ -1,0 +1,1 @@
+- Revising a quote keeps its loyalty discount. Before, the revision came to the full price with the code already spent.
