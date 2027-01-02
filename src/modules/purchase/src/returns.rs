@@ -10,7 +10,9 @@
 //! issues (accountant question 21, a), through the invoice module: of type
 //! IADE, to the supplier, naming their invoice, its line the purchase's — the
 //! VAT rate and the price as bought, the quantity sent back — sealed, to be
-//! issued from its own screen. When the number it names is an invoice entered
+//! issued from its own screen. That price has no VAT in it; where the
+//! workspace's own prices do, the invoice module writes the one that comes to
+//! the same net. When the number it names is an invoice entered
 //! here that asked another price or another VAT than the order, the line is at
 //! that invoice's: goods that all go back leave nothing of it to pay.
 

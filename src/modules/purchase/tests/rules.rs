@@ -28,7 +28,7 @@ pub(super) struct World {
     pub(super) supplier: String,
 }
 
-fn d(text: &str) -> Decimal {
+pub(super) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
@@ -1294,7 +1294,7 @@ async fn received_in_full(world: &World, qty: &str) -> Result<String> {
     Ok(receipts.into_iter().next().expect("its receipt"))
 }
 
-fn sending_back(receipt: &str, qty: &str) -> xlarge_module_purchase::model::NewReturn {
+pub(super) fn sending_back(receipt: &str, qty: &str) -> xlarge_module_purchase::model::NewReturn {
     xlarge_module_purchase::model::NewReturn {
         receipt: receipt.to_string(),
         qty: d(qty),
@@ -3063,7 +3063,7 @@ async fn billing_follows_the_ordered_quantity_and_a_lock_holds_the_order() -> Re
     Ok(())
 }
 
-async fn post_due(world: &World) -> Result<xlarge_module_accounting::posting::Ran> {
+pub(super) async fn post_due(world: &World) -> Result<xlarge_module_accounting::posting::Ran> {
     let mut response = world
         .handle
         .conn()
@@ -3077,7 +3077,7 @@ async fn post_due(world: &World) -> Result<xlarge_module_accounting::posting::Ra
     xlarge_module_accounting::posting::run(&world.buyer).await
 }
 
-async fn posted_lines(
+pub(super) async fn posted_lines(
     handle: &Handle,
     document: &str,
 ) -> Result<Vec<(String, Decimal, Decimal, Option<String>)>> {
@@ -4361,7 +4361,7 @@ async fn a_service_billed_by_two_people_at_once_keeps_one_bill() -> Result<()> {
 
 /// The ledger beside purchase, and purchase's answers wired into invoice's
 /// ports, as the server mounts them.
-async fn with_the_books(world: &mut World) -> Result<()> {
+pub(super) async fn with_the_books(world: &mut World) -> Result<()> {
     xlarge_module_invoice::purchases::wire(&xlarge_module_purchase::bought::RECEIPTS);
     // Purchase's own bills, by the name the walks of a shared run wire.
     xlarge_module_invoice::intercompany::wire(&crate::intercompany_issued::Meanwhile);
@@ -4387,7 +4387,12 @@ async fn with_the_books(world: &mut World) -> Result<()> {
 
 /// `qty` of acid at `price` ordered in `currency` and received in one go:
 /// its receipt. A dollar is 30 lira on the day it arrives.
-async fn received_in(world: &World, currency: &str, qty: &str, price: &str) -> Result<String> {
+pub(super) async fn received_in(
+    world: &World,
+    currency: &str,
+    qty: &str,
+    price: &str,
+) -> Result<String> {
     let today = world.buyer.today().to_string();
     if currency != "TRY" {
         xlarge_module_currency::actions::set_rate(
@@ -4444,7 +4449,7 @@ async fn received_in(world: &World, currency: &str, qty: &str, price: &str) -> R
 
 /// `qty` of the receipt sent back and its IADE issued at `rate`: the
 /// document the ledger posts.
-async fn sent_back_at(
+pub(super) async fn sent_back_at(
     world: &World,
     receipt: &str,
     qty: &str,
@@ -4457,7 +4462,7 @@ async fn sent_back_at(
 
 /// The invoice a return wrote, issued at `rate`: the document the ledger
 /// posts.
-async fn issued_at(world: &World, id: String, rate: Option<&str>) -> Result<String> {
+pub(super) async fn issued_at(world: &World, id: String, rate: Option<&str>) -> Result<String> {
     let draft = xlarge_module_invoice::invoices::get(&world.handle, &id).await?;
     xlarge_module_invoice::invoices::issue(
         &world.buyer,
@@ -4472,7 +4477,7 @@ async fn issued_at(world: &World, id: String, rate: Option<&str>) -> Result<Stri
 }
 
 /// What an account holds over the whole journal, debits less credits.
-async fn balance_of(handle: &Handle, account: &str) -> Result<Decimal> {
+pub(super) async fn balance_of(handle: &Handle, account: &str) -> Result<Decimal> {
     let mut balance = Decimal::ZERO;
     for document in journal_documents(handle).await? {
         for (code, debit, credit, _) in posted_lines(handle, &document).await? {
@@ -4670,7 +4675,9 @@ async fn bill_for(world: &World, receipt: &str, net: &str) -> Result<()> {
 
 /// After a posting run that refused nothing and a check that found nothing:
 /// 153, 621, and the shelves at the average and first in, first out.
-async fn stock_cost_and_shelves(world: &World) -> Result<(Decimal, Decimal, Decimal, Decimal)> {
+pub(super) async fn stock_cost_and_shelves(
+    world: &World,
+) -> Result<(Decimal, Decimal, Decimal, Decimal)> {
     let ran = post_due(world).await?;
     assert!(ran.refused.is_empty(), "{:?}", ran.refused);
     let again = post_due(world).await?;
