@@ -2,7 +2,6 @@
 //! delivery, checked the way the invoice file is. Sending it stays with the
 //! enterprise module. This build wires no provider.
 
-
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};

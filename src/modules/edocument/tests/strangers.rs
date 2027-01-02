@@ -3,7 +3,7 @@
 
 use chrono::NaiveDate;
 use serde_json::Value;
-use xlarge_module_edocument::check::read_incoming;
+use xlarge_module_edocument::check::{self, read_incoming};
 use xlarge_module_edocument::network::{self, Row};
 use xlarge_module_edocument::peppol::{self, Participant, Received};
 use xlarge_platform::db::Handle;
@@ -338,4 +338,40 @@ fn a_text_is_read_as_any_reader_reads_it() -> Result<()> {
     let read = read_incoming(&of, today())?;
     assert_eq!(read.supplier_tax.as_deref(), Some("1234567890"));
     Ok(())
+}
+
+/// Neither the authority nor the network sends a DOCTYPE, and what stands in
+/// one may look like an invoice.
+#[test]
+fn a_file_with_a_doctype_is_refused() {
+    for doctype in [
+        r#"<!DOCTYPE Invoice>"#.to_string(),
+        r#"<!doctype Invoice SYSTEM "x.dtd">"#.to_string(),
+        format!(
+            r#"<!DOCTYPE Invoice [<!ENTITY a ">{}">]>"#,
+            plain().replace("North", "Nobody").replace('"', "'")
+        ),
+        r#"<!DOCTYPE Invoice [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]>"#.to_string(),
+    ] {
+        let before = |file: &str| file.replacen("<Invoice ", &format!("{doctype}<Invoice "), 1);
+        let refused = peppol::draft(&before(&plain())).expect_err(&doctype);
+        assert_eq!(refused.code, "edocument.peppol_bad_file");
+        let refused = read_incoming(&before(&turkish()), today()).expect_err(&doctype);
+        assert_eq!(refused.code, "edocument.bad_file");
+        let refused = check::check(&before(&turkish())).expect_err(&doctype);
+        assert_eq!(refused.code, "edocument.bad_file");
+    }
+    // Nor is a second invoice after the first a file.
+    let one = turkish();
+    let (_, bare) = one.split_once("?>").expect("a head");
+    let refused = read_incoming(&format!("{one}{bare}"), today()).expect_err("two");
+    assert_eq!(refused.code, "edocument.bad_file");
+    // The word in a text or a comment is no DOCTYPE.
+    let said = plain()
+        .replace(">North<", "><![CDATA[<!DOCTYPE a>]]><")
+        .replacen("<Invoice ", "<!-- <!DOCTYPE a> --><Invoice ", 1);
+    assert_eq!(
+        peppol::draft(&said).expect("a bill").supplier_name,
+        "<!DOCTYPE a>"
+    );
 }

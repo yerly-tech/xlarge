@@ -13,9 +13,15 @@ pub(crate) struct Element<'a> {
     inner: &'a str,
 }
 
-/// The file's own element, if it is closed.
+/// The file's own element, if it is closed and the only one.
+///
+/// A file with a DOCTYPE has none. Neither the authority nor the network sends
+/// one, and what it declares may look like an invoice before the real one.
 pub(crate) fn root(xml: &str) -> Option<Element<'_>> {
-    children(xml).into_iter().next()
+    match children(xml)[..] {
+        [root] => Some(root),
+        _ => None,
+    }
 }
 
 impl<'a> Element<'a> {
@@ -111,22 +117,21 @@ fn children(text: &str) -> Vec<Element<'_>> {
     found
 }
 
-/// Where the next start or end tag begins and ends. A comment, a declaration
-/// and a part written as plain text are stepped over.
+/// Where the next start or end tag begins and ends. A comment, a note to a
+/// program and a part written as plain text are stepped over. At a declaration
+/// the reading ends, so nothing around it or after it is an element.
 fn next_tag(text: &str, mut from: usize) -> Option<(usize, usize)> {
     'next: loop {
         let start = from + text[from..].find('<')?;
         let rest = &text[start..];
-        for (opens, closes) in [
-            ("<!--", "-->"),
-            ("<![CDATA[", "]]>"),
-            ("<?", "?>"),
-            ("<!", ">"),
-        ] {
+        for (opens, closes) in [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")] {
             if let Some(inside) = rest.strip_prefix(opens) {
                 from = start + opens.len() + inside.find(closes)? + closes.len();
                 continue 'next;
             }
+        }
+        if rest.starts_with("<!") {
+            return None;
         }
         let mut quote = None;
         for (at, c) in rest.char_indices() {
