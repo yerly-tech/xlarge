@@ -3709,6 +3709,55 @@ async fn walk_every_field_of_every_form() {
                 forms += 1;
                 continue;
             }
+            // The delivery note names its day shippedOn. Neither receipt
+            // response includes the day, so check the records it wrote.
+            if let Some((_, day)) = fields.iter().find(|(name, _)| name == "movedOn") {
+                let day = day.as_str().expect("a movement day");
+                match submit {
+                    "stock.ship_order" => assert_eq!(saved["shippedOn"], day),
+                    "stock.receive" => {
+                        let ids: Vec<_> = saved
+                            .as_array()
+                            .expect("receipt movements")
+                            .iter()
+                            .map(|row| row["id"].as_str().expect("movement id").to_owned())
+                            .collect();
+                        assert_eq!(ids.len(), 2);
+                        let days: Vec<String> = handle
+                            .conn()
+                            .query(
+                                "SELECT VALUE moved_on FROM stock_move
+                                    WHERE company = company:the AND record::id(id) IN $ids",
+                            )
+                            .bind(("ids", ids))
+                            .await
+                            .expect("receipt movements")
+                            .take(0)
+                            .expect("days");
+                        assert_eq!(days, [day, day]);
+                    }
+                    "purchase.receive" => {
+                        let days: Vec<String> = handle
+                            .conn()
+                            .query(
+                                "SELECT VALUE received_on FROM purchase_receipt
+                                    WHERE order_line.purchase_order.company = company:the
+                                    AND order_line = type::record('purchase_order_line', $line)",
+                            )
+                            .bind((
+                                "line",
+                                saved["line"].as_str().expect("order line").to_owned(),
+                            ))
+                            .await
+                            .expect("purchase receipt")
+                            .take(0)
+                            .expect("days");
+                        assert_eq!(days, [day]);
+                    }
+                    _ => panic!("unexpected movement day on {surface}"),
+                }
+                fields.retain(|(name, _)| name != "movedOn");
+            }
             // Most forms answer with the one row they made, so each field is
             // looked for under its own name. A few answer with several — giving
             // stock out writes two ledger lines, one where it left and one
