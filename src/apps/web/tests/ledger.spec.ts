@@ -135,3 +135,48 @@ test("the trial balance says who makes the e-Defter file", async ({ page }) => {
     await expect(page.getByText(text("accounting.edefter_is_enterprise"))).toBeVisible();
   }
 });
+
+// The journal's filter stands before its list, so its header never stands aside
+// for the empty state. Without the filter the list is the screen's first block,
+// and the header has to know when the list stops offering the button itself.
+test("an empty journal offers a new entry once, while a search runs and after it failed", async ({ page }) => {
+  await signIn(page);
+  const text = await labels(page);
+  await page.route("**/api/v1/action", async (route) => {
+    if (route.request().postDataJSON()?.action?.name !== "screen:accounting.entries") return route.continue();
+    const response = await route.fetch();
+    type Part = { id: string; children?: string[] };
+    const messages = (await response.json()) as Record<string, { components?: Part[] }>[];
+    for (const body of messages.flatMap((message) => Object.values(message))) {
+      if (!Array.isArray(body?.components)) continue;
+      body.components = body.components
+        .filter((part) => part.id !== "filter" && part.id !== "ledger")
+        .map((part) => (part.children ? { ...part, children: part.children.filter((id) => id !== "filter") } : part));
+    }
+    await route.fulfill({ response, json: messages });
+  });
+  await openEntry(page, text("accounting.nav.entries"));
+  await expect(page.getByRole("heading", { name: text("accounting.title.entries") }).first()).toBeVisible();
+  const add = page.getByRole("button", { name: text("accounting.action.add_entry"), exact: true });
+  const empty = page.getByText(text("list.empty"), { exact: true });
+  const box = page.getByRole("searchbox", { name: text("list.search") });
+  await box.fill(`nothing ${unique()}`);
+  await expect(empty).toBeVisible();
+  await expect(add).toHaveCount(1);
+
+  const held = `held ${unique()}`;
+  let fail = () => {};
+  const failing = new Promise<void>((resolve) => (fail = resolve));
+  await page.route("**/api/v1/action", async (route) => {
+    if (!route.request().postData()?.includes(held)) return route.fallback();
+    await failing;
+    await route.abort("timedout");
+  });
+  await box.fill(held);
+  await expect(page.getByText(text("list.looking"), { exact: true })).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await expect(add).toHaveCount(1);
+  fail();
+  await expect(page.getByText(text("list.could_not_ask"), { exact: true })).toBeVisible();
+  await expect(add).toHaveCount(1);
+});
