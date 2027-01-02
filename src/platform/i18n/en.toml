@@ -113,7 +113,7 @@
 "field.required" = "This cannot be left empty."
 "field.not_an_email" = "This does not look like an email address; it is written like name@example.com."
 "approvals.nobody_has_said_who_decides" = "This needs approval and nobody has said who gives it. Somebody who manages the workspace sets that up once."
-"approvals.nobody_could_decide_this" = "Nobody else in this workspace holds the {role} role, so there is nobody who could approve this. Ask somebody to be given it, or ask them to make the request."
+"approvals.nobody_could_decide_this" = "Nobody else in this workspace holds the {role} role, so there is nobody who could approve this. Ask somebody to be given it, or ask them to make the request. An invited person counts only after they have signed in."
 "approvals.not_asked" = "Something went wrong at our end while asking for approval."
 "approvals.not_senior_enough" = "This step asks for somebody more senior than you."
 "approvals.not_taken_back" = "This record was not taken back, so its request stays open."
