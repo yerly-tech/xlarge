@@ -848,11 +848,19 @@ async fn the_last_part_of_a_shelf_once_short_is_posted_with_its_sign() -> Result
         qty: d("7"),
         reference: "LATE".into(),
     };
-    recorded_sale(&world.handle, &by, "late", vec![sold], day, day)
-        .await?
-        .append_to(world.handle.guarded("LET $other_work = true;"))
-        .run()
-        .await?;
+    recorded_sale(
+        &world.handle,
+        &by,
+        "late",
+        vec![sold],
+        chrono::Utc::now(),
+        day,
+        day,
+    )
+    .await?
+    .append_to(world.handle.guarded("LET $other_work = true;"))
+    .run()
+    .await?;
     receive(&world.handle, &by, "SEAL", "6", "48").await?;
     let left = xlarge_module_stock::actions::cost(&world.handle, "SEAL").await?;
     assert_eq!((left.on_hand_qty, left.on_hand_value), (d("1"), d("-2")));

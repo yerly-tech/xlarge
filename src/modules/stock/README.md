@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 66 |
+| Schema version | 67 |
 
 ## What it holds
 
@@ -158,6 +158,13 @@ Granting the module seeds, once ever:
   goods are gone, so it is written and the shelf is short until they are
   entered. The list on hand marks such a product `short`, and the ledger check
   lists the shelf.
+- **A count between a late sale and its arrival is asked for again.** The
+  count had the goods gone and the sale takes them once more. The sale is
+  written as it is and nothing is put back by itself. The list on hand marks
+  the product `recount` and the ledger check lists the sale with its product
+  and shelf, from the closing of that count until a later one of the same goods
+  there is closed or the sale is undone (`stock_counter_sale.recount_lines`,
+  read by the platform's `books::recounts`).
 - **A product kept in batches moves by batch**, never by its total
   (`stock.lot_required`); a batch belongs to its own product
   (`stock.lot_of_another_product`).
@@ -261,7 +268,8 @@ batch's code as typed — off a label or a scanner), a stocktake difference in
 two steps that says who decides before it is sent (`stock.adjust_form`), and
 keeping a product in batches (`stock.batches_form`, found from the palette).
 What is on hand (`stock.on_hand`): per product on hand, held, free and its
-reorder point, and a mark where a shelf is below zero. It lists every batch by place and flags batches expiring
+reorder point, and a mark where a shelf is below zero or has to be
+counted again. It lists every batch by place and flags batches expiring
 within the product's alert window, which defaults to thirty days.
 A batch's screen (`stock.lot`) with its places, events and moves, and its
 label (`stock.lot_label`, a QR code of its code). The places (`stock.places`,

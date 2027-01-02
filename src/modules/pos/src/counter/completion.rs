@@ -1,4 +1,4 @@
-use chrono::{Datelike, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use xlarge_platform::books::{self, CHECK_MONTH};
 use xlarge_platform::clock::LocalDay;
@@ -324,6 +324,17 @@ fn months(first: NaiveDate, last: NaiveDate) -> Vec<String> {
         .collect()
 }
 
+/// When the goods of a queued sale left the shop. A sale `moved` to another
+/// day than its own, because its month is closed, still left at the till's
+/// moment. A till that gave no time, or one still to come, is taken at the
+/// moment the sale is booked at.
+fn left_at(booked: DateTime<Utc>, till: Option<DateTime<Utc>>, moved: bool) -> DateTime<Utc> {
+    match till {
+        Some(till) if moved => till.min(booked),
+        _ => booked,
+    }
+}
+
 /// One transaction: the sale completed, its goods off the shelf, and the books
 /// told. A line the shelf has not got refuses all of it, unless the sale comes
 /// from the offline queue: its goods have left the shop, so the shelf goes
@@ -346,7 +357,10 @@ async fn hand_over(ctx: &Ctx, now: &Sale, moved: Option<&'static str>) -> Result
         _ => current_day,
     };
     let (current, today) = (current_day.to_string(), sold_on.to_string());
-    let offline = now.row.booked_at.is_some();
+    let left_at = now
+        .row
+        .booked_at
+        .map(|booked| left_at(booked, now.row.till_at, now.row.date_reason.is_some()));
     let (_, places) = currency(ctx).await?;
     let selling = now
         .row
@@ -364,12 +378,13 @@ async fn hand_over(ctx: &Ctx, now: &Sale, moved: Option<&'static str>) -> Result
     // The goods leave in the sale's company, whichever one the person has open.
     let company = document_company(handle, "pos_sale", id, "pos.no_such_sale").await?;
     let handle = &handle.working_in(&company)?;
-    let goods = if offline {
+    let goods = if let Some(left_at) = left_at {
         xlarge_module_stock::published::recorded_sale(
             handle,
             &by,
             id,
             selling,
+            left_at,
             sold_on,
             current_day,
         )
@@ -805,4 +820,20 @@ pub(crate) async fn reverse_with_stock_choice(
         return Err(err);
     }
     sale(ctx, &reversing.id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::left_at;
+
+    #[test]
+    fn a_sale_moved_to_today_left_at_the_till_s_own_moment() {
+        let at = |text: &str| text.parse().expect("a moment");
+        let (sold, late) = (at("2026-12-31T20:00:00Z"), at("2027-01-07T20:00:00Z"));
+        assert_eq!(left_at(late, Some(sold), true), sold, "its month is closed");
+        assert_eq!(left_at(sold, Some(late), true), sold, "still to come");
+        assert_eq!(left_at(late, None, true), late, "no time given");
+        // A till whose clock is wrong has been corrected in the booking.
+        assert_eq!(left_at(late, Some(sold), false), late, "on its own day");
+    }
 }

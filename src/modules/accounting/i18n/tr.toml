@@ -505,3 +505,4 @@
 "accounting.correct_opening" = "Eksik hesabı açılış kaydına ekleyin ya da kaydı düzeltin."
 "accounting.finding.stock_rebuilt" = "Günlük stok toplamları yeniden hesaplandı"
 "accounting.finding.below_zero" = "Stok sıfırın altında: gelen malın girişini yapın ya da rafı sayın"
+"accounting.finding.counted_after" = "Bu satıştan sonra sayılmış: bu rafı yeniden sayın"

@@ -192,6 +192,14 @@ DEFINE EVENT OVERWRITE stock_lot_version_moves ON TABLE stock_lot
 DEFINE TABLE OVERWRITE stock_counter_sale SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE company ON stock_counter_sale TYPE record<company> READONLY;
 DEFINE FIELD OVERWRITE pending ON stock_counter_sale TYPE bool;
+-- The moment the goods left the shop, and the lines of them whose shelf was
+-- counted after it and before the sale arrived: the count had them gone, and
+-- the sale takes them again. Nothing is put back by itself. The shelf is asked
+-- to be counted once more, and `books::recounts` in the platform reads these.
+DEFINE FIELD OVERWRITE sold_at ON stock_counter_sale TYPE option<datetime>;
+DEFINE FIELD OVERWRITE recount ON stock_counter_sale TYPE option<bool>;
+DEFINE FIELD OVERWRITE recount_lines ON stock_counter_sale TYPE option<array<record<stock_move>>>;
+DEFINE INDEX OVERWRITE stock_counter_sale_recount ON stock_counter_sale FIELDS recount;
 
 DEFINE TABLE OVERWRITE stock_move SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
 DEFINE FIELD OVERWRITE counter_sale ON stock_move TYPE option<record<stock_counter_sale>> READONLY;

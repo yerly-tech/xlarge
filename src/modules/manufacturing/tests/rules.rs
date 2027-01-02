@@ -3876,11 +3876,19 @@ async fn goods_made_from_the_last_part_of_a_shelf_once_short_carry_its_worth() -
         qty: d("10"),
         reference: "LATE".into(),
     };
-    recorded_sale(&world.handle, &by, "late", vec![sold], day, day)
-        .await?
-        .append_to(world.handle.guarded("LET $other_work = true;"))
-        .run()
-        .await?;
+    recorded_sale(
+        &world.handle,
+        &by,
+        "late",
+        vec![sold],
+        chrono::Utc::now(),
+        day,
+        day,
+    )
+    .await?
+    .append_to(world.handle.guarded("LET $other_work = true;"))
+    .run()
+    .await?;
     receive(&world.handle, &by, "B", None, None, "6", "12").await?;
     product(&world.handle, "SET", "PCS", false).await?;
     let bill = serde_json::from_value(json!({ "product": "SET", "name": "Set", "yields": "1" }));

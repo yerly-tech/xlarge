@@ -9,7 +9,7 @@ asks = ["how to do month end close", "invoice not showing in the books yet", "re
 Issued invoices, payments and returns are posted every night. After checking the ledger, the owner can close the month.
 
 ## How to do it
-1. In the menu, under **Commercial**, open **Ledger check**. Documents not posted, posted at another amount, or waiting because their month is closed are listed here, errors first. So are shelves below zero, where goods were sold before they were entered.
+1. In the menu, under **Commercial**, open **Ledger check**. Documents not posted, posted at another amount, or waiting because their month is closed are listed here, errors first. So are shelves below zero, where goods were sold before they were entered. An offline sale that arrived after its shelf was counted is listed too: count that shelf again.
 2. To post before the nightly run, click **Post now** and confirm.
 3. **Posting profiles** shows which accounts each document posts to. If a line goes to the wrong account, click **Change an account**, choose the **Document**, type the number under **Line** and select the right **Account**. Once you confirm, future postings use that account.
 4. To close a month, open **Periods**, type it into **Month** (such as 2026-09) and click **Close the month**. Confirm the closure.

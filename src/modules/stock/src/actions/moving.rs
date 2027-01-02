@@ -718,9 +718,22 @@ pub(crate) fn counter_statement(moves: &str) -> String {
                  THEN $counter_today ELSE $on_day END;
              LET $books_day = $on_day;
              CREATE type::record('stock_counter_sale', [$writer, $counter_key])
-                 SET company = type::record('company', $writer), pending = true;
+                 SET company = type::record('company', $writer), pending = true,
+                     sold_at = type::datetime($counter_sold_at);
              {moves}
-             UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET pending = false;
+             LET $sold_lines = $moves.map(|$m| type::record('stock_move', $m.out_id));
+             LET $recount_lines = (SELECT VALUE id FROM $sold_lines
+                 WHERE (SELECT VALUE id FROM stock_count_line
+                        WHERE product = $parent.product AND location = $parent.location
+                          AND variant = $parent.variant AND lot = $parent.lot
+                          AND counted != NONE
+                          AND counted_at > type::datetime($counter_sold_at)
+                          AND count.company = $parent.company
+                          AND count.state != 'cancelled' LIMIT 1)[0] != NONE);
+             UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET
+                 pending = false,
+                 recount = IF array::len($recount_lines) > 0 THEN true ELSE NONE END,
+                 recount_lines = IF array::len($recount_lines) > 0 THEN $recount_lines ELSE NONE END;
          }};"
     )
 }

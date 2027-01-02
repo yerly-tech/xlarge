@@ -32,7 +32,8 @@ pub struct Level {
     pub reorder_point: Option<Decimal>,
     /// At or below its reorder point.
     pub low: bool,
-    /// `short` where a shelf is below zero, else `low`, `enough`, or `none`
+    /// `recount` where a shelf was counted before a late sale arrived, `short`
+    /// where one is below zero, else `low`, `enough`, or `none`
     /// when it has no reorder point: a word a screen can show.
     pub state: String,
     /// The version of what stock keeps for it, for a change on its card.
@@ -202,6 +203,12 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
     let travelling = there.iter().filter(|row| row.company.is_none());
     let travelling = travelling.map(|row| row.product.clone()).collect();
     let travelling = on_their_way(handle, travelling).await?;
+    let recount: std::collections::BTreeSet<String> = if full {
+        let lines = xlarge_platform::books::recounts(handle).await?;
+        lines.into_iter().map(|line| line.product).collect()
+    } else {
+        std::collections::BTreeSet::new()
+    };
     let mut levels: BTreeMap<String, Level> = BTreeMap::new();
     let mut entry = |product: &str, sku: &str, name: &str| -> String {
         levels.entry(product.to_string()).or_insert_with(|| Level {
@@ -283,6 +290,7 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
                 .reorder_point
                 .is_some_and(|point| level.on_hand <= point);
             level.state = match (level.reorder_point, level.low) {
+                _ if recount.contains(&level.id) => "recount",
                 _ if short.contains(&level.id) => "short",
                 (None, _) => "none",
                 (Some(_), true) => "low",
@@ -295,6 +303,7 @@ async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Resu
             product.is_some()
                 || !level.on_hand.is_zero()
                 || short.contains(&level.id)
+                || recount.contains(&level.id)
                 || !level.held.is_zero()
                 || !level.in_transit.is_zero()
                 || level.reorder_point.is_some()

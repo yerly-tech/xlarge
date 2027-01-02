@@ -53,6 +53,10 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   the goods are entered. Goods kept by batch or serial number, and a shelf that
   is not there, are refused as they are with a connection: the sale stays in
   the till's queue.
+- A shelf counted after such a sale was made and before it arrived has lost its
+  goods twice. The sale is recorded all the same, and the ledger check and the
+  list on hand ask for that shelf to be counted again. The moment of the sale
+  is the till's own, also where its month is closed and it is booked today.
 - Cash received after counting reduces the recorded overage first, then
   increases the shortage. Each correction posts separately on the day of
   the count, or on the processing day if that day is closed. A return

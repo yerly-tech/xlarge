@@ -2,10 +2,12 @@
 //! filled at another price, sold out, sent back, moved. The stock account and
 //! the stock list stay equal at every step and end at nothing.
 
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use xlarge_module_stock::model::Moving;
 use xlarge_module_stock::published::{self, Selling};
-use xlarge_module_stock::{actions, counts, transfers, worth};
+use xlarge_module_stock::{actions, counts, levels, transfers, worth};
+use xlarge_platform::books;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle};
 use xlarge_platform::error::Result;
@@ -104,25 +106,38 @@ impl Shop {
         }]
     }
 
+    /// Sold at `at` without a connection, and sent now.
+    async fn late_since(&mut self, qty: &str, at: DateTime<Utc>) -> Result<()> {
+        self.late += 1;
+        let (handle, by) = (self.keeper.handle(), self.keeper.actor());
+        let (key, today) = (format!("late-{}", self.late), self.keeper.today().date);
+        published::recorded_sale(handle, by, &key, self.line(qty), at, today, today)
+            .await?
+            .append_to(handle.guarded("LET $other_work = true;"))
+            .run()
+            .await
+            .map(|_| ())
+    }
+
+    /// The late sales whose shelf is asked to be counted again, and what the
+    /// list on hand says of the product.
+    async fn count_again(&self) -> Result<(Vec<String>, String)> {
+        let lines = books::recounts(self.keeper.handle()).await?;
+        let lines = lines.iter();
+        let lines = lines.map(|line| format!("{} {} {}", line.sale, line.sku, line.place));
+        let all = levels::levels(self.keeper.handle(), None).await?;
+        let level = all.into_iter().find(|level| level.sku == self.sku);
+        Ok((lines.collect(), level.expect("a level").state))
+    }
+
     async fn take(&mut self, step: &Step<'_>) -> Result<()> {
-        let today = self.keeper.today().date;
         match step {
             Enter(qty, value) => {
                 self.paid += d(value);
                 self.moves("receipt", "SUPPLIER", self.shelf, qty, Some(d(value)))
                     .await?;
             }
-            Late(qty) => {
-                self.late += 1;
-                let handle = self.keeper.handle();
-                let key = format!("late-{}", self.late);
-                let by = self.keeper.actor();
-                published::recorded_sale(handle, by, &key, self.line(qty), today, today)
-                    .await?
-                    .append_to(handle.guarded("LET $other_work = true;"))
-                    .run()
-                    .await?;
-            }
+            Late(qty) => self.late_since(qty, chrono::Utc::now()).await?,
             Count(qty) => {
                 let place = self.shelf.to_string();
                 let count = counts::open_count(&self.keeper, counts::Opening { place }).await?;
@@ -136,8 +151,9 @@ impl Shop {
                 };
                 counts::count_line(&self.keeper, line).await?;
                 counts::close_count(&self.keeper, &count.id).await?;
-                let manager = self.manager.as_ref().expect("a manager");
-                approve_everything(&self.handle, manager).await?;
+                if let Some(manager) = &self.manager {
+                    approve_everything(&self.handle, manager).await?;
+                }
             }
             Sold(qty) => {
                 self.moves("issue", self.shelf, "CUSTOMER", qty, None)
@@ -368,5 +384,113 @@ async fn a_short_shelf_of_one_company_leaves_the_other_s_goods_alone() -> Result
     ];
     south.walks("the south", &steps).await?;
     assert_eq!(first.stands().await?, (d("40"), d("40"), d("40")));
+    Ok(())
+}
+
+/// Five on the shelf and three sold without a connection. What a count that
+/// ran meanwhile says decides whether the shelf is asked for again.
+#[tokio::test]
+async fn a_shelf_counted_between_a_late_sale_and_its_arrival_is_counted_again() -> Result<()> {
+    let asked = || (vec!["LATE-1 INK STOCK".to_string()], "recount".to_string());
+    let quiet = || (vec![], "none".to_string());
+    let stocked = async || -> Result<(Shop, DateTime<Utc>)> {
+        let mut shop = Shop::open().await?;
+        shop.take(&Enter("5", "50")).await?;
+        Ok((shop, Utc::now()))
+    };
+    // The count finds two, or what the books say: either way it came after
+    // the sale and before its arrival.
+    for (found, left) in [("2", "-10"), ("5", "20")] {
+        let (mut shop, sold) = stocked().await?;
+        shop.take(&Count(found)).await?;
+        assert_eq!(shop.count_again().await?, quiet(), "{found}");
+        shop.late_since("3", sold).await?;
+        assert_eq!(shop.count_again().await?, asked(), "{found}");
+        assert_eq!(shop.stands().await?.0, d(left), "nothing is put back");
+        shop.take(&Count("2")).await?;
+        assert_eq!(shop.count_again().await?, quiet(), "{found}");
+        assert_eq!(shop.stands().await?.0, d("20"), "{found}");
+    }
+
+    // Counted first and sold after: the sale is no surprise to the count.
+    let (mut shop, _) = stocked().await?;
+    shop.take(&Count("5")).await?;
+    shop.take(&Late("3")).await?;
+    assert_eq!(shop.count_again().await?, quiet(), "counted before");
+
+    // The sale is undone, and its goods are back where the count had them.
+    let (mut shop, sold) = stocked().await?;
+    shop.take(&Count("5")).await?;
+    shop.late_since("3", sold).await?;
+    assert_eq!(shop.count_again().await?, asked(), "to be undone");
+    let (handle, today) = (shop.keeper.handle(), shop.keeper.today().to_string());
+    let (by, line) = (shop.keeper.actor(), shop.line("3"));
+    published::recorded_return(handle, by, "late-1", line, &today)
+        .await?
+        .append_to(handle.guarded("LET $other_work = true;"))
+        .run()
+        .await?;
+    assert_eq!(shop.count_again().await?, quiet(), "undone");
+    Ok(())
+}
+
+/// A count that is still open has changed nothing yet, one that is called off
+/// never does, and another shelf's says nothing of this one.
+#[tokio::test]
+async fn a_late_sale_is_asked_about_only_by_a_closed_count_of_its_shelf() -> Result<()> {
+    for (place, closes) in [("STOCK", true), ("STOCK", false), ("LAB", true)] {
+        let mut shop = Shop::open().await?;
+        shop.take(&Enter("5", "50")).await?;
+        shop.take(&EnterLab("5", "50")).await?;
+        let sold = Utc::now();
+        let opening = counts::Opening {
+            place: place.into(),
+        };
+        let count = counts::open_count(&shop.keeper, opening).await?;
+        let line = counts::Counting {
+            id: count.id.clone(),
+            sku: "INK".into(),
+            variant: None,
+            lot: None,
+            place: place.into(),
+            counted: d("2"),
+        };
+        counts::count_line(&shop.keeper, line).await?;
+        shop.late_since("3", sold).await?;
+        assert_eq!(shop.count_again().await?, (vec![], "none".into()), "open");
+        if closes {
+            counts::close_count(&shop.keeper, &count.id).await?;
+        } else {
+            counts::cancel_count(&shop.keeper, &count.id).await?;
+        }
+        let asked = shop.count_again().await?.0;
+        let expected = usize::from(place == "STOCK" && closes);
+        assert_eq!(asked.len(), expected, "{place}, closed: {closes}");
+    }
+    Ok(())
+}
+
+/// The south's late sale and the south's count: the first company reads
+/// neither, and its list says nothing.
+#[tokio::test]
+async fn a_shelf_to_count_again_is_its_own_company_s() -> Result<()> {
+    let world = crate::company::two_company_costs().await?;
+    let sold = Utc::now();
+    let mut south = Shop {
+        _db: None,
+        handle: world.handle.clone(),
+        keeper: world.b,
+        manager: None,
+        sku: "ACID-1",
+        shelf: "SOUTH-STOCK",
+        company: "south".into(),
+        paid: d("300"),
+        late: 0,
+    };
+    south.take(&Count("10")).await?;
+    south.late_since("1", sold).await?;
+    let (asked, level) = south.count_again().await?;
+    assert_eq!((asked.len(), level.as_str()), (1, "recount"));
+    assert_eq!(books::recounts(world.a.handle()).await?, vec![]);
     Ok(())
 }

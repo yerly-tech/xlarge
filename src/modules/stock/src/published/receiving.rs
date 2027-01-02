@@ -413,11 +413,14 @@ pub async fn sale_moves(
 /// A completed till sale, including all its lines, for the caller's transaction.
 /// The caller supplies a stable sale key within the company. A rollback also
 /// releases the key. Ordinary sales and service jobs still use `sale_moves`.
+/// `at` is the moment the goods left: a shelf counted since is asked to be
+/// counted again (`xlarge_platform::books::recounts`).
 pub async fn recorded_sale(
     handle: &Handle,
     by: &str,
     key: &str,
     lines: Vec<Selling>,
+    at: chrono::DateTime<chrono::Utc>,
     sold: chrono::NaiveDate,
     today: chrono::NaiveDate,
 ) -> Result<SaleMoves> {
@@ -432,6 +435,7 @@ pub async fn recorded_sale(
     let mut sale = sale_moves(handle, by, lines, &sold.to_string()).await?;
     sale.binds.push(("counter_key", key.to_owned().into()));
     sale.binds.push(("counter_today", today.to_string().into()));
+    sale.binds.push(("counter_sold_at", at.to_rfc3339().into()));
     sale.statement = crate::actions::counter_statement(&sale.statement);
     Ok(sale)
 }

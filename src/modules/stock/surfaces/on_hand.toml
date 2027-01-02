@@ -69,7 +69,7 @@ format = "decimal"
 field = "state"
 label = "stock.field.level"
 enum_prefix = "stock.level."
-tones = { short = "danger", low = "danger", enough = "success", none = "neutral" }
+tones = { recount = "danger", short = "danger", low = "danger", enough = "success", none = "neutral" }
 
 [[components]]
 id = "expiring_card"

@@ -423,6 +423,66 @@ pub async fn short_shelves(ctx: &crate::context::Ctx) -> Result<Vec<Short>> {
     Ok(response.take(0)?)
 }
 
+/// A line of a till's late sale whose shelf was counted after the sale was made
+/// and before it arrived. The count had the goods gone, and the sale took them
+/// again.
+#[derive(Debug, PartialEq, surrealdb::types::SurrealValue)]
+pub struct Recount {
+    pub id: String,
+    /// The sale's code.
+    pub sale: String,
+    pub product: String,
+    pub sku: String,
+    pub place: String,
+    pub day: Option<String>,
+    pub company: String,
+}
+
+/// The late sales whose shelf has to be counted again. One is listed from the
+/// closing of the count it came too late for until a later count of the same
+/// goods there is closed, or the sale is undone. The ledger check names the
+/// sale, the list on hand the product.
+pub async fn recounts(handle: &crate::db::Handle) -> Result<Vec<Recount>> {
+    let (open, companies) = crate::company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN IF schema::table::exists('stock_counter_sale') {
+                 LET $lines = array::flatten((SELECT VALUE recount_lines FROM stock_counter_sale
+                     WHERE recount = true
+                       AND ($xl_open = true OR record::id(company) IN $xl_companies)));
+                 SELECT record::id(id) AS id, reference ?? '' AS sale,
+                        record::id(product) AS product, product.sku AS sku,
+                        location.code AS place, moved_on AS day, record::id(company) AS company
+                 FROM $lines
+                 WHERE math::sum((SELECT VALUE qty FROM stock_move
+                           WHERE product = $parent.product AND location = $parent.location
+                             AND reference = $parent.reference)) < 0dec
+                   AND (SELECT VALUE id FROM stock_count_line
+                        WHERE product = $parent.product AND location = $parent.location
+                          AND variant = $parent.variant AND lot = $parent.lot
+                          AND counted != NONE AND count.state = 'closed'
+                          AND counted_at > $parent.counter_sale.sold_at
+                          AND counted_at <= $parent.at LIMIT 1)[0] != NONE
+                   AND (SELECT VALUE id FROM stock_count_line
+                        WHERE product = $parent.product AND location = $parent.location
+                          AND variant = $parent.variant AND lot = $parent.lot
+                          AND counted != NONE AND count.state = 'closed'
+                          AND counted_at > $parent.at LIMIT 1)[0] = NONE
+             } ELSE { [] }",
+        )
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let mut found: Vec<Recount> = response.take(0).map_err(AppError::from)?;
+    found.sort_by(|a, b| (&a.sale, &a.sku, &a.place).cmp(&(&b.sale, &b.sku, &b.place)));
+    found.dedup_by(|a, b| a.sale == b.sale && a.product == b.product && a.place == b.place);
+    Ok(found)
+}
+
 /// How long before and after its moment a document's entry is looked for.
 const NEAR: chrono::Duration = chrono::Duration::minutes(10);
 

@@ -9,7 +9,7 @@ asks = ["dönem kapanışı nasıl yapılır", "kesilen fatura muhasebeye neden 
 Kesilen faturalar, tahsilatlar ve iadeler her gece deftere kaydedilir. Sahip, defteri denetledikten sonra ayı kapatabilir.
 
 ## Nasıl yapılır
-1. Menüde **Ticari** altında **Defter denetimi**'ni açın. Kaydedilmemiş, başka tutarla kaydedilmiş ya da ayı kapalı olduğu için bekleyen belgeler, önce hatalar olmak üzere burada listelenir. Girişi yapılmadan satılan mal yüzünden sıfırın altına inen raflar da burada görünür.
+1. Menüde **Ticari** altında **Defter denetimi**'ni açın. Kaydedilmemiş, başka tutarla kaydedilmiş ya da ayı kapalı olduğu için bekleyen belgeler, önce hatalar olmak üzere burada listelenir. Girişi yapılmadan satılan mal yüzünden sıfırın altına inen raflar da burada görünür. Rafı sayıldıktan sonra gelen bağlantısız satış da burada görünür: o rafı yeniden sayın.
 2. Geceyi beklemeden kayıt yapmak için **Şimdi kaydet**'e tıklayıp onaylayın.
 3. **Kayıt profilleri**'nde belgelerin hangi hesaplara kaydedildiğini görürsünüz. Bir satır yanlış hesaba gidiyorsa **Hesap değiştir**'e tıklayın. **Belge**'yi seçin, **Satır** sütunundaki numarayı yazın ve doğru **Hesap**'ı seçin. Değişikliği onayladığınızda sonraki kayıtlar bu hesaba gider.
 4. Ayı kapatmak için **Dönemler**'i açın, **Ay** alanına örneğin 2026-09 yazın ve **Ayı kapat**'a tıklayın. İşlemi onaylayın.

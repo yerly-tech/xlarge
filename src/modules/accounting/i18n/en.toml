@@ -505,3 +505,4 @@
 "accounting.correct_opening" = "Add the missing account to the opening entry or correct the entry."
 "accounting.finding.stock_rebuilt" = "Daily stock totals rebuilt"
 "accounting.finding.below_zero" = "Stock below zero: enter the goods that arrived, or count the shelf"
+"accounting.finding.counted_after" = "Counted after this sale: count this shelf again"

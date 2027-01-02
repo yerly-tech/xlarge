@@ -3,7 +3,8 @@
 //! not posted yet, posted at another amount, undone and not yet reversed, or
 //! waiting on a closed month, is a finding — worked out when it is asked,
 //! never stored, errors first. So is a shelf below zero, where a till sold
-//! goods nobody has entered. A job runs it twice a day and tells the owner
+//! goods nobody has entered, and a late sale whose shelf was counted before it
+//! arrived. A job runs it twice a day and tells the owner
 //! and the accountant of each company with an error of its own.
 
 use rust_decimal::Decimal;
@@ -28,7 +29,7 @@ pub struct Finding {
     /// `error` or `info`.
     pub severity: String,
     /// `not_posted`, `not_reversed`, `amount_differs`, `closed_month`,
-    /// `withholding_account`, `stock_rebuilt` or `below_zero`.
+    /// `withholding_account`, `stock_rebuilt`, `below_zero` or `counted_after`.
     pub kind: String,
     /// What the document comes to, and what stands in the journal for it.
     pub amount: Decimal,
@@ -157,6 +158,19 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
             amount: Decimal::ZERO,
             posted: None,
             company: Some(shelf.company),
+        });
+    }
+    for line in xlarge_platform::books::recounts(ctx.handle()).await? {
+        out.push(Finding {
+            id: format!("recount:{}", line.id),
+            document: format!("stock_move:{}", line.id),
+            reference: format!("{} · {} · {}", line.sale, line.sku, line.place),
+            day: line.day.unwrap_or_else(|| ctx.today().to_string()),
+            severity: "error".into(),
+            kind: "counted_after".into(),
+            amount: Decimal::ZERO,
+            posted: None,
+            company: Some(line.company),
         });
     }
     out.sort_by(|a, b| {

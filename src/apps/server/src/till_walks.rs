@@ -493,7 +493,7 @@ impl Ink {
         let goods =
             json!({ "sku": "INK", "from": "SUPPLIER", "to": "STOCK", "qty": qty, "value": paid });
         desk.call("stock.receive", goods).await;
-        let session = json!({ "till": desk.till });
+        let session = json!({ "id": desk.till });
         let session = desk.call("pos.current_session", session).await["id"].clone();
         let paid = paid.parse().expect("an amount");
         Self {
@@ -533,6 +533,18 @@ impl Ink {
         for step in self.desk.inbox().await {
             self.desk.decide(&step, "approved").await;
         }
+    }
+
+    /// The sales the ledger check says were counted after, and what the list on
+    /// hand says of the ink.
+    async fn count_again(&self) -> (Vec<Value>, Value) {
+        let found = self.desk.call("accounting.findings", json!({})).await;
+        let found = found["rows"].as_array().expect("findings").iter();
+        let found = found.filter(|row| row["kind"] == "counted_after");
+        let levels = self.desk.call("stock.levels", json!({})).await;
+        let levels = levels.as_array().expect("levels").clone();
+        let ink = levels.iter().find(|row| row["sku"] == "INK");
+        (found.cloned().collect(), ink.expect("ink")["state"].clone())
     }
 
     /// The stock account, the stock list, the cash account and the drawer.
@@ -578,4 +590,30 @@ async fn a_short_shelf_is_counted_and_sold_out_at_the_till() {
     assert_eq!(ink.stands().await, ["40", "40", "60", "60"]);
     ink.sold("4", "80").await;
     assert_eq!(ink.stands().await, ["0", "0", "140", "140"]);
+}
+
+/// Five on the shelf, three sold without a connection, and the count finds the
+/// two that are left before the sale arrives. The sale is recorded as it is,
+/// so its goods leave twice, and nothing is put back by itself: the ledger
+/// check names the sale, and the list on hand the product, until the shelf is
+/// counted again.
+#[tokio::test]
+async fn a_count_between_a_sale_and_its_arrival_is_asked_for_again() {
+    let ink = Ink::open("5", "50").await;
+    assert_eq!(ink.stands().await, ["50", "50", "0", "0"]);
+    ink.counted("2").await;
+    assert_eq!(ink.stands().await, ["20", "20", "0", "0"]);
+    assert_eq!(ink.count_again().await, (vec![], json!("none")));
+    ink.late("3").await;
+    assert_eq!(ink.stands().await, ["-10", "-10", "60", "60"]);
+    let (found, level) = ink.count_again().await;
+    assert_eq!(level, "recount");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["severity"], "error");
+    let named = found[0]["reference"].as_str().expect("a reference");
+    let sale = named.strip_suffix(" · INK · STOCK").expect(named);
+    assert!(sale.starts_with("SAT-"), "{named}");
+    ink.counted("2").await;
+    assert_eq!(ink.count_again().await, (vec![], json!("none")));
+    assert_eq!(ink.stands().await, ["20", "20", "60", "60"]);
 }

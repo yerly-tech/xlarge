@@ -4377,6 +4377,7 @@ async fn goods_day_counter_sale_and_partial_receipt() -> Result<()> {
             &who,
             "T1",
             vec![line(), line()],
+            chrono::Utc::now(),
             sold,
             sold.succ_opt().expect("day after sale"),
         )
@@ -4449,6 +4450,7 @@ async fn goods_day_fifo_deficit() -> Result<()> {
             qty: 5.into(),
             reference: "T".into(),
         }],
+        chrono::Utc::now(),
         day,
         day,
     )

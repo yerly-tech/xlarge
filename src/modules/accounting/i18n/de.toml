@@ -505,3 +505,4 @@
 "accounting.correct_opening" = "Ergänzen Sie das fehlende Konto in der Eröffnungsbuchung oder korrigieren Sie die Buchung."
 "accounting.finding.stock_rebuilt" = "Tägliche Bestandswerte neu berechnet"
 "accounting.finding.below_zero" = "Bestand unter null: eingegangene Ware erfassen oder den Platz zählen"
+"accounting.finding.counted_after" = "Nach diesem Verkauf gezählt: diesen Lagerplatz erneut zählen"

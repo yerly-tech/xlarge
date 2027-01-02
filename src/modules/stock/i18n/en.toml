@@ -225,6 +225,7 @@
 "stock.field.level" = "Level"
 "stock.level.low" = "At or below the reorder point"
 "stock.level.short" = "Below zero: goods sold before they were entered"
+"stock.level.recount" = "Counted before an offline sale arrived: count the shelf again"
 "stock.level.enough" = "Enough"
 "stock.level.none" = "No reorder point"
 "stock.reorder_point_negative" = "A reorder point cannot be below nought."
