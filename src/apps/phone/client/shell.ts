@@ -23,7 +23,7 @@ import { MORE, isObject, type Json, type Refusal } from "./protocol";
 import { answeredBy, typingClock, type Began, type Sending } from "./sending";
 import type { Taken, Unresolved } from "./unresolved";
 import { language, say, sayOf, tell, type Dictionary, type Word } from "./words";
-import { listAnswer, listKey } from "../../web/src/list-answer";
+import { listAnswer, listKey, typedStart } from "../../web/src/list-answer";
 import { readTyped } from "../../web/src/figures";
 // The web client's own rule of when a write is the same one sent again.
 import { attemptOf, intentSlot, isMade, payloadOf, type Outcome } from "../../web/src/write-key";
@@ -62,6 +62,8 @@ export interface Page {
   readonly close: (componentId: string) => () => void;
   /** Whether a list on it says it has more rows. */
   readonly hasMore: Accessor<boolean>;
+  /** The starts somebody typed on it, by the part that holds each. */
+  readonly typedStarts: Map<string, string>;
   searchTurn: number;
   paging: boolean;
   readonly looking: ReturnType<typeof signal<{ key: string } | null>>;
@@ -352,6 +354,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
         Keyboard.dismiss();
         return () => closed.set(null);
       },
+      typedStarts: new Map(),
       searchTurn: 0,
       paging: false,
       looking,
@@ -984,11 +987,20 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       if (typeof path === "string") {
         const input = { ...context };
         const model = page.surface.surface.dataModel;
-        for (const part of page.surface.surface.components.values()) {
-          const { savedCompany, field, default: fallback } = part.properties;
-          if (typeof savedCompany !== "string" || typeof field !== "string" || !isObject(fallback)) continue;
+        for (const [id, part] of page.surface.surface.components) {
+          const { savedCompany, serverStart, field, default: fallback } = part.properties;
+          if (typeof field !== "string" || !isObject(fallback)) continue;
           const saved = fallback["@path"];
           if (typeof saved !== "string" || !saved.startsWith(`/${listKey(path)}/`)) continue;
+          if (serverStart === true) {
+            const typed = typedStart(input[field], model.get(saved), page.typedStarts.get(id));
+            if (typed === undefined) {
+              page.typedStarts.delete(id);
+              delete input[field];
+            } else page.typedStarts.set(id, typed);
+            continue;
+          }
+          if (typeof savedCompany !== "string") continue;
           input["company"] = model.get(savedCompany);
           if (input[field] === model.get(saved)) delete input[field];
         }

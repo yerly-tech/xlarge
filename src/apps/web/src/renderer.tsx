@@ -19,6 +19,7 @@ import { For, Portal, Show, type JSX } from "@solidjs/web";
 import { atPath, MORE, type AppError, type Component } from "./protocol";
 import { count, decimal, minorUnits, moment, money, monthDay } from "./workspace";
 import { defaultOf, draftKey, refusals } from "./checks";
+import { listKey } from "./list-answer";
 import { Icon } from "./icons";
 import { ACCENT, accentOf, toneOf, type Tone } from "./look";
 import { headers, token } from "./session";
@@ -390,7 +391,8 @@ function listEmpty(component: Component, ctx: RenderContext): boolean {
   if (typeof p.group === "string" && p.group !== "" && p.boardFirst === true) return false;
   const path = typeof p.rows === "string" ? String(p.rows) : "";
   if (!path) return false;
-  if (ctx.looking(path.slice(1)) || atPath(ctx.model(), `/${MORE}${path}`) || ctx.listFault(path.replace(/^\//, ""))) return false;
+  const key = listKey(path);
+  if (ctx.looking(key) || atPath(ctx.model(), `/${MORE}/${key}`) || ctx.listFault(key)) return false;
   const rows = value(path, ctx);
   return Array.isArray(rows) && rows.length === 0;
 }

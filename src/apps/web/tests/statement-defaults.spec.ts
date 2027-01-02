@@ -2,17 +2,18 @@ import { expect, test } from "@playwright/test";
 import { createServer } from "vite";
 import type { Component } from "../src/protocol";
 
-test("an untouched start follows an earlier end, an explicit start stays put", async () => {
+test("only a typed start is sent, and an untouched one shows the day the server used", async () => {
   const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false } });
   const { defaultOf, withDefaults } = await vite.ssrLoadModule("/src/checks.ts").finally(() => vite.close());
   const properties = { field: "from", default: { yearStartOf: "to", path: "/income/from" } };
   const fields = [{ id: "from", componentType: "Field", properties } as Component];
-  const model = { income: { from: "2027-01-01" } };
-  const draft = { to: "2026-12-31" };
-  expect(defaultOf(properties, model, draft)).toBe("2026-01-01");
-  expect(withDefaults(fields, draft, model).from).toBe("2026-01-01");
-  expect(withDefaults(fields, { ...draft, from: "2027-01-01" }, model).from).toBe("2027-01-01");
-  expect(defaultOf(properties, { income: { from: "2026-07-01" } }, { to: "2026-03-31" })).toBe("2025-07-01");
+  for (const [from, to] of [["2027-01-01", "2026-12-31"], ["2026-01-01", "2027-01-31"], ["2025-07-01", ""]]) {
+    const model = { income: { from } };
+    expect(defaultOf(properties, model, { to })).toBe(from);
+    expect(withDefaults(fields, { to }, model)).toEqual({});
+    expect(withDefaults(fields, { to, from: "" }, model)).toEqual({});
+    expect(withDefaults(fields, { to, from }, model)).toEqual({ from });
+  }
 });
 
 test("a saved filter sends only an edit and binds it to the sheet company", async () => {
@@ -34,4 +35,18 @@ test("Show replaces the named answer fields alone, and more appends only rows", 
   expect(listAnswer(first, next, true)).toEqual({ ...first, rows: [1, 2] });
   expect(listAnswer([1], next, true)).toEqual([1, 2]);
   expect(listAnswer([1], next)).toEqual([2]);
+});
+
+test("the phone tells a typed start from the one its box was given", async () => {
+  const { typedStart } = await import("../src/list-answer");
+  // Untouched: the box shows the day the server used, whichever way it moved.
+  expect(typedStart("2027-01-01", "2027-01-01")).toBeUndefined();
+  expect(typedStart("2026-01-01", "2026-01-01")).toBeUndefined();
+  // Typed: sent, and still sent once the server has used it.
+  expect(typedStart("2026-02-01", "2026-07-01")).toBe("2026-02-01");
+  expect(typedStart("2026-02-01", "2026-02-01", "2026-02-01")).toBe("2026-02-01");
+  // Emptied, and then whatever the server chose next.
+  expect(typedStart("", "2026-02-01", "2026-02-01")).toBeUndefined();
+  expect(typedStart("2026-07-01", "2026-07-01")).toBeUndefined();
+  expect(typedStart(undefined, "2026-07-01")).toBeUndefined();
 });

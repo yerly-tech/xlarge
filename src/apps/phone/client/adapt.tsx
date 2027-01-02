@@ -97,7 +97,7 @@ function laidOut(component: unknown, width: number, registry?: ComponentRegistry
       return [{ ...component, default: { "@path": fallback["saved"] }, savedCompany: fallback["company"] }];
     }
     if (typeof fallback["yearStartOf"] === "string" && typeof fallback["path"] === "string") {
-      return [{ ...component, default: { "@path": fallback["path"] } }];
+      return [{ ...component, default: { "@path": fallback["path"] }, serverStart: true }];
     }
   }
   return [table(component, width)];
