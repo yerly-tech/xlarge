@@ -30,6 +30,7 @@ macro_rules! declared_in_this_build {
         pub fn schema_texts() -> Vec<&'static str> {
             let mut all = vec![$($module::SCHEMA, $module::EXTENDS),*];
             all.push(xlarge_module_accounting::BACKFILL_INDEXES);
+            all.push(xlarge_platform::books::WAIT_NOTICES.as_str());
             for extra in crate::extras::all() {
                 all.push(extra.schema());
                 all.push(extra.extends());

@@ -43,15 +43,16 @@ pub const WAITS: crate::notify::ItemList = crate::notify::ItemList {
     level: crate::notify::Level::Danger,
 };
 
-/// Install only after the ledger creates posting_wait. A workspace without
-/// books must not acquire that table merely by installing the platform.
-pub async fn install_wait_notices(handle: &crate::db::Handle) -> Result<()> {
+/// Include the same definition in the build's schema inventory so boot
+/// and restore recognize the event installed after the ledger tables.
+pub static WAIT_NOTICES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let settle = WAITS.settle(
         "SELECT VALUE string::concat(reference, ' (', string::slice(day, 0, 7), ')')
         FROM posting_wait WHERE company = $before.company AND document IN $remaining
         ORDER BY day, document LIMIT 10",
     );
-    let event = format!("DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
+    format!("-- Close the reader list as part of the posting write.
+        DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
         WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND
             ($before.amount != $after.amount OR $before.day != $after.day OR $before.reference != $after.reference))
         THEN {{
@@ -62,8 +63,13 @@ pub async fn install_wait_notices(handle: &crate::db::Handle) -> Result<()> {
             LET $key = string::concat('accounting.wait:', $company, ':', $item);
             UPDATE notification SET read_at = read_at ?? time::now(), rule = NONE
                 WHERE rule = $key AND (company = NONE OR company = $company);
-        }};");
-    crate::schema::apply_when_changed(handle, "books__wait_notices", &event).await?;
+        }};")
+});
+
+/// Install only after the ledger creates posting_wait. A workspace without
+/// books must not acquire that table merely by installing the platform.
+pub async fn install_wait_notices(handle: &crate::db::Handle) -> Result<()> {
+    crate::schema::apply_when_changed(handle, "books__wait_notices", &WAIT_NOTICES).await?;
     Ok(())
 }
 
