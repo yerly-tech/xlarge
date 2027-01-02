@@ -183,7 +183,26 @@ async fn a_screen_can_be_opened_about_one_thing() {
         .iter()
         .find_map(|message| message["updateDataModel"]["value"].as_object())
         .expect("a data model");
-    let problems = model["problems"].as_array().expect("the refused rows");
+    // The screen reads two more things of the same answer, so the rows are
+    // beside them, and the table is told where.
+    let answer = &model["problems"];
+    assert_eq!(
+        answer
+            .as_object()
+            .expect("the rows and what is beside them")
+            .keys()
+            .collect::<Vec<_>>(),
+        ["awaitingApproval", "rejectedFile", "rows"],
+        "{answer}"
+    );
+    let table = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .expect("components")
+        .iter()
+        .find(|component| component["id"] == "table")
+        .expect("the table");
+    assert_eq!(table["rows"]["@path"], "/problems/rows", "{table}");
+    let problems = answer["rows"].as_array().expect("the refused rows");
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0]["n"], 2, "the row a spreadsheet shows");
     assert_eq!(problems[0]["code"], "field.required", "{problems:?}");
