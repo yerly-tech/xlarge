@@ -360,20 +360,18 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
              LET $books_reference = $code;
              LET $books_amount = type::decimal($amount);
              {books};
-             LET $gone = $lines.filter(|$line| (SELECT VALUE left_already
-                 FROM type::record('stock_landed_cost_line', $line.id))[0] > 0);
-             IF array::len($gone) > 0 {{
+             LET $minor = [1dec,10dec,100dec,1000dec,10000dec][$places];
+             LET $books_lines = SELECT record::id(product) AS product,
+                     product.sku AS sku, product.name AS name, '0' AS qty,
+                     <string> (<decimal>left_already / $minor) AS cost
+                 FROM stock_landed_cost_line
+                 WHERE landed = type::record('stock_landed_cost', $id) AND left_already > 0;
+             IF array::len($books_lines) > 0 {{
                  LET $books_document = 'stock_landed_cost:' + $id + ':left';
-                 LET $books_kind = '{sold}';
-                 LET $books_amount = math::sum($gone.map(|$line| type::decimal($line.delta)));
-                 LET $books_lines = $gone.map(|$line| {{
-                     LET $item = type::record('product', $line.product);
-                     {{ product: $line.product, sku: $item.sku, name: $item.name,
-                       qty: '0', cost: $line.delta }}
-                 }});
+                 LET $books_kind = $sold_kind;
+                 LET $books_amount = math::sum($books_lines.map(|$line| type::decimal($line.cost)));
                  {books};
              }};",
-            sold = books::kind::DELIVERY_COST,
         ))
         .bind("xl_open", open)
         .bind("xl_companies", companies)
@@ -384,6 +382,7 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
         .bind("amount", total.to_string())
         .bind("books_day", books_day)
         .bind("books_kind", books::kind::RECEIPT_STOCK)
+        .bind("sold_kind", books::kind::DELIVERY_COST)
         .bind("books_reference", now.code.clone())
         .bind("books_company", now.company.clone())
         .bind("books_partner", Option::<String>::None)

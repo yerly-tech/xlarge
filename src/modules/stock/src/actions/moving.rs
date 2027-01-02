@@ -541,7 +541,7 @@ pub(crate) fn tell_what_was_settled(line: &str) -> String {
     format!(
         "LET $settled_line = {line};
          LET $settled = (SELECT VALUE settled FROM stock_move_cost
-             WHERE move = type::record('stock_move', $settled_line))[0] ?? 0dec;
+             WHERE move = type::record('stock_move', $settled_line){READ_AND})[0] ?? 0dec;
          -- The remainder of a division is no money.
          IF math::abs($settled) > 0.000001dec {{
              LET $books_kind = '{kind}';
@@ -555,7 +555,7 @@ pub(crate) fn tell_what_was_settled(line: &str) -> String {
                      product.sku AS sku, product.name AS name,
                      '0' AS qty, <string> settled AS cost
                  FROM stock_move_cost
-                 WHERE move = type::record('stock_move', $settled_line);
+                 WHERE move = type::record('stock_move', $settled_line){READ_AND};
              {books};
          }};",
         kind = books::kind::DELIVERY_COST,
@@ -756,15 +756,21 @@ pub(crate) fn counter_statement(moves: &str) -> String {
                  SET company = type::record('company', $writer), pending = true,
                      sold_at = type::datetime($counter_sold_at);
              {moves}
-             LET $sold_lines = $moves.map(|$m| type::record('stock_move', $m.out_id));
-             LET $recount_lines = (SELECT VALUE id FROM $sold_lines
-                 WHERE (SELECT VALUE id FROM stock_count_line
-                        WHERE product = $parent.product AND location = $parent.location
-                          AND variant = $parent.variant AND lot = $parent.lot
-                          AND counted != NONE
-                          AND counted_at > type::datetime($counter_sold_at)
-                          AND count.company = $parent.company
-                          AND count.state != 'cancelled' LIMIT 1)[0] != NONE);
+             LET $left_at = type::datetime($counter_sold_at);
+             LET $recount_lines = $moves.filter(|$m| {{
+                 LET $product = type::record('product', $m.product_id);
+                 LET $place = type::record('stock_location', $m.from_id);
+                 LET $size = IF ($m.variant_id ?? '') = '' THEN NONE
+                             ELSE type::record('product_variant', $m.variant_id) END;
+                 LET $batch = IF ($m.lot_id ?? NONE) = NONE THEN NONE
+                              ELSE type::record('stock_lot', $m.lot_id) END;
+                 array::len((SELECT VALUE id FROM stock_count_line
+                     WHERE product = $product AND location = $place
+                       AND variant = $size AND lot = $batch
+                       AND counted != NONE AND counted_at > $left_at
+                       AND record::id(count.company) = $writer
+                       AND count.state != 'cancelled' LIMIT 1)) > 0
+             }}).map(|$m| type::record('stock_move', $m.out_id));
              UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET
                  pending = false,
                  recount = IF array::len($recount_lines) > 0 THEN true ELSE NONE END,

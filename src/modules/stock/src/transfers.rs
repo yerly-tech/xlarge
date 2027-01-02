@@ -386,6 +386,7 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
         .await
         .map_err(|_| AppError::new("stock.no_transit_place"))?;
     let loads = shelf_loads();
+    let settle = crate::actions::tell_what_was_settled("$came");
     // Out of where the goods are, into where they go next.
     let (out_of, into) = if to_state == "sent" {
         ("from", "transit")
@@ -490,8 +491,7 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
                      LET $books_reference = $code;
                      {settle}
                  }};
-             }};",
-            settle = crate::actions::tell_what_was_settled("$came"),
+             }};"
         ))
         .bind("id", id.clone())
         .bind("xl_open", open)

@@ -1157,6 +1157,14 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/stock/src/transfers.rs",
+        "settle",
+        "`actions::tell_what_was_settled(\"$came\")`: the literal statements that \
+         tell the books what arriving goods settled, around the platform's \
+         literal books statement and the fixed company predicate. Its one \
+         argument is the name of a `LET` of this body",
+    ),
+    (
+        "modules/stock/src/transfers.rs",
         "take",
         "`series::taking(...)` for a transfer's number, as for a delivery note's: \
          the platform's SurrealQL in the write's own transaction. The key is the \
