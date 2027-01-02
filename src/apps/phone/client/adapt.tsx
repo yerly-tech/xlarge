@@ -84,7 +84,7 @@ function laidOut(component: unknown, width: number): readonly unknown[] {
       return [{ ...component, default: { "@path": fallback["saved"] }, savedCompany: fallback["company"] }];
     }
     if (typeof fallback["yearStartOf"] === "string" && typeof fallback["path"] === "string") {
-      return [{ ...component, default: { "@path": fallback["path"] } }];
+      return [{ ...component, default: { "@path": fallback["path"] }, serverStart: true }];
     }
   }
   if (component["component"] === "Card" && width < NARROW) return card(component);

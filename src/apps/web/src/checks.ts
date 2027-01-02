@@ -21,14 +21,8 @@ import { atPath, CHECKS, type AppError, type Component } from "./protocol";
 export function defaultOf(props: Record<string, unknown>, model?: unknown, draft?: Record<string, unknown>): unknown {
   const given = props.default;
   if (given && typeof given === "object" && "saved" in given) return atPath(model, String(given.saved));
-  if (given && typeof given === "object" && "yearStartOf" in given && "path" in given) {
-    const start = atPath(model, String(given.path));
-    const end = draft?.[String(given.yearStartOf)];
-    if (typeof start !== "string" || typeof end !== "string" || !end || end >= start) return start;
-    const month = start.slice(5, 7);
-    const year = Number(end.slice(0, 4)) - Number(end.slice(5, 7) < month);
-    return `${String(year).padStart(4, "0")}-${month}-01`;
-  }
+  // The day the server used. It chooses the next one too, when it is asked.
+  if (given && typeof given === "object" && "yearStartOf" in given && "path" in given) return atPath(model, String(given.path));
   if (given && typeof given === "object" && "monthOf" in given) {
     const day = draft?.[String(given.monthOf)];
     return typeof day === "string" ? day.slice(0, 7) : undefined;
@@ -117,6 +111,12 @@ export function figureIn(draft: Record<string, unknown>, key: string, input: Fig
   return typeof figure === "string" ? figure : { code: "field.ambiguous_number", params: figure };
 }
 
+/** Whether the server chooses this start until somebody types one. */
+export function startsItself(field: Component): boolean {
+  const given = field.properties?.default;
+  return !!given && typeof given === "object" && "yearStartOf" in given;
+}
+
 /**
  * The draft as it is sent: what was typed, and for every box the person left
  * alone, the `default` that box is showing.
@@ -151,6 +151,9 @@ export function withDefaults(
       if (edit === undefined || edit === defaultOf(props, model)) continue;
     }
     if (fallback && typeof fallback === "object" && "monthOf" in fallback && draft[draftKey(field)] === undefined) continue;
+    // A start nobody typed is the server's to choose: the one in the box
+    // belongs to the last day asked before.
+    if (startsItself(field) && blank(draft[draftKey(field)])) continue;
     const value = draft[draftKey(field)] ?? defaultOf(props, model, draft);
     if (value !== undefined) sent[name] = value;
     const figure = fieldFigure(field, draft);

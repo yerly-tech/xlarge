@@ -6,6 +6,14 @@ export function listKey(path: string): string {
   return path.replace(/^\//, "").replace(/\/rows$/, "");
 }
 
+/** The start somebody typed, or nothing when the server is to choose it. A
+ * phone's form hands over what its box shows, typed or not: what it shows is
+ * the day the server last used, unless that day was itself typed before. */
+export function typedStart(held: unknown, used: unknown, before?: string): string | undefined {
+  if (typeof held !== "string" || held.trim() === "") return undefined;
+  return held === used && held !== before ? undefined : held;
+}
+
 /** The first drawing says which fields the screen reads. A search replaces
  * them all, including clearing an absent value. Paging only extends rows. */
 export function listAnswer(before: unknown, answer: Answer, append = false): unknown {

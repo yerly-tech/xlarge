@@ -220,3 +220,64 @@ test.describe("Balance sheet", () => {
     expect((await call("accounting.balance_sheet", { company: north })).firstMonth).toBe("01");
   });
 });
+
+test("the income statement's first day follows the last one until somebody types it", async ({ page }) => {
+  test.setTimeout(90_000);
+  const token = await signIn(page);
+  const text = await labels(page);
+  const call = await caller(page, token);
+  const id = `july${unique()}`;
+  await call("identity.add_company", { id, name: id });
+  await call("shell.set_company", { company: id });
+  await call("accounting.balance_sheet", { company: id, firstMonth: "07" });
+  const now = (await call("accounting.income_statement", {})).from as string;
+  expect(now).toMatch(/-07-01$/);
+  await page.reload();
+
+  const title = page.getByRole("heading", { level: 1, name: text("accounting.title.income_statement") });
+  const first = page.getByLabel(text("accounting.field.first_day"), { exact: true });
+  const last = page.getByLabel(text("accounting.field.last_day"), { exact: true });
+  const show = async (day: string) => {
+    await last.fill(day);
+    const response = page.waitForResponse((r) => r.request().postDataJSON()?.action?.name === "accounting.income_statement");
+    await page.getByRole("button", { name: text("accounting.action.show"), exact: true }).click();
+    const answer = await response;
+    expect(answer.ok()).toBeTruthy();
+    return answer.request().postDataJSON().action.context.from;
+  };
+  await openEntry(page, text("accounting.nav.income_statement"), text);
+  await expect(title).toBeVisible();
+  await expect(first).toHaveValue(now);
+
+  // Back, forward, back again, and with no last day at all.
+  for (const [day, start] of [
+    ["2026-03-31", "2025-07-01"],
+    ["2026-08-31", "2026-07-01"],
+    ["2026-06-30", "2025-07-01"],
+    ["", now],
+  ] as const) {
+    expect(await show(day), day).toBeUndefined();
+    await expect(first).toHaveValue(start);
+  }
+
+  // A day somebody typed stays, and is sent, until they empty it.
+  await first.fill("2026-02-01");
+  for (const day of ["2026-08-31", "2026-03-31"]) {
+    expect(await show(day)).toBe("2026-02-01");
+    await expect(first).toHaveValue("2026-02-01");
+  }
+  await first.fill("");
+  expect(await show("2026-03-31")).toBeUndefined();
+  await expect(first).toHaveValue("2025-07-01");
+
+  // A screen opened again starts anew.
+  await first.fill("2026-02-01");
+  await show("2026-08-31");
+  await openEntry(page, text("accounting.nav.trial_balance"), text);
+  await expect(page.getByRole("heading", { level: 1, name: text("accounting.title.trial_balance") })).toBeVisible();
+  await openEntry(page, text("accounting.nav.income_statement"), text);
+  await expect(title).toBeVisible();
+  await expect(first).toHaveValue(now);
+  expect(await show("2026-03-31")).toBeUndefined();
+  await expect(first).toHaveValue("2025-07-01");
+});
