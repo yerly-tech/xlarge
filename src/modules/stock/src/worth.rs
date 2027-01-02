@@ -79,6 +79,8 @@ struct Change {
     qty: Decimal,
     value: Decimal,
     unvalued: Option<Decimal>,
+    /// The line left nothing on the shelf, worth nothing. None of a charge.
+    emptied: Option<bool>,
 }
 
 #[derive(Default, Serialize, Deserialize, PartialEq)]
@@ -89,13 +91,28 @@ struct Pool {
     shortage: Decimal,
     charges: Decimal,
     unvalued: Decimal,
+    /// What the signed costs so far come to.
+    #[serde(default)]
+    worth: Decimal,
 }
 
 impl Pool {
     /// Apply in entry order. The date selects the bucket for the resulting
-    /// cost, never the layers available when a delivery was entered.
-    fn apply(&mut self, change: &Change) -> (Decimal, Decimal) {
-        self.move_units(change.qty, change.value, change.unvalued)
+    /// cost, never the layers available when a delivery was entered. Answers
+    /// what the line moved: its cost, FIFO's, and what of it has no price.
+    ///
+    /// An older build called an emptied shelf worth nothing without writing
+    /// what that took off: a return after a dearer bill, the remainder of a
+    /// division. Its rows stay as they are, and the line that emptied the
+    /// shelf takes the rest here. Goods still on their way keep theirs.
+    fn apply(&mut self, change: &Change) -> (Decimal, Decimal, Decimal) {
+        let (fifo, unvalued) = self.move_units(change.qty, change.value, change.unvalued);
+        let mut value = change.value;
+        self.worth += value;
+        if change.emptied == Some(true) && self.units.is_zero() && self.shortage.is_zero() {
+            value -= std::mem::take(&mut self.worth);
+        }
+        (value, fifo, unvalued)
     }
 
     fn move_units(
@@ -222,7 +239,8 @@ async fn unversioned(
         "SELECT record::id(product) AS product,
                 record::id(company ?? type::record('company', 'the')) AS company,
                 IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
-                moved_on AS day, qty, value, unvalued
+                moved_on AS day, qty, value, unvalued,
+                on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied
          FROM stock_move_cost WHERE reason NOT IN ['transit', 'transfer']
             {READ_AND} ORDER BY at, id {timeout};
          SELECT record::id(product) AS product,
@@ -255,7 +273,7 @@ async fn unversioned(
                     line.variant.clone(),
                 ))
                 .or_insert_with(Pool::default);
-            let (fifo, unvalued) = pool.apply(&line);
+            let (value, fifo, unvalued) = pool.apply(&line);
             let included = match &line.day {
                 Some(date) => date <= &day,
                 None => chrono::DateTime::parse_from_rfc3339(&line.at).is_ok_and(|at| at < day_end),
@@ -265,7 +283,7 @@ async fn unversioned(
                     .entry((line.company, line.product))
                     .or_insert_with(Amounts::default);
                 sum.qty += line.qty;
-                sum.value += line.value;
+                sum.value += value;
                 sum.fifo += fifo;
                 sum.unvalued += unvalued;
             }

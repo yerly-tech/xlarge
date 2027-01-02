@@ -36,12 +36,12 @@ impl State {
             .pools
             .entry(line.variant.clone().unwrap_or_default())
             .or_default();
-        let (fifo, unvalued) = pool.apply(&line);
+        let (value, fifo, unvalued) = pool.apply(&line);
         let sum = days
             .entry(line.day.unwrap_or_else(|| line.at.clone()))
             .or_default();
         sum.qty += line.qty;
-        sum.value += line.value;
+        sum.value += value;
         sum.fifo += fifo;
         sum.unvalued += unvalued;
         self.through = Some(line.at);
@@ -98,7 +98,8 @@ async fn advance(
          RETURN time::format(time::now() - 1h, '%+');
          SELECT record::id(product) AS product, $company AS company,
                 IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
-                time::format(at, '%+') AS at, moved_on AS day, qty, value, unvalued
+                time::format(at, '%+') AS at, moved_on AS day, qty, value, unvalued,
+                on_hand_qty = 0dec AND on_hand_value = 0dec AS emptied
          FROM stock_move_cost WHERE product = $p AND at > $since
             AND (company ?? type::record('company','the')) = $c
             AND reason NOT IN ['transit','transfer'] {READ_AND} ORDER BY at,id {timeout};

@@ -4224,6 +4224,55 @@ async fn goods_day_upgrade_keeps_the_old_bill_once() -> Result<()> {
     conserved(&h, "2026-12-02", 320, 0, 0).await
 }
 
+/// An older build wrote a full return at the receipt's 100 though a bill had
+/// made the shelf worth 120, and then called the empty shelf worth nothing.
+/// Its row stays as written, and the list says nothing is left.
+#[tokio::test]
+async fn goods_day_upgrade_leaves_an_emptied_shelf_worth_nothing() -> Result<()> {
+    let (_, h, who) = ready().await?;
+    priced(&h, &who, "2026-12-01", 100).await?;
+    bill_charge(&h, &who, "2026-12-02").await?;
+    let mut back = moving("ACID-1", "STOCK", "SUPPLIER", "10");
+    back.value = Some((-100).into());
+    actions::move_stock(&h, &who, "return", back, "2026-12-03").await?;
+    h.conn()
+        .query(
+            "BEGIN;
+             CREATE stock_rebuild:cost;
+             LET $written = (SELECT * OMIT id FROM stock_move_cost WHERE reason = 'return')[0];
+             DELETE stock_move_cost WHERE reason = 'return';
+             CREATE stock_move_cost CONTENT object::extend($written, { value: -100dec });
+             DELETE stock_rebuild:cost;
+             DELETE stock_day;
+             COMMIT;",
+        )
+        .await?
+        .check()?;
+    xlarge_platform::schema::carried_before(&h, &["stock".to_owned()]).await?;
+    xlarge_module_stock::migrate(&h).await?;
+    let on = async |day: &str| -> Result<Vec<(String, String)>> {
+        Ok(
+            xlarge_module_stock::worth::on_day(&h, day.parse().expect("a day"), "UTC")
+                .await?
+                .iter()
+                .map(|row| {
+                    (
+                        row.qty.normalize().to_string(),
+                        row.value.normalize().to_string(),
+                    )
+                })
+                .collect(),
+        )
+    };
+    assert_eq!(on("2026-12-02").await?, [("10".into(), "120".into())]);
+    assert_eq!(on("2026-12-03").await?, []);
+    priced(&h, &who, "2026-12-04", 200).await?;
+    assert_eq!(on("2026-12-04").await?, [("10".into(), "200".into())]);
+    let (_, _, written) = running(&h).await?;
+    assert_eq!(written, ["100", "-100", "200"], "the rows stay as written");
+    Ok(())
+}
+
 #[tokio::test]
 async fn goods_day_late_receipt_preserves_issued_cost() -> Result<()> {
     let (_, h, who) = ready().await?;
