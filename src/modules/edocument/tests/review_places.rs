@@ -359,7 +359,7 @@ async fn the_invoice_identity_is_the_first_company_s_number() -> Result<()> {
     let loaded = file("BY-HAND", FIRST_NUMBER);
     let load = json!({ "file": loaded });
     world.asks(&world.south, "edocument.receive", load).await?;
-    let of = "SELECT VALUE record::id(company) FROM edocument_draft";
+    let of = "SELECT VALUE record::id(company) FROM edocument_draft WHERE uuid = 'uuid-BY-HAND'";
     assert_eq!(rows(&world.gib.handle, of).await?, ["south"]);
     Ok(())
 }
@@ -566,10 +566,9 @@ async fn a_copy_without_its_buyer_does_not_take_the_document() -> Result<()> {
         "it names the first company, which is shown {first:?}; South is shown {south:?}"
     );
     // It is read into a draft of the first company's own, and a further copy
-    // of it on the network is that draft.
+    // of it on the network is that draft too.
     for id in ["READ", "AGAIN"] {
-        let whole = file("TAKEN", FIRST_NUMBER).replace(" currencyID=\"TRY\"", "");
-        world.arrives(id, &whole).await?;
+        world.arrives(id, &file("TAKEN", FIRST_NUMBER)).await?;
     }
     let mut drafts = rows(
         &world.gib.handle,
@@ -583,7 +582,8 @@ async fn a_copy_without_its_buyer_does_not_take_the_document() -> Result<()> {
         drafts,
         [
             json!(["AGAIN", "the", "the"]),
-            json!(["READ", "the", "the"])
+            json!(["READ", "the", "the"]),
+            json!(["TAKEN", "the", "the"])
         ]
     );
     let read = rows(&world.gib.handle, "SELECT VALUE uuid FROM edocument_draft").await?;

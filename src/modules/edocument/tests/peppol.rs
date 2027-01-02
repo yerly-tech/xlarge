@@ -9,6 +9,7 @@ use xlarge_module_edocument::network::{self, Answering};
 use xlarge_module_edocument::peppol::{
     self, AccessPoint, Document, Participant, Received, Response, ResponseMessage, Sent,
 };
+use xlarge_module_invoice::files::{self, Kind};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, TenantId};
 use xlarge_platform::error::Result;
@@ -46,6 +47,12 @@ impl AccessPoint for Fake {
                     addressed("T-SOUTH", crate::company::SOUTH_NUMBER, receiver),
                     addressed("T-NOBODY", "9999999999", receiver),
                 ]);
+            }
+            if [IN_THE_PRICE, ON_THE_LINE].contains(&receiver.id.as_str()) {
+                return Ok(vec![Received {
+                    payload: discounted(receiver.id == ON_THE_LINE).into_bytes(),
+                    ..addressed("D-1", "1111111111", receiver)
+                }]);
             }
             Ok(vec![Received {
                 id: "R-1".into(),
@@ -101,6 +108,25 @@ pub(crate) fn wired() {
 
 /// The participant whose documents are addressed to two companies.
 pub(crate) const TWO_COMPANIES: &str = "two-companies";
+
+/// The participants who are sent our own invoice with a discount: in the line's
+/// price, as we write it, and as an amount on the line.
+pub(crate) const IN_THE_PRICE: &str = "in-the-price";
+pub(crate) const ON_THE_LINE: &str = "on-the-line";
+
+fn discounted(on_the_line: bool) -> String {
+    let (invoice, seller) = super::incoming::discounted();
+    let xml = files::document(&invoice, &seller, None, None, Kind::Peppol);
+    let (price, full) = (">100.00</cbc:PriceAmount>", ">125.00</cbc:PriceAmount>");
+    assert!(xml.contains(price), "{xml}");
+    if !on_the_line {
+        return xml;
+    }
+    xml.replace(price, full).replace(
+        "<cac:Item>",
+        r#"<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>Discount</cbc:AllowanceChargeReason><cbc:Amount currencyID="TRY">250.00</cbc:Amount></cac:AllowanceCharge><cac:Item>"#,
+    )
+}
 
 static ANSWERED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 

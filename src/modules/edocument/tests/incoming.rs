@@ -4,7 +4,8 @@
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use xlarge_module_edocument::check;
+use xlarge_module_edocument::{check, peppol};
+use xlarge_module_invoice::files::{self, Kind};
 use xlarge_module_invoice::model::{Identity, Invoice};
 use xlarge_module_invoice::ubl;
 use xlarge_platform::error::Result;
@@ -115,4 +116,31 @@ fn a_line_without_a_name_is_refused() {
     let refused = check::read_incoming(&nameless, today()).expect_err("no name");
     assert_eq!(refused.code, "edocument.bad_file");
     assert_eq!(refused.field.as_deref(), Some("name"));
+}
+
+/// Our own Peppol file: its amounts name their currency, as the norm asks. One
+/// that says its VAT in a second currency too is read in the invoice's own.
+#[test]
+fn our_own_peppol_file_is_read_back() -> Result<()> {
+    let (mut invoice, mut seller) = discounted();
+    invoice.row.currency = "EUR".into();
+    seller.legal_name = Some("North & Mill".into());
+    let xml = files::document(&invoice, &seller, None, None, Kind::Peppol);
+    let twice = xml.replacen(
+        "<cac:TaxTotal>",
+        r#"<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">9999.00</cbc:TaxAmount></cac:TaxTotal><cac:TaxTotal>"#,
+        1,
+    );
+    for xml in [xml, twice] {
+        let read = peppol::draft(&xml)?;
+        assert_eq!(read.supplier_name, "North & Mill");
+        assert_eq!(read.supplier_tax.as_deref(), Some("TR1234567890"));
+        assert_eq!(read.number, "EAR2026000000001");
+        assert_eq!(read.currency, "EUR");
+        assert_eq!((read.net_kurus, read.vat_kurus), (100_000, 20_000));
+        let line = &read.lines[0];
+        assert_eq!((line.name.as_str(), line.qty.as_str()), ("Paper", "10"));
+        assert_eq!(line.net_kurus, 100_000);
+    }
+    Ok(())
 }

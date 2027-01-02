@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use xlarge_platform::egress::{self, Egress};
 use xlarge_platform::error::{AppError, Result};
 
+use crate::xml::{self, Element};
+
 /// A Peppol participant: the scheme and the id a partner's electronic address
 /// holds (spec 191).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,57 +442,51 @@ pub struct DraftedLine {
 }
 
 /// Read a received Peppol file into the parts a supplier invoice draft keeps.
+///
+/// Each is read where the norm puts it, or, for a file that leaves the group
+/// around it out, directly under what it is said of.
 pub fn draft(xml: &str) -> Result<Drafted> {
-    let supplier = section(
-        xml,
-        "<cac:AccountingSupplierParty>",
-        "</cac:AccountingSupplierParty>",
-    )
-    .ok_or_else(|| AppError::new("edocument.peppol_bad_file"))?;
-    let supplier_name = tag(supplier, "cbc:RegistrationName")
-        .or_else(|| tag(supplier, "cbc:Name"))
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("supplierName"))?;
-    let supplier_tax = tag(supplier, "cbc:CompanyID")
-        .or_else(|| {
-            section(supplier, "<cac:PartyTaxScheme>", "</cac:PartyTaxScheme>")
-                .and_then(|body| tag(body, "cbc:CompanyID"))
-        })
-        .map(|tax| tax.trim().to_string())
-        .filter(|tax| !tax.is_empty());
-    let head = xml
-        .split("<cac:AccountingSupplierParty>")
-        .next()
-        .unwrap_or(xml);
-    let number = tag(head, "cbc:ID")
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("number"))?;
-    let day = tag(head, "cbc:IssueDate")
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("day"))?;
-    let currency = tag(head, "cbc:DocumentCurrencyCode")
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
+    let refused = |field: &str| AppError::new("edocument.peppol_bad_file").on_field(field);
+    let root = xml::root(xml).ok_or_else(|| AppError::new("edocument.peppol_bad_file"))?;
+    let supplier = root
+        .first("AccountingSupplierParty")
+        .ok_or_else(|| AppError::new("edocument.peppol_bad_file"))?;
+    let supplier = supplier.first("Party").unwrap_or(supplier);
+    let supplier_name = ["PartyLegalEntity/RegistrationName", "RegistrationName"]
+        .iter()
+        .chain(&["PartyName/Name", "Name"])
+        .find_map(|path| supplier.said(path))
+        .ok_or_else(|| refused("supplierName"))?;
+    // A seller may have a second registration, which is not for VAT.
+    let schemes = supplier.all("PartyTaxScheme");
+    let supplier_tax = schemes
+        .iter()
+        .find(|scheme| scheme.said("TaxScheme/ID").as_deref() == Some("VAT"))
+        .or_else(|| schemes.first())
+        .and_then(|scheme| scheme.said("CompanyID"))
+        .or_else(|| supplier.said("PartyLegalEntity/CompanyID"));
+    let number = root.said("ID").ok_or_else(|| refused("number"))?;
+    let day = root.said("IssueDate").ok_or_else(|| refused("day"))?;
+    let currency = root
+        .said("DocumentCurrencyCode")
         .unwrap_or_else(|| "EUR".into());
-    let uuid = tag(head, "cbc:UUID")
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| number.clone());
-    let before_lines = xml.split("<cac:InvoiceLine").next().unwrap_or(xml);
-    let net_kurus = money(
-        &tag(before_lines, "cbc:TaxExclusiveAmount")
-            .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("net"))?,
-    )?;
-    let vat_kurus = money(
-        &tag(before_lines, "cbc:TaxAmount")
-            .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("vat"))?,
-    )?;
-    let lines = lines(xml);
+    let uuid = root.said("UUID").unwrap_or_else(|| number.clone());
+    let net = root
+        .said("LegalMonetaryTotal/TaxExclusiveAmount")
+        .or_else(|| root.said("TaxExclusiveAmount"))
+        .ok_or_else(|| refused("net"))?;
+    // The VAT may be said a second time in the seller's own currency (BT-111).
+    let vats = root.all("TaxTotal/TaxAmount");
+    let vat = vats
+        .iter()
+        .find(|vat| vat.attribute("currencyID") == Some(currency.as_str()))
+        .or_else(|| vats.first())
+        .map(|vat| vat.text())
+        .or_else(|| root.said("TaxAmount"))
+        .ok_or_else(|| refused("vat"))?;
+    let lines = lines(root);
     if lines.is_empty() {
-        return Err(AppError::new("edocument.peppol_bad_file").on_field("lines"));
+        return Err(refused("lines"));
     }
     Ok(Drafted {
         supplier_name,
@@ -498,64 +494,34 @@ pub fn draft(xml: &str) -> Result<Drafted> {
         number,
         day,
         currency,
-        net_kurus,
-        vat_kurus,
+        net_kurus: money(&net)?,
+        vat_kurus: money(&vat)?,
         uuid,
         lines,
     })
 }
 
-fn lines(xml: &str) -> Vec<DraftedLine> {
-    let mut rest = xml;
-    let mut out = Vec::new();
-    let mut index = 0i64;
-    while let Some(at) = rest.find("<cac:InvoiceLine") {
-        let from = &rest[at..];
-        let Some(end) = from.find("</cac:InvoiceLine>") else {
-            break;
-        };
-        let body = &from[..end];
-        index += 1;
-        let position = tag(body, "cbc:ID")
-            .and_then(|text| text.trim().parse::<i64>().ok())
-            .unwrap_or(index);
-        let name = tag(body, "cbc:Name")
-            .map(|name| name.trim().to_string())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Peppol invoice".into());
-        let qty = tag(body, "cbc:InvoicedQuantity").unwrap_or_else(|| "1".into());
-        let net = tag(body, "cbc:LineExtensionAmount")
-            .and_then(|text| money(&text).ok())
-            .unwrap_or(0);
-        let vat = tag(body, "cbc:TaxAmount")
-            .and_then(|text| money(&text).ok())
-            .unwrap_or(0);
-        out.push(DraftedLine {
-            position,
-            name,
-            qty: qty.trim().to_string(),
-            net_kurus: net,
-            vat_kurus: vat,
-        });
-        rest = &from[end + "</cac:InvoiceLine>".len()..];
-    }
-    out
-}
-
-fn section<'a>(xml: &'a str, start: &str, end: &str) -> Option<&'a str> {
-    let at = xml.find(start)?;
-    let from = &xml[at + start.len()..];
-    let to = from.find(end)?;
-    Some(&from[..to])
-}
-
-fn tag(xml: &str, name: &str) -> Option<String> {
-    let open = format!("<{name}>");
-    let close = format!("</{name}>");
-    let at = xml.find(&open)?;
-    let from = &xml[at + open.len()..];
-    let to = from.find(&close)?;
-    Some(from[..to].to_string())
+/// The norm gives a line no VAT amount, only its rate; one that is there is read.
+fn lines(root: Element<'_>) -> Vec<DraftedLine> {
+    let amount = |said: Option<String>| said.and_then(|text| money(&text).ok()).unwrap_or(0);
+    (1_i64..)
+        .zip(root.all("InvoiceLine"))
+        .map(|(index, line)| DraftedLine {
+            position: line
+                .said("ID")
+                .and_then(|text| text.parse::<i64>().ok())
+                .unwrap_or(index),
+            name: line
+                .said("Item/Name")
+                .unwrap_or_else(|| "Peppol invoice".into()),
+            qty: line.said("InvoicedQuantity").unwrap_or_else(|| "1".into()),
+            net_kurus: amount(line.said("LineExtensionAmount")),
+            vat_kurus: amount(
+                line.said("TaxTotal/TaxAmount")
+                    .or_else(|| line.said("TaxAmount")),
+            ),
+        })
+        .collect()
 }
 
 /// Hundredths in every currency, which is all the file can carry: EN 16931's
