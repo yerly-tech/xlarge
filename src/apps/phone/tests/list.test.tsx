@@ -2,6 +2,7 @@
 
 import { describe, expect, test, type App } from "nsh/test";
 import en from "../client/i18n/en.json";
+import { typedStart } from "../../web/src/list-answer";
 import { FakeServer, screen } from "./fake";
 import { place, xl } from "./steps";
 
@@ -254,4 +255,59 @@ test("Show refreshes the fields beside a list and keeps its original company", a
   await app.waitFor("text:Customer 3 of one");
   expect(sent).toEqual({ company: "south" });
   expect(app.shows("text:Carry differs")).toBe(true);
+});
+
+test("a first day nobody typed is the server's, and a typed one stays", async () => {
+  const { app, server } = await signedIn(5);
+  const name = "screen:partners.partner";
+  const now = "2026-07-01";
+  server.screens.set(name, screen(name, [
+    { component: "Card", children: ["filter", "table"] },
+    { id: "filter", component: "Form", filters: "table", children: ["from", "to"], submitLabel: "action.show" },
+    { id: "from", component: "Field", input: "date", field: "from", default: { yearStartOf: "to", path: "/income/from" } },
+    // A plain box: what is asked here is what goes out, not how the last day is picked.
+    { id: "to", component: "Field", input: "text", field: "to" },
+    { id: "table", component: "Table", rows: { "@path": "/income/rows" }, searchAction: "partners.list",
+      columns: [{ field: "name", label: "partners.field.name" }] },
+  ], { income: { rows: [], from: now } }));
+  let sent: Record<string, unknown> = {};
+  let shows = 0;
+  // A year that begins in July, chosen here as the server chooses it.
+  server.page = (input) => {
+    sent = input;
+    shows += 1;
+    const to = String(input["to"] || "2027-01-02");
+    const year = Number(to.slice(0, 4)) - (to.slice(5, 7) < "07" ? 1 : 0);
+    return { rows: [{ name: `Shown ${shows}` }], from: input["from"] ?? `${year}-07-01`, nextCursor: null };
+  };
+  const first = "id:partners.partner:from";
+  const last = "id:partners.partner:to";
+  const pick = async (day: string): Promise<void> => {
+    await app.press(`${first}:trigger`);
+    await app.waitFor(`label:${day}`);
+    await app.press(`label:${day}`);
+  };
+  const show = async (day: string): Promise<unknown> => {
+    await app.clear(last);
+    if (day !== "") await app.type(last, day);
+    const next = shows + 1;
+    await app.press("id:partners.partner:filter:submit");
+    await app.waitFor(`text:Shown ${next}`);
+    return sent["from"];
+  };
+  await app.press("label:Customer 1 of one");
+  await app.waitFor("id:partners.partner:filter:submit");
+  // Back, forward, back again, and with no last day at all.
+  for (const day of ["2026-03-31", "2026-08-31", "2026-06-30", ""]) expect(await show(day)).toBe(undefined);
+  await pick("2026-07-15");
+  expect(await show("2026-08-31")).toBe("2026-07-15");
+  expect(await show("2027-09-30")).toBe("2026-07-15");
+  // An emptied one is the server's again.
+  expect(typedStart("", "2026-07-15", "2026-07-15")).toBe(undefined);
+  // The screen opened again starts anew.
+  await app.back();
+  await app.waitFor("label:Customer 1 of one");
+  await app.press("label:Customer 1 of one");
+  await app.waitFor("id:partners.partner:filter:submit");
+  expect(await show("2026-03-31")).toBe(undefined);
 });
