@@ -453,3 +453,20 @@ async fn a_buyer_is_read_with_any_prefix() -> Result<()> {
     assert_eq!(companies, ["south", "south", "south"]);
     Ok(())
 }
+
+/// A line's discount is not kept, so one that says nothing, or is a charge
+/// written below zero, does not cost the whole bill.
+#[test]
+fn an_empty_or_negative_line_discount_is_no_refusal() -> Result<()> {
+    for written in ["", " ", "-5.00", "-0.00"] {
+        let of = turkish().replace(">5.00</cbc:Amount>", &format!(">{written}</cbc:Amount>"));
+        let read = read_incoming(&of, today())?;
+        assert_eq!(read.lines[0].discount_kurus, 0, "{written}");
+        assert_eq!(read.lines[0].net_kurus, 10_000);
+    }
+    let of = turkish().replace(">5.00</cbc:Amount>", ">five</cbc:Amount>");
+    let refused = read_incoming(&of, today()).expect_err("no number");
+    assert_eq!(refused.code, "edocument.bad_money");
+    assert_eq!(refused.field.as_deref(), Some("discount"));
+    Ok(())
+}

@@ -243,8 +243,11 @@ fn lines_of(root: Element<'_>, places: u32) -> Result<Vec<IncomingLine>> {
             .ok_or_else(|| AppError::new("edocument.bad_money").on_field("net"))?;
         let mut discount_kurus = 0_i64;
         for change in line.all("AllowanceCharge") {
+            // It is not kept, so one that says nothing, or is below zero, is
+            // none and does not cost the whole file.
             if change.said("ChargeIndicator").as_deref() == Some("false")
                 && let Some(amount) = change.first("Amount")
+                && !matches!(amount.text().chars().next(), None | Some('-'))
             {
                 discount_kurus = discount_kurus
                     .checked_add(money_of(amount, places, "discount")?)
