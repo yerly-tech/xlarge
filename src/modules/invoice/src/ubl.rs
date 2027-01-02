@@ -11,10 +11,13 @@
 //!
 //! Its UUID is the invoice's own id read as the 128 bits it is, so the file
 //! written twice is the same file. An invoice issued before these rules keeps
-//! the file it had (`before`): `file_rules`, stored at issue, says which.
+//! the file it had (`before`): `file_rules`, stored at issue, says which. One
+//! issued under the rules of December 2026 keeps its lines and totals as they
+//! were then (`price`).
 
 mod before;
 mod countries;
+mod price;
 
 use rust_decimal::Decimal;
 use xlarge_platform::db::Handle;
@@ -22,8 +25,12 @@ use xlarge_platform::error::Result;
 
 use crate::model::{Identity, Invoice, Line};
 
-/// What an invoice or a note issued now is marked with.
-pub(crate) const RULES: &str = "2026-12";
+pub(crate) use price::rules_of;
+use price::{Allowance, said};
+
+/// What a note issued now is marked with, and an invoice whose prices were
+/// typed without the tax (`rules_of`).
+pub(crate) const RULES: &str = "2027-01";
 
 /// Text as XML carries it.
 fn esc(text: &str) -> String {
@@ -437,6 +444,7 @@ struct PaperLine<'a> {
     qty: Decimal,
     unit: &'static str,
     price: Decimal,
+    allowance: Option<Allowance>,
     net: Decimal,
     vat: Decimal,
     rate: Decimal,
@@ -581,10 +589,19 @@ fn written(paper: &Paper<'_>) -> String {
     }
     x += &tax_total(paper.vat, &paper.taxes, currency);
     x += &withholding_total(&paper.withheld, currency);
+    // The lines before their discounts, and the discounts (`price`).
+    let allowances = paper
+        .lines
+        .iter()
+        .filter_map(|line| line.allowance.as_ref());
+    let taken_off: Decimal = allowances.map(|allowance| allowance.amount).sum();
     x += "<cac:LegalMonetaryTotal>";
-    x += &amount("LineExtensionAmount", paper.net, currency);
+    x += &amount("LineExtensionAmount", paper.net + taken_off, currency);
     x += &amount("TaxExclusiveAmount", paper.net, currency);
     x += &amount("TaxInclusiveAmount", paper.gross, currency);
+    if !taken_off.is_zero() {
+        x += &amount("AllowanceTotalAmount", taken_off, currency);
+    }
     if !paper.rounding.is_zero() {
         x += &amount("PayableRoundingAmount", paper.rounding, currency);
     }
@@ -624,6 +641,16 @@ fn line_written(line: &PaperLine<'_>, paper: &Paper<'_>, export: bool) -> String
             );
         }
         x += "</cac:Shipment></cac:Delivery>";
+    }
+    if let Some(allowance) = &line.allowance {
+        x += "<cac:AllowanceCharge>";
+        x += &element("ChargeIndicator", "false");
+        if let Some(rate) = allowance.rate {
+            x += &element("MultiplierFactorNumeric", &rate.to_string());
+        }
+        x += &amount("Amount", allowance.amount, currency);
+        x += &amount("BaseAmount", allowance.base, currency);
+        x += "</cac:AllowanceCharge>";
     }
     x += &tax_total(
         line.vat,
@@ -859,11 +886,13 @@ pub fn document_with_gln(
     let mut lines: Vec<PaperLine<'_>> = invoice
         .lines
         .iter()
-        .map(|line| PaperLine {
+        .map(|line| (line, said(line, row.file_rules.as_deref())))
+        .map(|(line, (price, allowance))| PaperLine {
             id: line.row.position.to_string(),
             qty: line.row.qty,
             unit: unit_code(line.row.unit.as_deref()),
-            price: line.row.unit_price,
+            price,
+            allowance,
             net: line.net,
             vat: if less {
                 line.vat - line.withheld
@@ -906,6 +935,7 @@ pub fn document_with_gln(
             qty: Decimal::ONE,
             unit: "C62",
             price: rounding,
+            allowance: None,
             net: rounding,
             vat: Decimal::ZERO,
             rate: Decimal::ZERO,
@@ -1032,6 +1062,7 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
             qty: Decimal::ONE,
             unit: "C62",
             price: line.net,
+            allowance: None,
             net: line.net,
             vat: line.vat,
             rate: line.vat_rate,

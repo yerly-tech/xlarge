@@ -59,7 +59,7 @@ async fn in_use(world: &World, code: &str) -> Result<()> {
     .await
 }
 
-async fn step(world: &World, step: Option<&str>) -> Result<()> {
+pub(super) async fn step(world: &World, step: Option<&str>) -> Result<()> {
     rounding::set(
         &world.ctx,
         serde_json::from_value(json!({
@@ -81,7 +81,7 @@ async fn withholding(world: &World) -> Result<()> {
     .await
 }
 
-async fn policy(world: &World, included: bool, rounded: &str) -> Result<()> {
+pub(super) async fn policy(world: &World, included: bool, rounded: &str) -> Result<()> {
     tax_engine::set_policy(
         &world.ctx,
         tax_engine::PolicyChange {

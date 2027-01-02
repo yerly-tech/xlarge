@@ -132,8 +132,16 @@ name it (spec 020).
   a return names, and the seller's Turkish account for a public body. A draft
   is never refused for it. The invoice keeps the rules it was issued under
   (`file_rules`, schema version 39): one issued before them keeps its file as
-  it was (`ubl/before.rs`), and when that file is not whole the invoice's
-  screen and the file's answer (`state`, `missing`) say so, in words, with what
+  it was (`ubl/before.rs`). A line says its price before tax, with no more
+  places than its amount needs and eight at most, and its discount, a loyalty
+  discount with it, as its own `AllowanceCharge`; the quantity times the price
+  less the discount is the line's amount (`ubl/price.rs`, which names the
+  guides). The totals say the lines before their discounts
+  (`LineExtensionAmount`), the discounts (`AllowanceTotalAmount`) and what is
+  left (`TaxExclusiveAmount`). `file_rules` also says whether the prices were
+  typed with the tax in them, and an invoice issued in December 2026 keeps its
+  lines as they were. When the file of an invoice from before the rules is not
+  whole, the invoice's screen and the file's answer (`state`, `missing`) say so, in words, with what
   it lacks and the screen to put it right on. Sending the file to the tax authority is the
   enterprise sending module's (P5).
 - **A euro invoice's EPC QR** (spec 178, A45). When the invoice is in euro,

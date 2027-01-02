@@ -545,7 +545,7 @@ async fn files(world: &World) -> Result<Vec<(&'static str, String)>> {
     Ok(out)
 }
 
-async fn sent_back(world: &World, supplier: &str, number: &str) -> Result<Invoice> {
+pub(super) async fn sent_back(world: &World, supplier: &str, number: &str) -> Result<Invoice> {
     let (id, written) = published::return_to_supplier(
         &world.ctx,
         published::ReturnToSupplier {
@@ -598,7 +598,7 @@ fn with_placeholder(xml: &str) -> String {
 }
 
 /// Leave the files where `just gib-xsd` finds them.
-fn leave(files: &[(&'static str, String)]) {
+pub(super) fn leave(files: &[(&'static str, String)]) {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../target/gib");
     std::fs::create_dir_all(folder).expect("target/gib");
     for (name, xml) in files {
