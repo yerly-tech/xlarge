@@ -25,8 +25,8 @@ use xlarge_platform::error::Result;
 
 use crate::model::{Identity, Invoice, Line};
 
-pub(crate) use price::rules_of;
 use price::{Allowance, said};
+pub(crate) use price::{after_discount, rules_of};
 
 /// What a note issued now is marked with, and an invoice whose prices were
 /// typed without the tax (`rules_of`).

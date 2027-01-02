@@ -5,8 +5,8 @@
 use rust_decimal::Decimal;
 use serde_json::json;
 use xlarge_module_invoice::files::{self, Kind};
-use xlarge_module_invoice::model::{IdentityChange, Issuing, NewInvoice, NewLine};
-use xlarge_module_invoice::{identity as fiscal, invoices};
+use xlarge_module_invoice::model::{IdentityChange, Invoice, Issuing, NewInvoice, NewLine};
+use xlarge_module_invoice::{identity as fiscal, invoices, tax_engine};
 use xlarge_platform::error::Result;
 
 use super::rules::ready;
@@ -727,6 +727,205 @@ async fn a_dinar_invoice_s_file_adds_up_at_two_places() -> Result<()> {
             .await
             .expect_err("no term holds it");
         assert_eq!(why.code, "invoice.file_cannot_agree");
+    }
+    Ok(())
+}
+
+/// An issued invoice of these lines, each a quantity, a price, a discount in
+/// per cent and a VAT, where prices have the tax in them or not.
+async fn sold(
+    world: &super::rules::World,
+    inside: bool,
+    lines: &[[&str; 4]],
+    loyalty: i64,
+) -> Result<Invoice> {
+    tax_engine::set_policy(
+        &world.ctx,
+        tax_engine::PolicyChange {
+            price_included: inside,
+            rounding: "line".into(),
+        },
+    )
+    .await?;
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: None,
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    for [qty, price, discount, code] in lines {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: None,
+                description: Some("Analysis".into()),
+                qty: d(qty),
+                unit: None,
+                unit_price: d(price),
+                discount: Some(d(discount)),
+                vat_code: (*code).into(),
+                withholding_code: None,
+            },
+        )
+        .await?;
+    }
+    if loyalty > 0 {
+        world
+            .handle
+            .conn()
+            .query(
+                "UPDATE invoice_line SET loyalty_discount = $loyalty
+                     WHERE invoice = type::record('invoice', $id) AND position = 1;",
+            )
+            .bind(("id", draft.row.id.clone()))
+            .bind(("loyalty", loyalty))
+            .await?
+            .check()?;
+    }
+    let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await
+}
+
+/// The prices of a file's lines as they are written, and its lines' amounts.
+fn prices(kind: Kind, xml: &str) -> (Vec<String>, Vec<Decimal>) {
+    let (lines, price, net) = if matches!(kind, Kind::Peppol | Kind::XrechnungUbl) {
+        let (_, lines) = xml.split_once("<cac:InvoiceLine>").expect("a line");
+        (lines, "<cbc:PriceAmount", "cbc:LineExtensionAmount")
+    } else {
+        let (lines, _) = xml
+            .split_once("<ram:ApplicableHeaderTradeAgreement>")
+            .expect("the agreement");
+        (lines, "<ram:ChargeAmount", "ram:LineTotalAmount")
+    };
+    let prices = lines
+        .split(price)
+        .skip(1)
+        .map(|rest| {
+            let (_, rest) = rest.split_once('>').expect("the tag ends");
+            rest.split_once('<').expect("the price ends").0.to_string()
+        })
+        .collect();
+    (prices, amounts(lines, net))
+}
+
+const KINDS: [Kind; 5] = [
+    Kind::Peppol,
+    Kind::XrechnungUbl,
+    Kind::Cii,
+    Kind::XrechnungCii,
+    Kind::FacturX,
+];
+
+/// EN 16931's BT-146 is "the price of an item, exclusive of VAT, after
+/// subtracting item price discount", and a line's amount is the quantity times
+/// that price. So it is in each file, with the tax in the typed prices too.
+#[tokio::test]
+async fn a_line_s_price_is_before_tax_and_comes_to_its_amount() -> Result<()> {
+    let world = ready().await?;
+    let seller = fiscal::get(&world.handle).await?;
+    let lines = [
+        ["10", "12", "0", "KDV20"],
+        ["3", "10", "0", "KDV20"],
+        ["10", "12", "10", "KDV20"],
+        ["3", "10.99", "7.5", "KDV20"],
+        ["1000", "0.0375", "0", "KDV20"],
+        ["2.5", "1234.56", "12.25", "KDV10"],
+        ["7", "9.99", "100", "KDV20"],
+    ];
+    let inside = sold(&world, true, &lines, 0).await?;
+    // The workspace's choice of today is not asked of an issued invoice.
+    let outside = sold(&world, false, &lines[2..4], 0).await?;
+    // 1.37 off what is paid is 1.14 off the net.
+    let loyal = sold(&world, false, &[["3", "10", "0", "KDV20"]], 137).await?;
+    for kind in KINDS {
+        for (invoice, said) in [
+            (
+                &inside,
+                &[
+                    "10.00", "8.333", "9.00", "8.473", "0.03125", "984.844", "0.00",
+                ][..],
+            ),
+            (&outside, &["10.80", "10.167"][..]),
+            (&loyal, &["9.62"][..]),
+        ] {
+            let xml = files::written(&world.handle, invoice, &seller, kind).await?;
+            let (prices, nets) = prices(kind, &xml);
+            assert_eq!(prices, said, "{xml}");
+            for ((price, net), line) in prices.iter().zip(&nets).zip(&invoice.lines) {
+                let worth = (line.row.qty * d(price)).round_dp_with_strategy(
+                    2,
+                    rust_decimal::RoundingStrategy::MidpointAwayFromZero,
+                );
+                assert_eq!((worth, *net), (line.net, line.net), "{price}: {xml}");
+            }
+            // The discount is in the price, and is not said a second time.
+            assert!(!xml.contains("Allowance"), "{xml}");
+        }
+    }
+    Ok(())
+}
+
+/// An invoice issued under the rules before keeps the file it had, and one
+/// whose prices have no tax in them and no discount is the same bytes as ever.
+#[tokio::test]
+async fn a_european_file_issued_before_keeps_its_price() -> Result<()> {
+    let world = ready().await?;
+    let seller = fiscal::get(&world.handle).await?;
+    let taxed = sold(&world, true, &[["10", "12", "0", "KDV20"]], 0).await?;
+    let less = sold(&world, false, &[["3", "10.99", "7.5", "KDV20"]], 0).await?;
+    let plain = [["7", "0.333", "0", "KDV20"], ["1", "10.1267", "0", "KDV20"]];
+    let plain = sold(&world, false, &plain, 0).await?;
+    for kind in KINDS {
+        for (invoice, had, same) in [
+            (&taxed, &["12.00"][..], false),
+            (&less, &["10.17"][..], false),
+            (&plain, &["0.33", "10.13"][..], true),
+        ] {
+            let now = files::written(&world.handle, invoice, &seller, kind).await?;
+            for rules in [None, Some("2026-12")] {
+                let mut older = invoice.clone();
+                older.row.file_rules = rules.map(str::to_string);
+                let kept = files::written(&world.handle, &older, &seller, kind).await?;
+                assert_eq!(prices(kind, &kept).0, had, "{rules:?}: {kept}");
+                assert_eq!(kept == now, same, "{rules:?}: {now}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A dinar's line is carried at two places, and its price comes to that.
+#[tokio::test]
+async fn a_dinar_s_price_before_tax_comes_to_what_the_file_says() -> Result<()> {
+    let world = ready().await?;
+    let seller = fiscal::get(&world.handle).await?;
+    let mut dinars = sold(&world, true, &[["7", "1.005", "0", "KDV20"]], 0).await?;
+    dinars.row.currency = "KWD".into();
+    dinars.row.places = 3;
+    let line = &mut dinars.lines[0];
+    (line.net, line.vat, line.gross) = (d("5.863"), d("1.172"), d("7.035"));
+    (dinars.net, dinars.vat, dinars.gross) = (d("5.863"), d("1.172"), d("7.035"));
+    for kind in KINDS {
+        let xml = files::written(&world.handle, &dinars, &seller, kind).await?;
+        let (prices, nets) = prices(kind, &xml);
+        assert_eq!(
+            (prices[0].as_str(), nets[0]),
+            ("0.8375", d("5.86")),
+            "{xml}"
+        );
     }
     Ok(())
 }

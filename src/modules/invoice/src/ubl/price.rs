@@ -23,7 +23,7 @@
 use rust_decimal::Decimal;
 use xlarge_platform::money::Rounding;
 
-use crate::model::Line;
+use crate::model::{Line, LineRow};
 use crate::tax_engine::{Policy, Price};
 
 /// The most places a price is written with: what the authority's viewer shows.
@@ -66,19 +66,10 @@ pub(super) fn said(line: &Line, rules: Option<&str>) -> (Decimal, Option<Allowan
     if rules == Some(AS_TYPED) || row.line_kind == "down_payment" {
         return (row.unit_price, None);
     }
-    // A formula's VAT is added to the price in every workspace.
-    let formula = row
-        .vat_formula
-        .as_deref()
-        .is_some_and(|text| !text.trim().is_empty());
     let inside = rules == Some(TAX_INSIDE);
-    let reduced = !row.discount.is_zero() || row.loyalty_discount > 0;
+    let reduced = is_reduced(row);
     let places = line.net.scale().min(2);
-    let factor = if inside && !formula {
-        Decimal::ONE + row.vat_rate / Decimal::ONE_HUNDRED
-    } else {
-        Decimal::ONE
-    };
+    let factor = taken_out(row, inside);
     let worth = rounded(row.qty * row.unit_price / factor, places);
     // A tax-inside net is rounded twice, and can pass what it was before a
     // discount smaller than that: then the line says its net and no discount.
@@ -90,7 +81,7 @@ pub(super) fn said(line: &Line, rules: Option<&str>) -> (Decimal, Option<Allowan
     let price = if !inside || (factor == Decimal::ONE && full == worth) {
         row.unit_price
     } else {
-        shortest(row.unit_price / factor, row.qty, full, places)
+        shortest(row.unit_price / factor, row.qty, full, places, places)
     };
     if !reduced {
         return (price, None);
@@ -109,12 +100,58 @@ pub(super) fn said(line: &Line, rules: Option<&str>) -> (Decimal, Option<Allowan
     (price, Some(allowance))
 }
 
-/// `price` with the fewest places that still come to `full` over the quantity.
-/// Where none does, because the line took what a rounding left over, the price
+/// The price of one unit before tax and after the discount, for a file where
+/// the discount is a part of the price: the European ones, whose price is "the
+/// price of an item, exclusive of VAT, after subtracting item price discount"
+/// (EN 16931, BT-146). The quantity times it, at two places, is the line's net,
+/// which the file's own rule asks within 0.02 (PEPPOL-EN16931-R120). The norm
+/// sets no limit to its places; it takes `least` or more, as many as it needs.
+///
+/// None is a line whose price stays what those files always gave: one of an
+/// invoice issued under the rules before, an advance's, and one typed without
+/// tax and with no discount.
+pub(crate) fn after_discount(line: &Line, rules: Option<&str>, least: u32) -> Option<Decimal> {
+    let row = &line.row;
+    let inside = rules == Some(TAX_INSIDE);
+    let reduced = is_reduced(row);
+    if rules.is_none_or(|rules| rules == AS_TYPED)
+        || row.line_kind == "down_payment"
+        || !(inside || reduced)
+    {
+        return None;
+    }
+    let price = if reduced {
+        line.net.checked_div(row.qty)?
+    } else {
+        row.unit_price / taken_out(row, inside)
+    };
+    Some(shortest(price, row.qty, line.net, 2, least))
+}
+
+fn is_reduced(row: &LineRow) -> bool {
+    !row.discount.is_zero() || row.loyalty_discount > 0
+}
+
+/// What a typed price is divided by to have no tax in it. A formula's VAT is
+/// added to the price in every workspace.
+fn taken_out(row: &LineRow, inside: bool) -> Decimal {
+    let formula = row
+        .vat_formula
+        .as_deref()
+        .is_some_and(|text| !text.trim().is_empty());
+    if inside && !formula {
+        Decimal::ONE + row.vat_rate / Decimal::ONE_HUNDRED
+    } else {
+        Decimal::ONE
+    }
+}
+
+/// `price` with the fewest places, `least` or more, that still come to `full`
+/// over the quantity. Where none does, because the line took what a rounding left over, the price
 /// that `full` itself gives.
-fn shortest(price: Decimal, qty: Decimal, full: Decimal, places: u32) -> Decimal {
+fn shortest(price: Decimal, qty: Decimal, full: Decimal, places: u32, least: u32) -> Decimal {
     let comes_to = |price: Decimal| {
-        (places..=MOST_PLACES)
+        (least..=MOST_PLACES)
             .map(|at| rounded(price, at))
             .find(|price| rounded(qty * price, places) == full)
     };
