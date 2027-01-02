@@ -379,28 +379,62 @@ fn free_of_each(
         .iter()
         .map(|row| (row.product.as_str(), row.removal_days))
         .collect();
-    let mut left: BTreeMap<(&str, &str, Option<&str>), Decimal> = BTreeMap::new();
-    for row in there {
-        let Some(company) = row.company.as_deref() else {
-            continue;
-        };
-        let days = removal_days.get(row.product.as_str()).copied().flatten();
-        if crate::removal::may_ship(row.expires_on.as_deref(), days, today) {
-            *left
-                .entry((&row.product, company, row.variant.as_deref()))
-                .or_default() += row.qty;
-        }
-    }
-    for row in held {
-        *left
-            .entry((&row.product, &row.company, row.variant.as_deref()))
-            .or_default() -= row.qty;
-    }
+    let there = there.iter().filter_map(|row| {
+        let product = row.product.as_str();
+        Some(Lying {
+            size: (product, row.company.as_deref()?, row.variant.as_deref()),
+            expires_on: row.expires_on.as_deref(),
+            removal_days: removal_days.get(product).copied().flatten(),
+            qty: row.qty,
+        })
+    });
+    let held = held.iter().map(|row| {
+        let size = (
+            row.product.as_str(),
+            row.company.as_str(),
+            row.variant.as_deref(),
+        );
+        (size, row.qty)
+    });
     let mut free: BTreeMap<String, Decimal> = BTreeMap::new();
-    for ((product, _, _), qty) in left {
-        *free.entry(product.to_string()).or_default() += qty.max(Decimal::ZERO);
+    for ((product, _, _), qty) in free_by_size(there, held, today) {
+        *free.entry(product.to_string()).or_default() += qty;
     }
     free
+}
+
+/// A product, the company that has it, and its size: none is the default.
+pub(crate) type Size<'a> = (&'a str, &'a str, Option<&'a str>);
+
+/// Goods of one size on the shelves, with the same last day.
+pub(crate) struct Lying<'a> {
+    pub size: Size<'a>,
+    pub expires_on: Option<&'a str>,
+    pub removal_days: Option<i64>,
+    pub qty: Decimal,
+}
+
+/// The rule itself, for the stock list and for what a customer is told
+/// ([`crate::for_sale`]): what may be shipped of each size on `today`, less
+/// what is held of it, and never less than nothing.
+pub(crate) fn free_by_size<'a>(
+    there: impl Iterator<Item = Lying<'a>>,
+    held: impl Iterator<Item = (Size<'a>, Decimal)>,
+    today: &str,
+) -> BTreeMap<Size<'a>, Decimal> {
+    let mut left: BTreeMap<Size<'a>, Decimal> = BTreeMap::new();
+    for row in there {
+        if crate::removal::may_ship(row.expires_on, row.removal_days, today) {
+            *left.entry(row.size).or_default() += row.qty;
+        }
+    }
+    for (size, qty) in held {
+        *left.entry(size).or_default() -= qty;
+    }
+    for qty in left.values_mut() {
+        *qty = (*qty).max(Decimal::ZERO);
+    }
+    left
 }
 
 /// One product's level, as stock's card on the product's screen shows it.

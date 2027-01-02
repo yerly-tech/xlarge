@@ -184,14 +184,15 @@ async fn published_path(handle: &Handle, product: &str) -> Result<Option<String>
 /// None when the product does not vary: the page stays as it is today. The
 /// first real variant is chosen until the visitor picks a value. A value
 /// replaces the choice on its own attribute. Price is the listing's plus the
-/// variant's extra, in `tender`. Stock, when the workspace has it, is that
-/// variant's on hand. A combination with no variant is not for sale, and the
-/// shop does not create one.
+/// variant's extra, in `tender`. `today` is the workspace's day when it counts
+/// stock: what is there is then what an order could hold of that variant. A
+/// combination with no variant is not for sale, and the shop does not create
+/// one.
 pub async fn variant_offer(
     handle: &Handle,
     item: &ShopListing,
     chosen: &[String],
-    stock: bool,
+    today: Option<&str>,
     tender: &Tender,
 ) -> Result<Option<VariantOffer>> {
     let Some((axes, variants)) = products::for_shop(handle, &item.product).await? else {
@@ -206,16 +207,14 @@ pub async fn variant_offer(
         Some((kurus, variant.id.clone()))
     });
     let (kurus, variant_id) = sold.unzip();
-    let on_hand = match (stock, found) {
-        (true, Some(variant)) => {
-            let qty = xlarge_module_stock::published::on_hand_of(
-                handle,
+    let on_hand = match (today, found) {
+        (Some(today), Some(variant)) => {
+            let there = super::for_sale(handle, std::slice::from_ref(&item.product), today).await?;
+            Some(shelf(there.of_size(
                 &item.product,
                 &variant.id,
                 variant.is_default,
-            )
-            .await?;
-            Some(shelf(qty))
+            )))
         }
         _ => None,
     };

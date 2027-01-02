@@ -187,3 +187,57 @@ async fn a_customer_who_asked_is_told_once_when_the_product_is_back() -> Result<
     assert!(!untouched.notify);
     Ok(())
 }
+
+/// Goods past their day and goods held for somebody else are not back. The
+/// mail goes when some can be bought, and once.
+#[tokio::test]
+async fn nobody_is_told_of_goods_they_cannot_buy() -> Result<()> {
+    let (db, handle) = ready().await?;
+    customer(&handle).await?;
+    let flask = published(&handle, "FLASK", "Glass flask", "flask").await?;
+    wish::add(&handle, "partner:ada", &flask).await?;
+    wish::ask_to_be_told(&handle, "partner:ada", &flask).await?;
+    for module in ["website", "stock", "partners"] {
+        xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
+    }
+    let ctx = xlarge_platform::context::Ctx::system(
+        &db,
+        &xlarge_platform::files::Store::in_memory(),
+        "acme",
+    )
+    .await?;
+
+    handle
+        .conn()
+        .query(
+            "LET $product = (SELECT VALUE id FROM product WHERE sku = 'FLASK')[0];
+             CREATE stock_lot:old SET product = $product, code = 'OLD', expires_on = '2020-01-01';
+             CREATE stock_move SET product = $product, lot = stock_lot:old,
+                 location = stock_location:wh, qty = 5dec, reason = 'receipt',
+                 by = app_user:test;",
+        )
+        .await?
+        .check()?;
+    assert_eq!(stock_notice::tell_waiting(&ctx).await?, 0, "expired");
+
+    put_on_the_shelf(&handle, "FLASK", 3).await?;
+    handle
+        .conn()
+        .query(
+            "CREATE sales_order:one;
+             CREATE stock_reservation:one SET sales_order = sales_order:one, qty = 3dec,
+                 product = (SELECT VALUE id FROM product WHERE sku = 'FLASK')[0]",
+        )
+        .await?
+        .check()?;
+    assert_eq!(stock_notice::tell_waiting(&ctx).await?, 0, "held");
+
+    handle
+        .conn()
+        .query("UPDATE stock_reservation:one SET qty = 2dec")
+        .await?
+        .check()?;
+    assert_eq!(stock_notice::tell_waiting(&ctx).await?, 1);
+    assert_eq!(stock_notice::tell_waiting(&ctx).await?, 0);
+    Ok(())
+}

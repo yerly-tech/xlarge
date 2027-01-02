@@ -153,8 +153,8 @@ pub struct ShopFilterValue {
 /// The shop picker's choice for one product that varies (spec 187).
 ///
 /// `variant` is set when the chosen combination exists and has a price. None
-/// means that combination is not for sale. `on_hand` is set only when the
-/// workspace counts stock.
+/// means that combination is not for sale. `on_hand` is what an order could
+/// hold of it, set only when the workspace counts stock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VariantOffer {
     pub price: Option<String>,

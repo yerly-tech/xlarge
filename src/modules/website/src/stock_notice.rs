@@ -1,6 +1,7 @@
 //! "Tell me when it is back" (gap B19). A customer who asked on their own
-//! wishlist gets one mail when the product is on the shelves again, and a
-//! second restock sends nothing more for that wish.
+//! wishlist gets one mail when an order could hold the product again, and a
+//! second restock sends nothing more for that wish. Goods that are held for
+//! somebody else or past their day are not back.
 //!
 //! The hourly job is the module's own work, declared in `seed` outside the
 //! once. It reads the shelves through stock's published answer and the
@@ -21,7 +22,8 @@ struct Waiting {
     name: String,
 }
 
-/// Send what is due: one mail per waiting wish whose product is on hand.
+/// Send what is due: one mail per waiting wish whose product can be
+/// bought.
 /// Answers how many went.
 pub async fn tell_waiting(ctx: &Ctx) -> Result<usize> {
     // Neither answer is required: without the shelves there is nothing to
@@ -44,10 +46,11 @@ pub async fn tell_waiting(ctx: &Ctx) -> Result<usize> {
         .await
         .map_err(AppError::from)?;
     let waiting: Vec<Waiting> = response.take(0).map_err(AppError::from)?;
+    let products: Vec<String> = waiting.iter().map(|wish| wish.product.clone()).collect();
+    let there = crate::shop::for_sale(ctx.handle(), &products, &ctx.today().to_string()).await?;
     let mut sent = 0usize;
     for wish in waiting {
-        let on_hand = xlarge_module_stock::published::on_hand(ctx.handle(), &wish.product).await?;
-        if on_hand <= Decimal::ZERO {
+        if there.of(&wish.product) <= Decimal::ZERO {
             continue;
         }
         let Some(address) = address_of(ctx, &wish.subject).await? else {

@@ -405,14 +405,12 @@ async fn shop_compare_at(
             }
         }
     }
-    let stock = xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str())
-        .await
-        .map(|ctx| ctx.workspace_has("stock"))
-        .unwrap_or(false);
+    let today = counting_day(api, &tenant.0).await;
     let Some(tender) = tender_of(api, &tenant.0).await else {
         return unread_page(&headers);
     };
-    let Ok(page) = xlarge_module_website::compare::show(&handle, &slots, stock, &tender).await
+    let Ok(page) =
+        xlarge_module_website::compare::show(&handle, &slots, today.as_deref(), &tender).await
     else {
         return missing_page(&headers);
     };
@@ -608,12 +606,13 @@ async fn shop_html(
                 Some(&offer)
             };
             let wish = wish_mark(&handle, headers, &item.id).await;
-            let stock = xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.as_str())
-                .await
-                .map(|ctx| ctx.workspace_has("stock"))
-                .unwrap_or(false);
+            let today = counting_day(api, tenant).await;
             let offer = xlarge_module_website::shop::variant_offer(
-                &handle, &item, attributes, stock, tender,
+                &handle,
+                &item,
+                attributes,
+                today.as_deref(),
+                tender,
             )
             .await
             .ok()

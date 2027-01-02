@@ -20,6 +20,8 @@ pub struct PlanLevel {
 }
 
 /// What is on the internal shelves for one product, in its own unit (gap B19).
+/// Goods held for an order or past their day are in it, so a customer is told
+/// [`super::for_sale`] and not this.
 /// A product with no row is nought: it is not in stock.
 pub async fn on_hand(handle: &Handle, product: &str) -> Result<Decimal> {
     Ok(crate::levels::shelf_levels(handle, Some(product))
@@ -29,7 +31,8 @@ pub async fn on_hand(handle: &Handle, product: &str) -> Result<Decimal> {
         .map_or(Decimal::ZERO, |level| level.on_hand))
 }
 
-/// On hand of one variant, on internal places the company owns (spec 187).
+/// On hand of one variant, on internal places the company owns (spec 187). A
+/// customer is told [`super::for_sale`] and not this.
 ///
 /// The default variant also counts rows that name no variant: those were
 /// written before variants existed and they are the product itself. A named

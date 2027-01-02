@@ -288,7 +288,9 @@ What is on hand (`stock.on_hand`): per product on hand, held, free and its
 reorder point, and a mark where a shelf is below zero or has to be
 counted again. Free is what an order could hold today, by the rule a hold
 reads: on the workspace's own day, for each company and each size, without a
-batch that has expired or is past its removal day. It lists every batch by place and flags batches expiring
+batch that has expired or is past its removal day. A shop page, a feed or a
+mail that tells a customer something is there asks `published::for_sale`,
+which reads the same rule for one company. It lists every batch by place and flags batches expiring
 within the product's alert window, which defaults to thirty days.
 A batch's screen (`stock.lot`) with its places, events and moves, and its
 label (`stock.lot_label`, a QR code of its code). The places (`stock.places`,

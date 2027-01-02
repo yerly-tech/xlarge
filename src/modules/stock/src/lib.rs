@@ -13,6 +13,7 @@ pub mod counts;
 pub mod delivery;
 pub mod despatch;
 pub mod events;
+pub mod for_sale;
 pub mod fulfil;
 pub mod hooks;
 pub mod kits;

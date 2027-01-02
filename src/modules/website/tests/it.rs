@@ -24,6 +24,7 @@ mod editor;
 mod event_tickets;
 mod feed;
 mod filters;
+mod for_sale;
 mod forum;
 mod jobs;
 mod mail;

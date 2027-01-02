@@ -120,19 +120,27 @@ pub fn remove(slots: &[Slot], listing: &str, variant: Option<&str>) -> Vec<Slot>
 }
 
 /// The page for these choices. A listing that is no longer published is
-/// skipped, so an old cookie still opens.
+/// skipped, so an old cookie still opens. `today` is the workspace's day when
+/// it counts stock: each column then says what an order could hold.
 pub async fn show(
     handle: &Handle,
     slots: &[Slot],
-    stock: bool,
+    today: Option<&str>,
     tender: &Tender,
 ) -> Result<ComparePage> {
     let mut raw: Vec<Raw> = Vec::new();
     for slot in slots {
-        if let Some(column) = column(handle, slot, stock, tender).await? {
+        if let Some(column) = column(handle, slot, tender).await? {
             raw.push(column);
         }
     }
+    let there = match today {
+        Some(today) => {
+            let products: Vec<String> = raw.iter().map(|column| column.product.clone()).collect();
+            Some(shop::for_sale(handle, &products, today).await?)
+        }
+        None => None,
+    };
     let mut rows = Vec::new();
     for column in &raw {
         for fact in &column.facts {
@@ -144,12 +152,17 @@ pub async fn show(
     let columns = raw
         .into_iter()
         .map(|column| CompareColumn {
+            on_hand: there.as_ref().map(|there| {
+                there
+                    .of_size(&column.product, &column.variant, column.is_default)
+                    .normalize()
+                    .to_string()
+            }),
             listing: column.listing,
             variant: column.variant,
             name: column.name,
             href: column.href,
             price: column.price,
-            on_hand: column.on_hand,
             cells: rows
                 .iter()
                 .map(|row| {
@@ -172,15 +185,16 @@ struct Fact {
 
 struct Raw {
     listing: String,
+    product: String,
     variant: String,
+    is_default: bool,
     name: String,
     href: String,
     price: Option<i64>,
-    on_hand: Option<String>,
     facts: Vec<Fact>,
 }
 
-async fn column(handle: &Handle, slot: &Slot, stock: bool, tender: &Tender) -> Result<Option<Raw>> {
+async fn column(handle: &Handle, slot: &Slot, tender: &Tender) -> Result<Option<Raw>> {
     let item = match shop::listing(handle, &slot.listing).await {
         Ok(item) if item.published && !item.archived => item,
         Ok(_) => return Ok(None),
@@ -217,25 +231,14 @@ async fn column(handle: &Handle, slot: &Slot, stock: bool, tender: &Tender) -> R
         }
         None => (format!("/shop/{}", item.slug), Vec::new()),
     };
-    let on_hand = if stock {
-        let qty = xlarge_module_stock::published::on_hand_of(
-            handle,
-            &item.product,
-            &found.id,
-            found.is_default,
-        )
-        .await?;
-        Some(qty.normalize().to_string())
-    } else {
-        None
-    };
     Ok(Some(Raw {
         listing: item.id,
+        product: item.product,
         variant: found.id,
+        is_default: found.is_default,
         name,
         href,
         price: tender.priced(item.price_kurus, found.price_extra),
-        on_hand,
         facts,
     }))
 }

@@ -90,8 +90,8 @@ async fn a_priced_published_listing_is_in_both_feeds_and_off_the_page() -> Resul
     assert_eq!(shop::catalogue(&handle).await?.len(), 2);
 
     let origin = "https://acme.test";
-    let xml = feed::xml(&handle, origin, false, &Tender::lira()).await?;
-    let csv = feed::csv(&handle, origin, false, &Tender::lira()).await?;
+    let xml = feed::xml(&handle, origin, None, &Tender::lira()).await?;
+    let csv = feed::csv(&handle, origin, None, &Tender::lira()).await?;
     assert!(xml.contains("<g:id>FLASK</g:id>"), "{xml}");
     assert!(xml.contains("Glass &amp; flask"), "{xml}");
     assert!(xml.contains("<g:price>15.00 TRY</g:price>"), "{xml}");
@@ -165,7 +165,7 @@ async fn the_feed_writes_stock_when_the_workspace_counts_it() -> Result<()> {
     )
     .await?;
     let origin = "https://acme.test";
-    let empty = feed::xml(&handle, origin, true, &Tender::lira()).await?;
+    let empty = feed::xml(&handle, origin, Some("2026-10-02"), &Tender::lira()).await?;
     assert!(empty.contains("out_of_stock"), "{empty}");
     assert!(!empty.contains("in_stock"), "{empty}");
     handle
@@ -180,7 +180,7 @@ async fn the_feed_writes_stock_when_the_workspace_counts_it() -> Result<()> {
         .bind(("qty", 3_i64))
         .await?
         .check()?;
-    let filled = feed::xml(&handle, origin, true, &Tender::lira()).await?;
+    let filled = feed::xml(&handle, origin, Some("2026-10-02"), &Tender::lira()).await?;
     assert!(filled.contains("in_stock"), "{filled}");
     assert!(!filled.contains("out_of_stock"), "{filled}");
     Ok(())
