@@ -159,17 +159,14 @@ async fn shop_feed(
     let Some(origin) = feed_origin(headers) else {
         return missing_page(headers);
     };
-    let counted = xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str())
-        .await
-        .map(|ctx| ctx.workspace_has("stock"))
-        .unwrap_or(false);
+    let today = counting_day(api, &tenant.0).await;
     let Some(tender) = tender_of(api, &tenant.0).await else {
         return unread_page(headers);
     };
     let body = if xml {
-        xlarge_module_website::feed::xml(&handle, &origin, counted, &tender).await
+        xlarge_module_website::feed::xml(&handle, &origin, today.as_deref(), &tender).await
     } else {
-        xlarge_module_website::feed::csv(&handle, &origin, counted, &tender).await
+        xlarge_module_website::feed::csv(&handle, &origin, today.as_deref(), &tender).await
     };
     match body {
         Ok(text) if xml => document(StatusCode::OK, "application/xml; charset=utf-8", text),

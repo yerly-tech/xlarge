@@ -444,6 +444,15 @@ async fn opened(
     Some((handle, theme, language_of(headers)))
 }
 
+/// The workspace's own day when it counts stock, for a page that says what is
+/// there. None when it does not.
+async fn counting_day(api: &Api, tenant: &TenantId) -> Option<String> {
+    let ctx = xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.as_str())
+        .await
+        .ok()?;
+    ctx.workspace_has("stock").then(|| ctx.today().to_string())
+}
+
 /// The currency the workspace sells in. None when it cannot be read: the
 /// caller then answers [`unread_page`] and publishes no price, since an
 /// amount in a guessed currency would be believed.

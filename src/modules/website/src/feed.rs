@@ -2,8 +2,8 @@
 //!
 //! The price is the listing's own, in the workspace's currency at its places.
 //! A listing with no price is left out. A draft is left out. The
-//! product page does not show this price. When the workspace counts stock,
-//! availability is that product's on hand. Otherwise a priced listing is
+//! product page does not show this price. When the workspace counts stock, a
+//! product is in stock when an order could hold some of it. Otherwise a priced listing is
 //! offered, and the feed does not ask the stock tables.
 
 use rust_decimal::Decimal;
@@ -16,19 +16,29 @@ use crate::tender::Tender;
 
 struct Offered {
     item: ShopListing,
-    availability: String,
+    availability: &'static str,
 }
 
 /// Google Merchant XML for the priced, published listings.
 ///
-/// `counted` is true when the workspace has stock. Only then is on hand read.
-pub async fn xml(handle: &Handle, origin: &str, counted: bool, tender: &Tender) -> Result<String> {
-    Ok(xml_of(&priced(handle, counted).await?, origin, tender))
+/// `today` is the workspace's day when it has stock. Only then is stock read.
+pub async fn xml(
+    handle: &Handle,
+    origin: &str,
+    today: Option<&str>,
+    tender: &Tender,
+) -> Result<String> {
+    Ok(xml_of(&priced(handle, today).await?, origin, tender))
 }
 
 /// The same rows as CSV. The header is the feed's own names.
-pub async fn csv(handle: &Handle, origin: &str, counted: bool, tender: &Tender) -> Result<String> {
-    Ok(csv_of(&priced(handle, counted).await?, origin, tender))
+pub async fn csv(
+    handle: &Handle,
+    origin: &str,
+    today: Option<&str>,
+    tender: &Tender,
+) -> Result<String> {
+    Ok(csv_of(&priced(handle, today).await?, origin, tender))
 }
 
 fn xml_of(items: &[Offered], origin: &str, tender: &Tender) -> String {
@@ -50,7 +60,7 @@ fn xml_of(items: &[Offered], origin: &str, tender: &Tender) -> String {
         if let Some(image) = image_of(origin, item) {
             tag(&mut body, "g:image_link", &image);
         }
-        tag(&mut body, "g:availability", &offered.availability);
+        tag(&mut body, "g:availability", offered.availability);
         tag(&mut body, "g:price", &tender.text(price));
         body.push_str("</item>\n");
     }
@@ -72,7 +82,7 @@ fn csv_of(items: &[Offered], origin: &str, tender: &Tender) -> String {
             describe(item),
             &link(origin, &item.slug),
             &image,
-            &offered.availability,
+            offered.availability,
             &tender.text(price),
         ]));
         body.push('\n');
@@ -80,29 +90,28 @@ fn csv_of(items: &[Offered], origin: &str, tender: &Tender) -> String {
     body
 }
 
-async fn priced(handle: &Handle, counted: bool) -> Result<Vec<Offered>> {
-    let rows = shop::catalogue(handle).await?;
-    let mut out = Vec::new();
-    for item in rows {
-        if item.price_kurus.is_none() {
-            continue;
+async fn priced(handle: &Handle, today: Option<&str>) -> Result<Vec<Offered>> {
+    let mut rows = shop::catalogue(handle).await?;
+    rows.retain(|item| item.price_kurus.is_some());
+    let there = match today {
+        Some(today) => {
+            let products: Vec<String> = rows.iter().map(|item| item.product.clone()).collect();
+            Some(shop::for_sale(handle, &products, today).await?)
         }
-        let availability = if counted {
-            let qty = xlarge_module_stock::published::on_hand(handle, &item.product).await?;
-            if qty > Decimal::ZERO {
-                "in_stock"
-            } else {
-                "out_of_stock"
+        None => None,
+    };
+    Ok(rows
+        .into_iter()
+        .map(|item| {
+            let gone = there
+                .as_ref()
+                .is_some_and(|there| there.of(&item.product) <= Decimal::ZERO);
+            Offered {
+                item,
+                availability: if gone { "out_of_stock" } else { "in_stock" },
             }
-        } else {
-            "in_stock"
-        };
-        out.push(Offered {
-            item,
-            availability: availability.to_string(),
-        });
-    }
-    Ok(out)
+        })
+        .collect())
 }
 
 fn describe(item: &ShopListing) -> &str {

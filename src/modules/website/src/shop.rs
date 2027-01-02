@@ -7,6 +7,10 @@ mod manage;
 mod storefront;
 mod view;
 
+use xlarge_platform::db::Handle;
+use xlarge_platform::error::Result;
+use xlarge_platform::identity::DEFAULT_COMPANY;
+
 pub use categories::{
     CategoryBrowse, arrange, browse_category, category_tree, live_categories, product_crumbs,
     public_paths, theme,
@@ -21,6 +25,17 @@ pub use storefront::{
 pub use view::{
     catalogue_choice, catalogue_href, category_links, order_catalogue, stamp_filters, with_choice,
 };
+
+/// What the shop may say is there of these products on `today`, in one read.
+/// The shop sells for the first company: a visitor works in no other, and the
+/// cart's payment is made to it.
+pub(crate) async fn for_sale(
+    handle: &Handle,
+    products: &[String],
+    today: &str,
+) -> Result<xlarge_module_stock::published::ForSale> {
+    xlarge_module_stock::published::for_sale(handle, DEFAULT_COMPANY, products, today).await
+}
 
 const CATEGORY_FIELDS: &str = "record::id(id) AS id, name, slug, IF parent = NONE THEN NONE ELSE record::id(parent) END AS parent, archived, version";
 

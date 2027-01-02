@@ -14,6 +14,8 @@ mod planning;
 mod receiving;
 mod trace;
 
+/// What a customer may be told is there: a shop page, a feed, a mail.
+pub use crate::for_sale::{ForSale, for_sale};
 /// What purchase hands stock with goods that arrive (spec 019).
 pub use crate::model::{RateUsed, Receiving, Selling, SendingBack};
 /// What purchase hands stock when a supplier's bill is not what its receipts

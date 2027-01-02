@@ -450,15 +450,17 @@ pub(super) async fn priced(handle: &Handle, cart_id: &str, places: u32) -> Resul
     Ok(lines)
 }
 
-/// A named variant's on-hand, and the default's (including rows that name no
-/// variant) when a product that varies is sold as itself. A product with only
-/// its default variant checks out exactly as before: the cart has always sold
-/// it, stock or none (spec 187). A workspace without stock does not check.
+/// What an order could hold of a named variant, and of the default when a
+/// product that varies is sold as itself: the number its page shows. A product
+/// with only its default variant checks out exactly as before: the cart has
+/// always sold it, stock or none (spec 187). A workspace without stock does not
+/// check.
 pub(super) async fn enough(ctx: &Ctx, lines: &[PricedLine]) -> Result<()> {
     if !ctx.workspace_has("stock") {
         return Ok(());
     }
     let mut varies: HashMap<String, bool> = HashMap::new();
+    let mut counted = Vec::new();
     for line in lines {
         let product_varies = match varies.get(&line.product) {
             Some(flag) => *flag,
@@ -469,17 +471,15 @@ pub(super) async fn enough(ctx: &Ctx, lines: &[PricedLine]) -> Result<()> {
                 flag
             }
         };
-        if !product_varies {
-            continue;
+        if product_varies {
+            counted.push(line);
         }
-        let on_hand = xlarge_module_stock::published::on_hand_of(
-            ctx.handle(),
-            &line.product,
-            &line.variant,
-            line.is_default,
-        )
-        .await?;
-        if on_hand < Decimal::from(line.qty) {
+    }
+    let products: Vec<String> = counted.iter().map(|line| line.product.clone()).collect();
+    let there = crate::shop::for_sale(ctx.handle(), &products, &ctx.today().to_string()).await?;
+    for line in counted {
+        let free = there.of_size(&line.product, &line.variant, line.is_default);
+        if free < Decimal::from(line.qty) {
             return Err(AppError::new("website.cart.short").on_field("qty"));
         }
     }

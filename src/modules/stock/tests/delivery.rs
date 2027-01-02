@@ -2871,6 +2871,22 @@ async fn on_the_list(world: &World, sku: &str) -> Result<[Decimal; 3]> {
     Ok(["onHand", "held", "free"].map(|key| d(rows[0][key].as_str().expect("a number"))))
 }
 
+/// What a shop may tell a customer is there of one product.
+async fn told_a_customer(world: &World, sku: &str) -> Result<Decimal> {
+    let product = xlarge_module_products::published::by_sku(&world.handle, sku)
+        .await?
+        .expect("the product")
+        .id;
+    let there = xlarge_module_stock::published::for_sale(
+        &world.handle,
+        identity::DEFAULT_COMPANY,
+        std::slice::from_ref(&product),
+        &world.ctx.today().to_string(),
+    )
+    .await?;
+    Ok(there.of(&product))
+}
+
 /// What the list calls free is what an order then holds: a batch past its last
 /// day or its removal day is on hand and not free, and a batch is good on its
 /// last day.
@@ -2889,6 +2905,7 @@ async fn what_the_list_calls_free_is_what_an_order_can_hold() -> Result<()> {
         let case = format!("{expiry} {removal:?}");
         let listed = on_the_list(&world, "ACID").await?;
         assert_eq!(listed, [d("12"), d("0"), d(free)], "{case}");
+        assert_eq!(told_a_customer(&world, "ACID").await?, d(free), "{case}");
         let order = an_order(&world, "100").await?;
         let held = reserve(&world, &order.row.id).await?;
         assert_eq!(held.lines[0].reserved, d(free), "{case}");

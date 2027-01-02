@@ -16,7 +16,7 @@ Visitors can read published pages. In **Website**, search by title and check **A
 ## What visitors can do
 - The cart is at /shop/cart. A visitor keeps one cart in a cookie and needs no account. A signed-in customer keeps their own, and signing in joins the visitor's cart into it.
 - The customer enters a delivery address and chooses a delivery method. Only one delivery fee applies. XL checks the goods total first, then weight, then the flat fee, and uses the first match. The order is created when payment completes. Choosing bank transfer creates the order immediately with payment pending.
-- A signed-in portal customer can save a published product on a wishlist. The list is theirs alone. A stranger and a staff session are not shown it. A customer may ask to be told when a kept product is back in stock, and gets one mail when it is.
+- A signed-in portal customer can save a published product on a wishlist. The list is theirs alone. A stranger and a staff session are not shown it. A customer may ask to be told when a kept product is back in stock, and gets one mail when some can be bought: goods held for another order or past their day do not count.
 - Applying for a published job creates an applicant record. Any attached CV (PDF or DOCX up to 2 MB) is kept with it.
 - A forum question can have up to five tags.
 - Visitors who leave a cart, give their email and ask for offers get one reminder, by default after four hours.

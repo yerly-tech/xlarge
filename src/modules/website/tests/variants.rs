@@ -20,7 +20,7 @@ use xlarge_module_website::model::{
     DeliveryBand, DeliveryChange, ListingChange, NewDelivery, NewListing, NewPage, PageChange,
 };
 use xlarge_module_website::tender::Tender;
-use xlarge_module_website::{actions, draw, shop};
+use xlarge_module_website::{actions, compare, draw, feed, shop};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::Result;
@@ -738,7 +738,7 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
         .await?
         .expect("the published flask");
 
-    let offer = shop::variant_offer(&handle, &item, &[], false, &Tender::lira())
+    let offer = shop::variant_offer(&handle, &item, &[], None, &Tender::lira())
         .await?
         .expect("the flask varies");
     assert_eq!(offer.price.as_deref(), Some("40.00 TRY"));
@@ -750,7 +750,7 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
             code: code.into(),
             places,
         };
-        let offer = shop::variant_offer(&handle, &item, &[], false, &tender)
+        let offer = shop::variant_offer(&handle, &item, &[], None, &tender)
             .await?
             .expect("the flask varies");
         assert_eq!(offer.price.as_deref(), Some(price));
@@ -778,7 +778,7 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
         &handle,
         &item,
         std::slice::from_ref(&small.id),
-        false,
+        None,
         &Tender::lira(),
     )
     .await?
@@ -826,7 +826,7 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
         .await?
         .expect("the published beaker");
     assert!(
-        shop::variant_offer(&handle, &plain, &[], false, &Tender::lira())
+        shop::variant_offer(&handle, &plain, &[], None, &Tender::lira())
             .await?
             .is_none()
     );
@@ -846,7 +846,7 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
         .await?
         .check()?;
     shelve(&handle, &made.product, Some(&made.medium), 3).await?;
-    let stocked = shop::variant_offer(&handle, &item, &[], true, &Tender::lira())
+    let stocked = shop::variant_offer(&handle, &item, &[], Some("2026-10-02"), &Tender::lira())
         .await?
         .expect("the flask varies");
     assert_eq!(stocked.on_hand.as_deref(), Some("3"));
@@ -862,6 +862,81 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
     );
     assert!(counted.contains("On hand"));
     assert!(counted.contains("3"));
+    Ok(())
+}
+
+/// Three of size M are on the shelf, one past its day and one held for an
+/// order: the page, the comparison and the cart all say one. The default's
+/// goods are not M's. A size put away is nobody's to buy.
+#[tokio::test]
+async fn a_size_is_there_as_far_as_an_order_could_hold_it() -> Result<()> {
+    let (db, handle) = workspace("acme").await?;
+    let made = flask(&handle).await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "stock", None, None).await?;
+    xlarge_module_stock::migrate(&handle).await?;
+    handle
+        .conn()
+        .query(
+            "CREATE stock_location:wh SET code = 'WH', name = 'Warehouse', kind = 'internal';
+             LET $product = type::record('product', $product);
+             LET $variant = type::record('product_variant', $variant);
+             CREATE stock_lot:old SET product = $product, code = 'OLD', expires_on = '2026-10-01';
+             CREATE stock_move SET product = $product, variant = $variant, lot = stock_lot:old,
+                 location = stock_location:wh, qty = 1dec, reason = 'receipt',
+                 by = app_user:test;",
+        )
+        .bind(("product", made.product.clone()))
+        .bind(("variant", made.medium.clone()))
+        .await?
+        .check()?;
+    shelve(&handle, &made.product, Some(&made.medium), 2).await?;
+    handle
+        .conn()
+        .query(
+            "CREATE sales_order:one;
+             CREATE stock_reservation SET sales_order = sales_order:one, qty = 1dec,
+                 product = type::record('product', $product),
+                 variant = type::record('product_variant', $variant)",
+        )
+        .bind(("product", made.product.clone()))
+        .bind(("variant", made.medium.clone()))
+        .await?
+        .check()?;
+
+    let item = shop::offering(&handle, "flask").await?.expect("the flask");
+    let today = Some("2026-10-02");
+    let lira = Tender::lira();
+    let offer = shop::variant_offer(&handle, &item, &[], today, &lira)
+        .await?
+        .expect("the flask varies");
+    assert_eq!(offer.on_hand.as_deref(), Some("1"));
+    let mut slots = compare::add(&handle, &[], &made.listing, Some(&made.medium)).await?;
+    slots = compare::add(&handle, &slots, &made.listing, None).await?;
+    let page = compare::show(&handle, &slots, today, &lira).await?;
+    let said: Vec<_> = page.columns.iter().map(|c| c.on_hand.as_deref()).collect();
+    assert_eq!(said, [Some("1"), Some("0")]);
+
+    let ctx = transfer(&db, &handle).await?;
+    let method = courier(&handle).await?;
+    pages(&handle).await?;
+    for (qty, refused) in [(2, true), (1, false)] {
+        let id = cart::for_visitor(&handle, &xlarge_platform::ids::new_id(), at()).await?;
+        cart::add_variant(&handle, &id, &made.listing, Some(&made.medium), qty, at()).await?;
+        address(&handle, &id, &method).await?;
+        let paid = cart::pay(&ctx, &id, ask()).await;
+        assert_eq!(
+            paid.err().map(|err| err.code).as_deref(),
+            refused.then_some("website.cart.short"),
+            "{qty}"
+        );
+    }
+
+    let feed = feed::csv(&handle, "https://acme.test", today, &lira).await?;
+    assert!(feed.contains(",in_stock,"), "{feed}");
+    let variant = product_variants::get_variant(&handle, &made.medium).await?;
+    product_variants::archive_variant(&handle, &made.medium, variant.version).await?;
+    let feed = feed::csv(&handle, "https://acme.test", today, &lira).await?;
+    assert!(feed.contains(",out_of_stock,"), "{feed}");
     Ok(())
 }
 
