@@ -320,47 +320,53 @@ pub async fn receive_invoices(ctx: &Ctx) -> Result<Vec<Row>> {
 /// whoever asked: the one whose tax number the file gives for its buyer, or
 /// the workspace's first where it says no company. The answer holds the ones
 /// of this request's companies.
+///
+/// A document that could not be recorded does not stop the ones behind it. It
+/// is still at the network, and why it is not here is the answer once the
+/// others are kept.
 pub async fn receive_from(handle: &Handle, receiver: &Participant) -> Result<Vec<Row>> {
     let documents = peppol::access_point().receive(receiver).await?;
     let mut rows = Vec::with_capacity(documents.len());
+    let mut failed = None;
     for one in documents {
-        // A document already stored is that row. The rest of the batch is
-        // still written; one duplicate used to stop it.
-        if let Some(kept) = find_row(handle, &one.id, "received").await? {
-            rows.push(kept);
-            continue;
-        }
-        let company = addressed_to(handle, &one).await?;
-        let draft = match received_draft(handle, &one, &company).await {
-            Ok(id) => Some(id),
-            Err(_) => None,
-        };
-        match record(
-            handle,
-            "received",
-            one.sender.clone(),
-            &one.receiver,
-            &one.document_type,
-            "received",
-            None,
-            draft.as_deref(),
-            Some(&one.id),
-            &company,
-        )
-        .await
-        {
+        match kept(handle, &one).await {
             Ok(row) => rows.push(row),
-            Err(err) if err.code == "db.duplicate" => {
-                if let Some(kept) = find_row(handle, &one.id, "received").await? {
-                    rows.push(kept);
-                } else {
-                    return Err(err);
-                }
-            }
-            Err(err) => return Err(err),
+            Err(err) => failed = failed.or(Some(err)),
         }
     }
-    shown(handle, rows).await
+    match failed {
+        Some(err) => Err(err),
+        None => shown(handle, rows).await,
+    }
+}
+
+/// The row of one received document: the one already stored under its id, or a
+/// new one with the draft it became.
+async fn kept(handle: &Handle, one: &Received) -> Result<Row> {
+    if let Some(kept) = find_row(handle, &one.id, "received").await? {
+        return Ok(kept);
+    }
+    let company = addressed_to(handle, one).await?;
+    let draft = received_draft(handle, one, &company).await.ok();
+    let recorded = record(
+        handle,
+        "received",
+        one.sender.clone(),
+        &one.receiver,
+        &one.document_type,
+        "received",
+        None,
+        draft.as_deref(),
+        Some(&one.id),
+        &company,
+    )
+    .await;
+    match recorded {
+        Err(err) if err.code == "db.duplicate" => {
+            find_row(handle, &one.id, "received").await?.ok_or(err)
+        }
+        recorded => recorded,
+    }
 }
 
 /// Of these rows, the ones in a company of this request's, in their order.

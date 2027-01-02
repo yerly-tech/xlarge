@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use xlarge_platform::egress::{self, Egress};
 use xlarge_platform::error::{AppError, Result};
 
+use crate::check::{decimal, minor};
 use crate::company::plain;
 use crate::xml::{self, Element};
 
@@ -297,9 +298,11 @@ impl AccessPoint for RestAccessPoint {
                 .map_err(|_| AppError::new("edocument.peppol_bad_answer"))?;
             let mut out = Vec::with_capacity(answer.documents.len());
             for one in answer.documents {
+                // One that does not come out is a file nobody can read, and is
+                // kept as that. It does not stop the others.
                 let payload = base64::engine::general_purpose::STANDARD
                     .decode(one.payload)
-                    .map_err(|_| AppError::new("edocument.peppol_bad_answer"))?;
+                    .unwrap_or_default();
                 out.push(Received {
                     id: one.id,
                     sender: one.sender,
@@ -508,7 +511,7 @@ pub fn draft(xml: &str) -> Result<Drafted> {
         .map(|vat| vat.text())
         .or_else(|| root.said("TaxAmount"))
         .ok_or_else(|| refused("vat"))?;
-    let lines = lines(root);
+    let lines = lines(root)?;
     if lines.is_empty() {
         return Err(refused("lines"));
     }
@@ -518,32 +521,37 @@ pub fn draft(xml: &str) -> Result<Drafted> {
         number,
         day,
         currency,
-        net_kurus: money(&net)?,
-        vat_kurus: money(&vat)?,
+        net_kurus: money(net)?,
+        vat_kurus: money(vat)?,
         uuid: root.said("UUID"),
         lines,
     })
 }
 
 /// The norm gives a line no VAT amount, only its rate; one that is there is read.
-fn lines(root: Element<'_>) -> Vec<DraftedLine> {
-    let amount = |said: Option<String>| said.and_then(|text| money(&text).ok()).unwrap_or(0);
+fn lines(root: Element<'_>) -> Result<Vec<DraftedLine>> {
     (1_i64..)
         .zip(root.all("InvoiceLine"))
-        .map(|(index, line)| DraftedLine {
-            position: line
-                .said("ID")
-                .and_then(|text| text.parse::<i64>().ok())
-                .unwrap_or(index),
-            name: line
-                .said("Item/Name")
-                .unwrap_or_else(|| "Peppol invoice".into()),
-            qty: line.said("InvoicedQuantity").unwrap_or_else(|| "1".into()),
-            net_kurus: amount(line.said("LineExtensionAmount")),
-            vat_kurus: amount(
-                line.said("TaxTotal/TaxAmount")
-                    .or_else(|| line.said("TaxAmount")),
-            ),
+        .map(|(index, line)| {
+            let qty = line.said("InvoicedQuantity").unwrap_or_else(|| "1".into());
+            if decimal(&qty).is_none() {
+                return Err(AppError::new("edocument.peppol_bad_file").on_field("qty"));
+            }
+            Ok(DraftedLine {
+                position: line
+                    .said("ID")
+                    .and_then(|text| text.parse::<i64>().ok())
+                    .unwrap_or(index),
+                name: line
+                    .said("Item/Name")
+                    .unwrap_or_else(|| "Peppol invoice".into()),
+                qty,
+                net_kurus: line.said("LineExtensionAmount").map_or(Ok(0), money)?,
+                vat_kurus: line
+                    .said("TaxTotal/TaxAmount")
+                    .or_else(|| line.said("TaxAmount"))
+                    .map_or(Ok(0), money)?,
+            })
         })
         .collect()
 }
@@ -551,18 +559,8 @@ fn lines(root: Element<'_>) -> Vec<DraftedLine> {
 /// Hundredths in every currency, which is all the file can carry: EN 16931's
 /// BR-DEC rules, "The allowed maximum number of decimals for the Invoice line
 /// net amount (BT-131) is 2", and the same for every total and VAT amount.
-fn money(text: &str) -> Result<i64> {
-    use rust_decimal::Decimal;
-    use rust_decimal::RoundingStrategy;
-    use rust_decimal::prelude::ToPrimitive;
-    use std::str::FromStr;
-    let amount = Decimal::from_str(text.trim())
-        .map_err(|_| AppError::new("edocument.peppol_bad_file").on_field("money"))?;
-    let minor = (amount * Decimal::from(100))
-        .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
-    minor
-        .to_i64()
-        .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("money"))
+fn money(text: String) -> Result<i64> {
+    minor(&text, 2).ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("money"))
 }
 
 /// The response message a provider answered, read back into the product's own
@@ -709,6 +707,33 @@ mod tests {
         );
         let all = port.responses("R-1").await?;
         assert_eq!(all[0].status, "acknowledged");
+        Ok(())
+    }
+
+    /// A document whose bytes do not come out is still one of the answer's: it
+    /// is kept as one nobody can read, and the ones behind it arrive.
+    #[tokio::test]
+    async fn a_payload_that_is_no_base64_does_not_stop_the_answer() -> Result<()> {
+        let one = |id: &str, payload: &str| {
+            format!(
+                r#"{{"id":"{id}","sender":{{"scheme":"0088","id":"1"}},"receiver":{{"scheme":"0088","id":"2"}},"documentType":"invoice","payload":"{payload}"}}"#
+            )
+        };
+        let body = format!(
+            r#"{{"documents":[{},{}]}}"#,
+            one("R-1", "***"),
+            one("R-2", "PFh0Lz4=")
+        );
+        let (egress, _) = wire(200, &body, Arc::new(Mutex::new(Vec::new())));
+        let port = RestAccessPoint::at(
+            egress,
+            DEFAULT_BASE,
+            Some("k-1".into()),
+            Some("cert-1".into()),
+        );
+        let got = port.receive(&participant("0088", "2")).await?;
+        let payloads: Vec<&[u8]> = got.iter().map(|one| one.payload.as_slice()).collect();
+        assert_eq!(payloads, [&b""[..], b"<Xt/>"]);
         Ok(())
     }
 

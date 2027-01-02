@@ -235,7 +235,7 @@ fn lines_of(root: Element<'_>, places: u32) -> Result<Vec<IncomingLine>> {
             .ok_or_else(|| AppError::new("edocument.bad_file").on_field("name"))?;
         let qty = line
             .said("InvoicedQuantity")
-            .and_then(|text| Decimal::from_str_exact(&text).ok())
+            .and_then(|text| decimal(&text))
             .filter(|qty| !qty.is_sign_negative())
             .ok_or_else(|| AppError::new("edocument.bad_file").on_field("qty"))?;
         let net = line
@@ -267,21 +267,29 @@ fn lines_of(root: Element<'_>, places: u32) -> Result<Vec<IncomingLine>> {
     Ok(lines)
 }
 
+/// A negative amount is refused.
 fn money_of(amount: Element<'_>, places: u32, field: &str) -> Result<i64> {
-    minor(&amount.text(), places).map_err(|()| AppError::new("edocument.bad_money").on_field(field))
+    Some(amount.text())
+        .filter(|text| !text.starts_with('-'))
+        .and_then(|text| minor(&text, places))
+        .ok_or_else(|| AppError::new("edocument.bad_money").on_field(field))
 }
 
-/// Whole minor units of the invoice currency. A negative amount is refused.
-fn minor(text: &str, places: u32) -> std::result::Result<i64, ()> {
-    let amount = Decimal::from_str(text.trim()).map_err(|_| ())?;
-    if amount.is_sign_negative() {
-        return Err(());
-    }
-    let rounded = amount.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
-    let minor = rounded
-        .checked_mul(Decimal::from(10_i64.pow(places)))
-        .ok_or(())?;
-    minor.to_i64().ok_or(())
+/// An amount of a file in whole minor units of its currency. None is a text
+/// that is no number, and a number larger than an amount is kept in.
+pub(crate) fn minor(text: &str, places: u32) -> Option<i64> {
+    decimal(text)?
+        .round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero)
+        .checked_mul(Decimal::from(10_i64.pow(places)))?
+        .to_i64()
+}
+
+/// A number as the schema of these files writes one: digits, a point and a
+/// sign. The reader of decimals would take `1_000` as well.
+pub(crate) fn decimal(text: &str) -> Option<Decimal> {
+    text.bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'+' | b'-'))
+        .then(|| Decimal::from_str(text).ok())?
 }
 
 fn between<'a>(xml: &'a str, start: &str, end: &str) -> Option<&'a str> {

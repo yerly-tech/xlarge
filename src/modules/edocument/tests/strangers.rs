@@ -1,9 +1,11 @@
 //! Files nobody here wrote: each is somebody's bill, and what is odd about one
 //! neither hides it nor stops the ones behind it.
 
+use chrono::NaiveDate;
 use serde_json::Value;
+use xlarge_module_edocument::check::read_incoming;
 use xlarge_module_edocument::network::{self, Row};
-use xlarge_module_edocument::peppol::{Participant, Received};
+use xlarge_module_edocument::peppol::{self, Participant, Received};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -160,5 +162,118 @@ async fn a_draft_kept_by_its_number_stays_the_one() -> Result<()> {
     let after = drafts(&handle).await?;
     assert_eq!(names(&after), ["North", "West"]);
     assert_eq!(after[0], before[0]);
+    Ok(())
+}
+
+fn today() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2027, 1, 2).expect("a day")
+}
+
+fn plain() -> String {
+    bill("North", "DE111111111", "2026-001", "2026-12-01")
+}
+
+/// The same bill as the Turkish authority has it.
+fn turkish() -> String {
+    r#"<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+<cbc:CustomizationID>TR1.2</cbc:CustomizationID><cbc:ProfileID>TEMELFATURA</cbc:ProfileID><cbc:ID>ABC2026000000007</cbc:ID><cbc:UUID>uuid-stranger</cbc:UUID><cbc:IssueDate>2026-12-01</cbc:IssueDate><cbc:InvoiceTypeCode>SATIS</cbc:InvoiceTypeCode>
+<cac:AccountingSupplierParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="VKN">1234567890</cbc:ID></cac:PartyIdentification><cac:PartyName><cbc:Name>North</cbc:Name></cac:PartyName></cac:Party></cac:AccountingSupplierParty>
+<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">20.00</cbc:TaxAmount></cac:TaxTotal>
+<cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount currencyID="TRY">100.00</cbc:TaxExclusiveAmount></cac:LegalMonetaryTotal>
+<cac:InvoiceLine><cbc:ID>1</cbc:ID><cbc:InvoicedQuantity unitCode="C62">2</cbc:InvoicedQuantity><cbc:LineExtensionAmount currencyID="TRY">100.00</cbc:LineExtensionAmount><cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="TRY">5.00</cbc:Amount></cac:AllowanceCharge><cac:Item><cbc:Name>A chair</cbc:Name></cac:Item></cac:InvoiceLine>
+</Invoice>"#
+        .into()
+}
+
+/// What no invoice comes to, and what is not a number: the largest the reader's
+/// own decimal holds, one past the minor units kept, one past the decimal,
+/// and words a number reader may take.
+const NO_AMOUNTS: [&str; 7] = [
+    "9999999999999999999999999999",
+    "79228162514264337593543950335",
+    "92233720368547758.08",
+    "99999999999999999999999999999999999999999999",
+    "NaN",
+    "1_000.00",
+    "1,000.00",
+];
+
+#[test]
+fn an_amount_that_is_none_is_refused_with_a_word() {
+    let (european, turkish) = (plain(), turkish());
+    for amount in NO_AMOUNTS {
+        for (at, field) in [
+            (">100.00</cbc:TaxExclusiveAmount>", "net"),
+            (">20.00</cbc:TaxAmount>", "vat"),
+            (">100.00</cbc:LineExtensionAmount>", "net"),
+        ] {
+            let (_, tag) = at.split_once("</").expect("a tag");
+            let said = format!(">{amount}</{tag}");
+            let odd = european.replace(at, &said);
+            assert_ne!(odd, european);
+            let refused = peppol::draft(&odd).expect_err(amount);
+            assert_eq!(refused.code, "edocument.peppol_bad_file", "{amount} {tag}");
+            assert_eq!(refused.field.as_deref(), Some("money"), "{amount} {tag}");
+
+            let odd = turkish.replace(at, &said);
+            assert_ne!(odd, turkish);
+            let refused = read_incoming(&odd, today()).expect_err(amount);
+            assert_eq!(refused.code, "edocument.bad_money", "{amount} {tag}");
+            assert_eq!(refused.field.as_deref(), Some(field), "{amount} {tag}");
+        }
+    }
+}
+
+/// One file that cannot be read is kept as a document with no draft, and the
+/// bill behind it arrives. So is one the network's own record cannot be made of.
+#[tokio::test]
+async fn a_file_that_cannot_be_read_stops_nothing() -> Result<()> {
+    let handle = ready().await?;
+    let here = "behind-a-bad-file";
+    let mut waiting: Vec<Received> = NO_AMOUNTS
+        .iter()
+        .enumerate()
+        .map(|(at, amount)| {
+            let odd = plain().replace(">100.00</cbc:TaxEx", &format!(">{amount}</cbc:TaxEx"));
+            sent(&format!("N-{at}"), "north", here, odd)
+        })
+        .collect();
+    waiting.push(sent("N-text", "north", here, "not a file".into()));
+    waiting.push(Received {
+        payload: vec![0xff, 0xfe, 0x00],
+        ..sent("N-bytes", "north", here, String::new())
+    });
+    waiting.push(sent("N-good", "north", here, plain()));
+    waits(waiting);
+    let rows = network::receive_from(&handle, &to(here)).await?;
+    assert_eq!(rows.len(), NO_AMOUNTS.len() + 3);
+    for row in &rows {
+        let good = row.document_id == "N-good";
+        assert_eq!(row.draft.is_some(), good, "{}", row.document_id);
+    }
+    assert_eq!(names(&drafts(&handle).await?), ["North"]);
+    Ok(())
+}
+
+/// A document no row can be made of is said, after the ones behind it are kept.
+#[tokio::test]
+async fn a_document_with_no_sender_stops_nothing() -> Result<()> {
+    let handle = ready().await?;
+    let here = "behind-nobody";
+    waits(vec![
+        sent("Z-1", "", here, plain()),
+        sent(
+            "Z-2",
+            "west",
+            here,
+            bill("West", "DE222222222", "7", "2026-12-01"),
+        ),
+    ]);
+    assert!(network::receive_from(&handle, &to(here)).await.is_err());
+    let screen = network::screen(&handle).await?;
+    assert_eq!(screen.documents.len(), 1);
+    assert_eq!(screen.documents[0].document_id, "Z-2");
+    assert!(screen.documents[0].draft.is_some());
     Ok(())
 }
